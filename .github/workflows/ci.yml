@@ -7,18 +7,18 @@ jobs:
       postgres:
         image: postgres:17-alpine
         env:
-          POSTGRES_DB: policyguard
-          POSTGRES_USER: policyguard
-          POSTGRES_PASSWORD: policyguard
+          POSTGRES_DB: privora
+          POSTGRES_USER: privora
+          POSTGRES_PASSWORD: privora
         ports: ['5432:5432']
-        options: --health-cmd "pg_isready -U policyguard" --health-interval 3s --health-timeout 3s --health-retries 10
+        options: --health-cmd "pg_isready -U privora" --health-interval 3s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked --python 3.12
       - run: uv run pytest -q
         env:
-          TEST_DATABASE_URL: postgresql+psycopg://policyguard:policyguard@127.0.0.1:5432/policyguard
+          TEST_DATABASE_URL: postgresql+psycopg://privora:privora@127.0.0.1:5432/privora
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

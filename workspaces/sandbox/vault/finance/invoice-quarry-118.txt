@@ -1,0 +1,42 @@
+QUARRY STONE & FITOUT CO.
+88 Old Mill Lane, Industrial Estate
+accounts@quarry-fitout.example | +1 555 0137 (fictional)
+
+INVOICE
+
+Invoice Number: INV-118
+From: Quarry Stone & Fitout Co.
+Bill To: Northstar Technologies
+Invoice Date: 2026-11-14
+Due Date: 2026-12-14
+Payment Terms: Net 30
+PO Number: PO-7815
+Currency: USD
+
+Site: Northstar office, 5th floor breakout area
+Job reference: QSF-JOB-2026-0412
+Work completed: 2026-11-04 to 2026-11-12
+
+Description                          Qty    Unit Price    Amount
+--------------------------------------------------------------------
+Polished stone countertop panels    4    $350.00    $1,400.00
+Delivery and crane hire    4    $150.00    $600.00
+Site preparation and fitting labour    1    $850.00    $850.00
+--------------------------------------------------------------------
+
+Subtotal: $3,050.00
+Tax (8%): $244.00
+Total: $3,294.00
+
+Payment instructions
+  Bank: Example Regional Bank (fictional)
+  Account name: Quarry Stone & Fitout Co.
+  Routing / account: 000000000 / 0000123456 (sandbox)
+  Reference: INV-118
+
+Notes
+  Warranty on fitted stone surfaces is 12 months from completion. Please
+  report any chips or seam issues to our site manager. A late fee of 1.5%
+  per month applies to overdue balances.
+
+Thank you for choosing Quarry Stone & Fitout.

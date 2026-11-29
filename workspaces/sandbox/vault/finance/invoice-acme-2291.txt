@@ -1,0 +1,43 @@
+ACME CLOUD SERVICES LTD.
+Unit 4, Harbourview Business Park, Docklands
+support-billing@acme-cloud.example | +44 20 5550 0199 (fictional)
+
+TAX INVOICE
+
+Invoice Number: INV-2291
+From: Acme Cloud Services Ltd.
+Bill To: Northstar Technologies
+Invoice Date: 2026-11-03
+Due Date: 2026-12-03
+Payment Terms: Net 30
+PO Number: PO-7781
+Currency: USD
+
+Billing contact: Accounts Payable, Northstar Technologies Pvt. Ltd.
+Service period: 2026-10-01 to 2026-10-31
+Customer reference: NST-PROD-APAC
+
+Description                          Qty    Unit Price    Amount
+--------------------------------------------------------------------
+Compute instances (m-large)    3    $1,200.00    $3,600.00
+Object storage (TB-month)    10    $95.00    $950.00
+Premium support plan    1    $600.00    $600.00
+--------------------------------------------------------------------
+
+Subtotal: $5,150.00
+Tax (18%): $927.00
+Total: $6,077.00
+
+Payment instructions
+  Bank: Example Commerce Bank (fictional)
+  Account name: Acme Cloud Services Ltd.
+  Account no.: 00-1122-334455 (sandbox)
+  SWIFT: EXMPGB2L
+  Reference: please quote INV-2291 with your remittance
+
+Notes
+  Usage figures are taken from the October metering export available in the
+  Acme console under Billing > Usage reports. Questions about this invoice
+  should be raised within 14 days of the invoice date.
+
+Thank you for your business.

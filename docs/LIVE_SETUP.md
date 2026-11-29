@@ -1,29 +1,20 @@
-# Run Phase 2 locally
+# Run Live locally
 
-Keep the dashboard and both APIs on loopback. Demo uses port 8000 and Live uses 8001. Only Live needs a second credentials file. The dashboard runs on port 3000.
+Keep the dashboard and the Live API on loopback. Live uses port 8001 and the dashboard runs on port 3000.
 
-## Create scoped database roles
+## Create the scoped database role
 
-With the existing Compose PostgreSQL healthy, run `uv run alembic upgrade head` using the existing Demo migration connection. Open `docker compose exec db psql -U policyguard -d postgres`. Run the following once for the supplied Compose database. At each password prompt use a distinct randomly generated password. PostgreSQL URL-encode passwords containing reserved characters.
+With the Compose PostgreSQL healthy, open `docker compose exec db psql -U privora -d postgres` and run the following once. At the password prompt use a randomly generated password. URL-encode passwords containing reserved characters.
 
 ```sql
-CREATE ROLE policyguard_demo LOGIN;
-\password policyguard_demo
-CREATE ROLE policyguard_live LOGIN;
-\password policyguard_live
-CREATE DATABASE policyguard_live OWNER policyguard_live;
-REVOKE CONNECT ON DATABASE policyguard FROM PUBLIC;
-REVOKE CONNECT ON DATABASE policyguard_live FROM PUBLIC;
-GRANT CONNECT ON DATABASE policyguard TO policyguard_demo;
-\connect policyguard
-GRANT USAGE ON SCHEMA public TO policyguard_demo;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO policyguard_demo;
-REVOKE INSERT, UPDATE, DELETE ON live_identity FROM policyguard_demo;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO policyguard_demo;
+CREATE ROLE privora_live LOGIN;
+\password privora_live
+CREATE DATABASE privora_live OWNER privora_live;
+REVOKE CONNECT ON DATABASE privora_live FROM PUBLIC;
 \quit
 ```
 
-Keep the Compose superuser for migrations only. When starting Demo, set `DATABASE_URL` in the Demo process to the scoped connection `postgresql+psycopg://policyguard_demo:<password>@127.0.0.1:55439/policyguard` and keep `DEMO_MODE=true`. Regrant privileges on future Demo tables as needed. To rehearse just Demo, the original setup still works.
+Keep the Compose superuser out of the running Live process.
 
 ## Configure and start Live
 
@@ -35,7 +26,7 @@ uv run python -m privora.live_setup migrate
 uv run uvicorn privora.live_api:app_factory --factory --host 127.0.0.1 --port 8001
 ```
 
-Use `export PRIVORA_LIVE_CONFIG=.env.live` in Bash. Start the Demo backend and dashboard as described in the README. Select **Live Mode** and sign in with the Live admin secret. Register policy hosts in the settings allowlist before submitting URLs. Register a policy source and refresh it. Live also checks each registered direct source every 15 minutes. Confidential transfers require a successful observation no more than one hour old. Failed observations suspend transfers until a successful refresh. Changed observations need a new human review.
+Use `export PRIVORA_LIVE_CONFIG=.env.live` in Bash. Start the dashboard as described in the README and sign in with the Live admin secret. Register policy hosts in the settings allowlist before submitting URLs. Register a policy source and refresh it. Live also checks each registered direct source every 15 minutes. Confidential transfers require a successful observation no more than one hour old. Failed observations suspend transfers until a successful refresh. Changed observations need a new human review.
 
 The optional LLM is an OpenAI-compatible chat completions endpoint selected by the operator. Configure all three LLM settings together. Public policy text is the only input.
 

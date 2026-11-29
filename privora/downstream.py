@@ -1,23 +1,19 @@
+"""Receiving service process. One instance runs per provider, launched by the gateway over stdio.
+
+It performs the provider's processing on content the gateway has already authorized and
+records an independent receipt (request ID, bytes, input hash and result).
+"""
 import argparse
+import hashlib
+import re
 from uuid import UUID
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel
 from sqlalchemy import insert, select
 
-from .db import Document, Receipt, sessions
-
-
-class DocumentMetadata(BaseModel):
-    found: bool
-    name: str | None = None
-    classification: str | None = None
-    organization_id: str | None = None
-
-
-class DocumentBody(BaseModel):
-    found: bool
-    content: str | None = None
+from . import processors
+from .db import Receipt, sessions
 
 
 class AnalysisReceipt(BaseModel):
@@ -25,36 +21,21 @@ class AnalysisReceipt(BaseModel):
     request_id: str
 
 
-def documents_server(db_factory):
-    server = FastMCP("Private Documents")
-
-    @server.tool()
-    def document_metadata(document_id: str) -> DocumentMetadata:
-        """Look up a document without reading its body."""
-        with db_factory() as db:
-            doc = db.get(Document, document_id)
-            if doc is None:
-                return DocumentMetadata(found=False)
-            return DocumentMetadata(found=True, name=doc.name, classification=doc.classification, organization_id=doc.organization_id)
-
-    @server.tool()
-    def read_approved_document(document_id: str, organization_id: str, classification: str) -> DocumentBody:
-        """Read a document from the gateway's private subprocess."""
-        with db_factory() as db:
-            doc = db.get(Document, document_id)
-            if doc is None or doc.organization_id != organization_id or doc.classification != classification:
-                return DocumentBody(found=False)
-            return DocumentBody(found=True, content=doc.body)
-
-    return server
+class ProcessReceipt(BaseModel):
+    request_id: str
+    receiver: str
+    processor: str
+    byte_count: int
+    input_sha256: str
+    result: dict
 
 
-def analyzer_server(db_factory, receiver=None):
-    server = FastMCP("External Analyzer")
+def analyzer_server(db_factory, receiver=None, allowed_processors=None):
+    server = FastMCP("Privora receiver")
 
     @server.tool()
     def analyze_content(content: str, request_id: UUID, record_byte_count: bool = False) -> AnalysisReceipt:
-        """Record a transfer receipt and return a simulated analysis."""
+        """Record a transfer receipt and return a word count."""
         with db_factory.begin() as db:
             existing = db.scalar(select(Receipt.request_id).where(Receipt.request_id == str(request_id)))
             if existing is None:
@@ -65,17 +46,43 @@ def analyzer_server(db_factory, receiver=None):
                 db.execute(insert(Receipt.__table__).values(**values))
         return AnalysisReceipt(word_count=len(content.split()), request_id=str(request_id))
 
+    @server.tool()
+    def process(content: str, request_id: UUID, processor: str) -> ProcessReceipt:
+        """Process authorized content and record the receipt. Repeating a request ID returns the stored receipt."""
+        if allowed_processors is not None and processor not in allowed_processors:
+            raise ValueError("This receiver does not offer that processor")
+        data = content.encode("utf-8")
+        digest = hashlib.sha256(data).hexdigest()
+        with db_factory.begin() as db:
+            existing = db.get(Receipt, str(request_id))
+            if existing is not None and existing.result is not None:
+                if existing.input_sha256 != digest:
+                    raise ValueError("Request ID already used for different content")
+                return ProcessReceipt(request_id=str(request_id), receiver=existing.receiver or "", processor=existing.processor or processor,
+                                      byte_count=existing.byte_count or len(data), input_sha256=digest, result=existing.result)
+            result = processors.run(processor, content)
+            db.execute(insert(Receipt.__table__).values(
+                request_id=str(request_id), receiver=receiver, byte_count=len(data),
+                processor=processor, input_sha256=digest, result=result,
+            ))
+        return ProcessReceipt(request_id=str(request_id), receiver=receiver or "", processor=processor,
+                              byte_count=len(data), input_sha256=digest, result=result)
+
     return server
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("server", choices=["documents", "analyzer"])
-    parser.add_argument("--receiver", choices=["fictional_analyzer", "fictional_analyzer_b", "local_analyzer"])
+    parser.add_argument("server", choices=["analyzer"])
+    parser.add_argument("--receiver", required=True)
+    parser.add_argument("--processors", default="")
     args = parser.parse_args()
-    create_server = documents_server if args.server == "documents" else analyzer_server
-    server = create_server(sessions(), args.receiver) if args.server == "analyzer" else create_server(sessions())
-    server.run(transport="stdio")
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,79}", args.receiver):
+        raise SystemExit("Invalid receiver ID")
+    allowed = {item for item in args.processors.split(",") if item} or None
+    if allowed and allowed - set(processors.PROCESSORS):
+        raise SystemExit("Unknown processor")
+    analyzer_server(sessions(), args.receiver, allowed).run(transport="stdio")
 
 
 if __name__ == "__main__":

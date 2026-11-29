@@ -7,7 +7,7 @@ The monitored destination is **Fictional monitored analyzer**. Its policy is syn
 Create a directory outside the repository for the development certificate, private key, and fixture state. Run these commands in PowerShell using OpenSSL:
 
 ```powershell
-$fixture = Join-Path $env:TEMP "policyguard-phase3-tls"
+$fixture = Join-Path $env:TEMP "privora-phase3-tls"
 New-Item -ItemType Directory -Force $fixture | Out-Null
 $cert = Join-Path $fixture "fixture.crt"
 $key = Join-Path $fixture "fixture.key"
@@ -37,7 +37,7 @@ uv run python -m privora.live_client <confidential-resource> --destination ficti
 From another terminal, change only the file served by the fixture:
 
 ```powershell
-[IO.File]::WriteAllText((Join-Path $env:TEMP "policyguard-phase3-tls/version.txt"), "2")
+[IO.File]::WriteAllText((Join-Path $env:TEMP "privora-phase3-tls/version.txt"), "2")
 ```
 
 Refresh the fictional analyzer policy from **Configuration**, or wait for the normal scheduler. The dashboard shows the observed training clause, v2, and review-required status. Reissue the same transfer. The extra command-line flags verify the result and do not change the MCP arguments.

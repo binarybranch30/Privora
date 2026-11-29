@@ -27,6 +27,8 @@ class Service(Base):
     verified_no_training: Mapped[bool] = mapped_column(Boolean, default=False)
     last_checked: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reason: Mapped[str] = mapped_column(String(64), default="POLICY_REVIEW_REQUIRED")
+    kind: Mapped[str | None] = mapped_column(String(16), default="PROVIDER")
+    approval_origin: Mapped[str | None] = mapped_column(String(24))
 
 
 class Version(Base):
@@ -39,6 +41,9 @@ class Version(Base):
     content: Mapped[str] = mapped_column(Text)
     digest: Mapped[str] = mapped_column(String(64))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    claims_digest: Mapped[str | None] = mapped_column(String(64))
+    authorized_by: Mapped[str | None] = mapped_column(String(24))
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Change(Base):
@@ -54,6 +59,8 @@ class Change(Base):
     rule: Mapped[str] = mapped_column(String(200))
     reason: Mapped[str] = mapped_column(String(64))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    relevance: Mapped[str | None] = mapped_column(String(16))
+    carried_forward: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class Rule(Base):
@@ -61,6 +68,7 @@ class Rule(Base):
     id: Mapped[str] = mapped_column(String(80), primary_key=True)
     no_training: Mapped[bool] = mapped_column(Boolean)
     allow_public: Mapped[bool] = mapped_column(Boolean)
+    current_version: Mapped[int | None]
 
 
 class Document(Base):
@@ -91,6 +99,9 @@ class Receipt(Base):
     request_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     byte_count: Mapped[int | None]
+    processor: Mapped[str | None] = mapped_column(String(40))
+    input_sha256: Mapped[str | None] = mapped_column(String(64))
+    result: Mapped[dict | None] = mapped_column(JSON)
 
 
 class Review(Base):
@@ -104,7 +115,7 @@ class Review(Base):
 
 
 def database_url():
-    return os.getenv("DATABASE_URL") or dotenv_values(".env").get("DATABASE_URL") or "sqlite:///./policyguard.db"
+    return os.getenv("DATABASE_URL") or dotenv_values(".env").get("DATABASE_URL") or "sqlite:///./privora.db"
 
 
 def sessions(url=None):

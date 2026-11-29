@@ -1,0 +1,40 @@
+Subject: Locked out after password reset - 2FA codes not arriving
+From: Elena Varga <it-admin@kestrel-analytics.example>
+Account: Kestrel Analytics (ACC-27530)
+Plan: Enterprise
+Received: 2026-11-28 11:20 IST
+Channel: Email
+
+Hi support,
+
+I'm the workspace admin for Kestrel Analytics and I'm currently locked out of
+my own account.
+
+Timeline:
+
+- Yesterday evening I used "Forgot password" and completed the password reset
+  from the email link. The new password was accepted.
+- When I tried to log in this morning, I was asked for a 2FA code.
+- The SMS code never arrives. I have requested it six or seven times.
+- The authenticator app option is not shown on the login screen any more,
+  even though I set it up last year.
+- After several attempts the login page now says the account is locked out
+  for security reasons and to contact support.
+
+My phone number on file has not changed and I receive SMS from other services
+without any problem. I also tried signing in through our SSO tile and it sends
+me back to the same 2FA prompt.
+
+Because I'm the only admin, nobody else on our team can approve new user
+invites or rotate API keys until this is fixed, so it would be great to get
+some help today if possible.
+
+I can verify my identity however you need - I can reply from our registered
+admin email, provide the last invoice number, or join a short video call.
+
+Could you please unlock the account and either resend the 2FA code or let me
+re-enrol the authenticator app?
+
+Thanks,
+Elena
+IT Administrator, Kestrel Analytics

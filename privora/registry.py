@@ -1,0 +1,276 @@
+"""Workspace registry: the trusted configuration for one Privora instance.
+
+A workspace file (TOML) declares the organisation's rule, data sources, providers,
+actors, registered resources and workflows. It is the only place classifications and
+bindings come from; MCP clients can reference IDs but never define them.
+"""
+import hashlib
+import re
+import tomllib
+from pathlib import Path, PurePosixPath
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import select
+
+from .db import Rule, Service
+from .live_models import LiveIdentity, LiveResource, LiveSource
+from .models import Actor, RuleVersion, Workflow
+
+Id = Field(pattern=r"^[a-z][a-z0-9_-]{0,79}$")
+DIMENSION_VALUES = {
+    "training": {"PROHIBITED", "OPT_IN", "OPT_OUT", "PERMITTED"},
+    "sharing": {"NONE", "SERVICE_PROVIDERS_ONLY", "PARTNERS", "SALE"},
+    "human_review": {"NONE", "ABUSE_ONLY", "PERMITTED"},
+}
+PROCESSORS = {"code_findings", "invoice_fields", "ticket_classify", "contract_review", "summarize", "word_count"}
+VAULT_SUFFIXES = {".md", ".txt", ".py", ".js", ".ts", ".sql", ".csv", ".json", ".eml"}
+MAX_VAULT_BYTES = 64_000
+
+
+class WorkspaceInfo(BaseModel):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{1,30}$")
+    name: str
+    environment: Literal["production", "sandbox"]
+    auto_authorize: bool = False
+    check_seconds: int = Field(900, ge=2, le=86_400)
+    stale_seconds: int = Field(3600, ge=30, le=604_800)
+    task_ttl_minutes: int = Field(240, ge=1, le=10_080)
+
+
+class ConfidentialRequirements(BaseModel):
+    training: list[str]
+    retention_max_days: int = Field(ge=0)
+    sharing: list[str]
+    human_review: list[str]
+
+    @model_validator(mode="after")
+    def known_values(self):
+        for name in ("training", "sharing", "human_review"):
+            unknown = set(getattr(self, name)) - DIMENSION_VALUES[name]
+            if unknown:
+                raise ValueError(f"Unknown {name} values: {sorted(unknown)}")
+        return self
+
+
+class RuleConfig(BaseModel):
+    id: str = Id
+    version: int = Field(ge=1)
+    summary: str = ""
+    confidential: ConfidentialRequirements
+    public_allowed: bool = True
+
+    def requirements(self):
+        return {"CONFIDENTIAL": self.confidential.model_dump(), "PUBLIC": {"allow": self.public_allowed}}
+
+
+class SourceConfig(BaseModel):
+    id: str = Id
+    name: str
+    kind: Literal["vault", "github"]
+    root: str = ""
+    repo: str = ""
+    policy_url: str = ""
+    fixture: bool = False
+
+
+class ProviderConfig(BaseModel):
+    id: str = Id
+    name: str
+    category: str = ""
+    description: str = ""
+    policy_url: str
+    fixture: bool = False
+    # Empty for a provider that is monitored but not yet used by any workflow.
+    processors: list[str] = []
+
+    @field_validator("processors")
+    @classmethod
+    def known_processors(cls, value):
+        if set(value) - PROCESSORS:
+            raise ValueError(f"Unknown processors: {sorted(set(value) - PROCESSORS)}")
+        return value
+
+
+class ActorConfig(BaseModel):
+    id: str = Id
+    name: str
+    department: str = ""
+    title: str = ""
+
+
+class ResourceConfig(BaseModel):
+    id: str = Id
+    source: str
+    path: str
+    classification: Literal["PUBLIC", "CONFIDENTIAL"]
+    title: str = ""
+    commit: str = ""
+
+
+class WorkflowConfig(BaseModel):
+    id: str = Id
+    name: str
+    actor: str
+    provider: str
+    operation: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    processor: str
+    resources: list[str] = Field(min_length=1)
+
+
+class Registry(BaseModel):
+    workspace: WorkspaceInfo
+    rule: RuleConfig
+    sources: list[SourceConfig] = []
+    providers: list[ProviderConfig] = []
+    actors: list[ActorConfig] = []
+    resources: list[ResourceConfig] = []
+    workflows: list[WorkflowConfig] = []
+
+    @model_validator(mode="after")
+    def consistent(self):
+        ids = [item.id for group in (self.sources, self.providers) for item in group]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Source and provider IDs must be unique")
+        sources = {item.id: item for item in self.sources}
+        providers = {item.id: item for item in self.providers}
+        actors = {item.id for item in self.actors}
+        resources = {item.id: item for item in self.resources}
+        for resource in self.resources:
+            if resource.source not in sources:
+                raise ValueError(f"Resource {resource.id} uses unknown source {resource.source}")
+        for workflow in self.workflows:
+            if workflow.actor not in actors or workflow.provider not in providers:
+                raise ValueError(f"Workflow {workflow.id} references an unknown actor or provider")
+            if workflow.processor not in providers[workflow.provider].processors:
+                raise ValueError(f"Provider {workflow.provider} does not offer {workflow.processor}")
+            missing = [item for item in workflow.resources if item not in resources]
+            if missing:
+                raise ValueError(f"Workflow {workflow.id} references unknown resources {missing}")
+        return self
+
+    def provider(self, provider_id):
+        return next((item for item in self.providers if item.id == provider_id), None)
+
+    def source(self, source_id):
+        return next((item for item in self.sources if item.id == source_id), None)
+
+    def monitored(self):
+        """Every policy URL this instance watches, keyed by service ID."""
+        watched = {item.id: item for item in self.providers}
+        watched.update({item.id: item for item in self.sources if item.policy_url})
+        return watched
+
+
+def load_registry(path):
+    path = Path(path)
+    with path.open("rb") as handle:
+        registry = Registry.model_validate(tomllib.load(handle))
+    registry._base = path.parent  # type: ignore[attr-defined]
+    return registry
+
+
+def vault_path(root, relative):
+    parts = PurePosixPath(relative).parts
+    if (not parts or any(part in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts)
+            or PurePosixPath(relative).suffix.lower() not in VAULT_SUFFIXES):
+        raise ValueError(f"Unsupported vault path {relative}")
+    target = (Path(root) / Path(*parts)).resolve()
+    if Path(root).resolve() not in target.parents:
+        raise ValueError(f"Vault path escapes its root: {relative}")
+    return target
+
+
+def vault_root(registry, source):
+    root = Path(source.root)
+    return root if root.is_absolute() else (getattr(registry, "_base", Path(".")) / root)
+
+
+def content_sha1(data):
+    return hashlib.sha1(data).hexdigest()
+
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def sync_registry(db, registry, *, actor_tokens=None, url_check=None):
+    """Make the database match the registry. Safe to run on every start.
+
+    Policy state (versions, approvals, observations) is never touched here; only
+    configuration rows are created or updated.
+    """
+    actor_tokens = actor_tokens or {}
+    if db.get(LiveIdentity, 1) is None:
+        db.add(LiveIdentity(id=1))
+    rule = db.get(Rule, registry.rule.id)
+    if rule is None:
+        rule = Rule(id=registry.rule.id, no_training="PROHIBITED" in registry.rule.confidential.training,
+                    allow_public=registry.rule.public_allowed)
+        db.add(rule)
+        db.flush()
+    existing_rule = db.get(RuleVersion, (registry.rule.id, registry.rule.version))
+    if existing_rule is None:
+        db.add(RuleVersion(rule_id=registry.rule.id, version=registry.rule.version,
+                           summary=registry.rule.summary, requirements=registry.rule.requirements()))
+    elif existing_rule.requirements != registry.rule.requirements():
+        raise ValueError("A published rule version cannot change. Increase the rule version instead.")
+    rule.current_version = registry.rule.version
+    rule.allow_public = registry.rule.public_allowed
+
+    for source in registry.sources:
+        _service(db, source.id, source.name, "SOURCE", source.policy_url, source.fixture, url_check)
+    for provider in registry.providers:
+        _service(db, provider.id, provider.name, "PROVIDER", provider.policy_url, provider.fixture, url_check)
+
+    for actor in registry.actors:
+        row = db.get(Actor, actor.id) or Actor(id=actor.id)
+        row.display_name, row.department, row.title = actor.name, actor.department, actor.title
+        if actor.id in actor_tokens:
+            row.token_hash = token_hash(actor_tokens[actor.id])
+        db.add(row)
+
+    for resource in registry.resources:
+        source = registry.source(resource.source)
+        if source.kind == "vault":
+            data = vault_path(vault_root(registry, source), resource.path).read_bytes()
+            if not data.strip() or len(data) > MAX_VAULT_BYTES or b"\x00" in data:
+                raise ValueError(f"Vault document {resource.path} is empty, binary or too large")
+            repository, commit, kind = f"vault:{source.id}", content_sha1(data), "VAULT"
+        else:
+            repository, commit, kind = source.repo, resource.commit, "GITHUB"
+        row = db.get(LiveResource, resource.id) or LiveResource(id=resource.id)
+        row.service_id, row.repository, row.path, row.commit = source.id, repository, resource.path, commit
+        row.classification, row.source_kind, row.title = resource.classification, kind, resource.title or resource.path
+        db.add(row)
+    db.flush()
+
+    for workflow in registry.workflows:
+        row = db.get(Workflow, workflow.id) or Workflow(id=workflow.id)
+        row.name, row.actor_id, row.provider_id = workflow.name, workflow.actor, workflow.provider
+        row.operation, row.processor, row.rule_id = workflow.operation, workflow.processor, registry.rule.id
+        row.resource_ids, row.enabled = list(workflow.resources), True
+        db.add(row)
+    configured = {item.id for item in registry.workflows}
+    for row in db.scalars(select(Workflow)):
+        if row.id not in configured:
+            row.enabled = False
+
+
+def _service(db, service_id, name, kind, policy_url, fixture, url_check):
+    service = db.get(Service, service_id)
+    if service is None:
+        service = Service(id=service_id, name=name, source=policy_url or f"internal://{service_id}", kind=kind)
+        db.add(service)
+        db.flush()
+    service.name, service.kind = name, kind
+    if not policy_url:
+        return
+    if url_check:
+        url_check(policy_url, fixture)
+    source = db.get(LiveSource, service_id)
+    if source is None:
+        db.add(LiveSource(service_id=service_id, configured_url=policy_url, fixture=fixture))
+    elif source.configured_url != policy_url or source.fixture != fixture:
+        # A different URL is a different document: start its history again from the next fetch.
+        source.configured_url, source.fixture, source.fetch_status = policy_url, fixture, "PENDING"

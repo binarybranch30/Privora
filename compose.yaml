@@ -1,16 +1,17 @@
+name: privora
 services:
   db:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: policyguard
-      POSTGRES_USER: policyguard
-      POSTGRES_PASSWORD: policyguard
+      POSTGRES_DB: privora
+      POSTGRES_USER: privora
+      POSTGRES_PASSWORD: privora
     ports:
       - "127.0.0.1:55439:5432"
     volumes:
       - data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U policyguard -d policyguard"]
+      test: ["CMD-SHELL", "pg_isready -U privora -d privora"]
       interval: 3s
       timeout: 3s
       retries: 20

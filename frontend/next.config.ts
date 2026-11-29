@@ -1,14 +1,24 @@
 import type { NextConfig } from "next";
 
+// Each workspace is a separate Privora instance on its own loopback port.
+// PRIVORA_WORKSPACE_PORTS="sandbox=8002,production=8001"
+function workspacePorts() {
+  const pairs = (process.env.PRIVORA_WORKSPACE_PORTS ?? "sandbox=8002,production=8001").split(",").map(item => item.trim().split("="));
+  return pairs.map(([id, port]) => {
+    const number = Number(port);
+    if (!/^[a-z][a-z0-9_]{1,30}$/.test(id ?? "") || !Number.isInteger(number) || number < 1024 || number > 65535) {
+      throw new Error("Invalid PRIVORA_WORKSPACE_PORTS entry: " + id + "=" + port);
+    }
+    return { id, port: number };
+  });
+}
+
 const config: NextConfig = {
   poweredByHeader: false,
   async rewrites() {
-    const livePort = Number(process.env.PRIVORA_LIVE_API_PORT ?? 8001);
-    if (!Number.isInteger(livePort) || livePort < 1024 || livePort > 65535) throw new Error("Invalid loopback Live API port");
-    return [
-      { source: "/api/live/:path*", destination: "http://127.0.0.1:" + livePort + "/api/:path*" },
-      { source: "/api/:path*", destination: (process.env.PRIVORA_API_ORIGIN ?? "http://127.0.0.1:8000") + "/api/:path*" },
-    ];
+    return workspacePorts().map(({ id, port }) => ({
+      source: `/api/ws/${id}/:path*`, destination: `http://127.0.0.1:${port}/api/:path*`,
+    }));
   },
 };
 export default config;

@@ -1,0 +1,357 @@
+"""Durable task pipeline: admit, hold, resume and deliver work through the gateway.
+
+Every task is evaluated by the deterministic engine immediately before its body is read.
+A task that is not authorized waits (WAITING_POLICY) with its reason instead of failing,
+and resumes when authorization returns. A delivery whose outcome is uncertain after a
+crash is never resent.
+"""
+import asyncio
+import logging
+import sys
+from contextlib import AsyncExitStack
+from datetime import timedelta, timezone
+from uuid import uuid4
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from sqlalchemy import func, select
+
+from .db import Change, Receipt, Rule, Service, Version, now
+from .engine import evaluate_transfer
+from .live_connector import github_text
+from .live_models import LiveResource, LiveSource
+from .mcp_common import invoke
+from .models import Actor, Task, TaskEvent, Workflow, WorkloadSession
+from .policy_state import current_requirements, version_states
+from .registry import vault_root
+
+LOG = logging.getLogger(__name__)
+ACTIVE = ("QUEUED", "RUNNING", "WAITING_POLICY")
+FINAL = ("DELIVERED", "BLOCKED", "EXPIRED", "INTERRUPTED", "FAILED", "CANCELLED")
+MAX_ATTEMPTS = 3
+
+
+class TaskError(ValueError):
+    pass
+
+
+def aware(value):
+    return value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value
+
+
+def fresh(service, source, seconds):
+    if not source or source.fetch_status != "OK" or service.last_checked is None:
+        return False
+    return (now() - aware(service.last_checked)).total_seconds() <= seconds
+
+
+def latest_change_id(db, service):
+    if service is None or service.current_version is None:
+        return None
+    return db.scalar(select(Change.id).join(Version, Change.version_id == Version.id)
+                     .where(Version.service_id == service.id, Version.number == service.current_version))
+
+
+def evaluate(db, registry, *, provider_id, resource):
+    """Evaluate one (provider, resource) pair. Returns (decision, context)."""
+    provider = db.get(Service, provider_id)
+    rule = db.get(Rule, registry.rule.id)
+    requirement = current_requirements(db, rule)
+    stale = registry.workspace.stale_seconds
+    provider_source = db.get(LiveSource, provider_id)
+    current = db.scalar(select(Version).where(Version.service_id == provider_id, Version.number == provider.current_version)) if provider else None
+    source = db.get(Service, resource.service_id)
+    source_ok = bool(source and source.enabled)
+    source_feed = db.get(LiveSource, resource.service_id)
+    if source_ok and source_feed and resource.classification == "CONFIDENTIAL":
+        source_ok = fresh(source, source_feed, stale) and source.approved_version == source.current_version
+    decision = evaluate_transfer(
+        classification=resource.classification, provider=provider,
+        provider_fresh=bool(provider and fresh(provider, provider_source, stale)),
+        states=version_states(db, current), requirements=requirement.requirements if requirement else {},
+        source=source, source_ok=source_ok,
+    )
+    change_id = latest_change_id(db, provider) if decision.decision == "REVIEW_REQUIRED" else None
+    return decision, {"policy_version": provider.current_version if provider else None,
+                      "rule_version": requirement.version if requirement else None, "change_id": change_id}
+
+
+class StdioPool:
+    """Long-lived MCP stdio sessions to the vault and receivers, restarted on failure.
+
+    Each session lives in its own owner task, because anyio requires a stdio client to be
+    opened and closed by the same task.
+    """
+
+    def __init__(self):
+        self.sessions = {}
+
+    async def get(self, key, args, env):
+        if key in self.sessions:
+            return self.sessions[key][0]
+        ready = asyncio.get_running_loop().create_future()
+        stop = asyncio.Event()
+
+        async def own():
+            try:
+                async with AsyncExitStack() as stack:
+                    read, write = await stack.enter_async_context(stdio_client(StdioServerParameters(
+                        command=sys.executable, args=args, env=env)))
+                    session = await stack.enter_async_context(ClientSession(read, write))
+                    await session.initialize()
+                    ready.set_result(session)
+                    await stop.wait()
+            except BaseException as error:  # noqa: BLE001 - surfaced to the caller through the future
+                if not ready.done():
+                    ready.set_exception(error if isinstance(error, Exception) else RuntimeError("session cancelled"))
+
+        owner = asyncio.create_task(own())
+        session = await ready
+        self.sessions[key] = (session, stop, owner)
+        return session
+
+    async def drop(self, key):
+        entry = self.sessions.pop(key, None)
+        if entry:
+            entry[1].set()
+            try:
+                await asyncio.wait_for(entry[2], timeout=5)
+            except (Exception, asyncio.CancelledError):  # noqa: BLE001 - a dead subprocess has nothing left to close
+                entry[2].cancel()
+
+    async def close(self):
+        for key in list(self.sessions):
+            await self.drop(key)
+
+
+class TaskQueue:
+    def __init__(self, registry, settings, db_factory, lock, *, pool=None, read_github=github_text):
+        self.registry, self.settings, self.db_factory, self.lock = registry, settings, db_factory, lock
+        self.pool = pool or StdioPool()
+        self.read_github = read_github
+        self.last_provider = None
+        self.wake = asyncio.Event()
+
+    # ----------------------------------------------------------- submission
+    def submit(self, actor_id, workflow_id, resource_id, client_task_id, session_id=None):
+        with self.db_factory.begin() as db:
+            existing = db.scalar(select(Task).where(Task.actor_id == actor_id, Task.client_task_id == client_task_id))
+            if existing:
+                if (existing.workflow_id, existing.resource_id) != (workflow_id, resource_id):
+                    raise TaskError("This client task ID was already used for a different request")
+                return task_view(db, existing)
+            actor = db.get(Actor, actor_id)
+            workflow = db.get(Workflow, workflow_id)
+            if not actor or not actor.enabled:
+                raise TaskError("Unknown or disabled actor")
+            if not workflow or not workflow.enabled or workflow.actor_id != actor_id:
+                raise TaskError("Workflow not available to this actor")
+            if resource_id not in workflow.resource_ids or not db.get(LiveResource, resource_id):
+                raise TaskError("Resource is not registered for this workflow")
+            resource = db.get(LiveResource, resource_id)
+            created = now()
+            task = Task(id=str(uuid4()), actor_id=actor_id, client_task_id=client_task_id, workflow_id=workflow_id,
+                        resource_id=resource_id, provider_id=workflow.provider_id, classification=resource.classification,
+                        status="QUEUED", session_id=session_id, created_at=created, updated_at=created,
+                        expires_at=created + timedelta(minutes=self.registry.workspace.task_ttl_minutes))
+            db.add(task)
+            db.flush()
+            db.add(TaskEvent(task_id=task.id, status="QUEUED", at=created))
+            view = task_view(db, task)
+        self.wake.set()
+        return view
+
+    def cancel(self, task_id):
+        with self.db_factory.begin() as db:
+            task = db.get(Task, task_id)
+            if not task or task.status not in ("QUEUED", "WAITING_POLICY"):
+                raise TaskError("Only queued or waiting tasks can be cancelled")
+            self._move(db, task, "CANCELLED", reason="CANCELLED_BY_REVIEWER")
+
+    # ---------------------------------------------------------- processing
+    def _move(self, db, task, status, *, decision=None, ctx=None, reason=None, trace=None, event=None):
+        task.status, task.updated_at = status, now()
+        if decision is not None:
+            task.decision, task.reason = decision.decision, decision.reason
+            trace = decision.trace_dicts()
+        if reason is not None:
+            task.reason = reason
+        if ctx:
+            task.policy_version, task.rule_version = ctx["policy_version"], ctx["rule_version"]
+            task.policy_change_id = ctx["change_id"]
+        db.add(TaskEvent(task_id=task.id, status=event or status, decision=task.decision, reason=task.reason,
+                         policy_change_id=task.policy_change_id, policy_version=task.policy_version,
+                         rule_version=task.rule_version, trace=trace))
+
+    def _next_queued(self, db):
+        providers = list(db.scalars(select(Task.provider_id).where(Task.status == "QUEUED").distinct().order_by(Task.provider_id)))
+        if not providers:
+            return None
+        later = [item for item in providers if self.last_provider is None or item > self.last_provider]
+        provider = (later or providers)[0]
+        self.last_provider = provider
+        return db.scalar(select(Task).where(Task.status == "QUEUED", Task.provider_id == provider)
+                         .order_by(Task.created_at).limit(1).with_for_update())
+
+    async def process_next(self):
+        async with self.lock:
+            with self.db_factory.begin() as db:
+                task = self._next_queued(db)
+                if task is None:
+                    return False
+                if task.expires_at and aware(task.expires_at) < now():
+                    self._move(db, task, "EXPIRED", reason="TASK_EXPIRED")
+                    return True
+                resource = db.get(LiveResource, task.resource_id)
+                decision, ctx = evaluate(db, self.registry, provider_id=task.provider_id, resource=resource)
+                if decision.decision == "BLOCK":
+                    self._move(db, task, "BLOCKED", decision=decision, ctx=ctx)
+                    return True
+                if decision.decision == "REVIEW_REQUIRED":
+                    self._move(db, task, "WAITING_POLICY", decision=decision, ctx=ctx)
+                    return True
+                task.attempts += 1
+                self._move(db, task, "RUNNING", decision=decision, ctx=ctx, event="ADMITTED")
+                job = {"id": task.id, "provider": task.provider_id, "attempts": task.attempts,
+                       "processor": db.get(Workflow, task.workflow_id).processor,
+                       "resource": {"kind": resource.source_kind, "source": resource.service_id, "repository": resource.repository,
+                                    "path": resource.path, "commit": resource.commit}}
+            sent = False
+            try:
+                async with asyncio.timeout(30):
+                    body = await self.read(job["resource"])
+                    receiver = await self.receiver(job["provider"])
+                    sent = True
+                    receipt = await invoke(receiver, "process", {"content": body, "request_id": job["id"], "processor": job["processor"]})
+                if receipt.get("request_id") != job["id"]:
+                    raise ValueError("Receipt does not match the request")
+            except Exception as error:  # noqa: BLE001 - every failure is recorded on the task
+                LOG.warning("Task %s delivery failed (%s)", job["id"], type(error).__name__)
+                await self.pool.drop(f"receiver:{job['provider']}")
+                with self.db_factory.begin() as db:
+                    task = db.get(Task, job["id"])
+                    if sent and not db.get(Receipt, job["id"]):
+                        self._move(db, task, "INTERRUPTED", reason="DELIVERY_OUTCOME_UNKNOWN")
+                    elif sent:
+                        self._delivered(db, task)
+                    elif job["attempts"] < MAX_ATTEMPTS:
+                        self._move(db, task, "QUEUED", reason="SOURCE_OR_RECEIVER_RETRY")
+                    else:
+                        self._move(db, task, "FAILED", reason="SOURCE_OR_RECEIVER_UNAVAILABLE")
+                return True
+            with self.db_factory.begin() as db:
+                self._delivered(db, db.get(Task, job["id"]))
+        return True
+
+    def _delivered(self, db, task):
+        task.delivered_at = now()
+        self._move(db, task, "DELIVERED", reason=task.reason)
+
+    async def read(self, resource):
+        if resource["kind"] == "VAULT":
+            source = self.registry.source(resource["source"])
+            root = str(vault_root(self.registry, source).resolve())
+            vault = await self.pool.get(f"vault:{source.id}", ["-m", "privora.vault", "--root", root], {})
+            try:
+                document = await invoke(vault, "get_document", {"path": resource["path"], "sha1": resource["commit"]})
+            except Exception:
+                await self.pool.drop(f"vault:{source.id}")
+                raise
+            return document["text"]
+        return await self.read_github(self.settings, resource["repository"], resource["path"], resource["commit"])
+
+    async def receiver(self, provider_id):
+        provider = self.registry.provider(provider_id)
+        args = ["-m", "privora.downstream", "analyzer", "--receiver", provider_id, "--processors", ",".join(provider.processors)]
+        return await self.pool.get(f"receiver:{provider_id}", args, {"DATABASE_URL": self.settings.database_url})
+
+    def reconcile_waiting(self):
+        """Re-evaluate held tasks. Resume the ones that are now authorized; expire old ones."""
+        resumed = 0
+        with self.db_factory.begin() as db:
+            cache = {}
+            for task in db.scalars(select(Task).where(Task.status == "WAITING_POLICY").order_by(Task.created_at).limit(1000)):
+                if task.expires_at and aware(task.expires_at) < now():
+                    self._move(db, task, "EXPIRED", reason="TASK_EXPIRED")
+                    continue
+                resource = db.get(LiveResource, task.resource_id)
+                key = (task.provider_id, resource.service_id, resource.classification)
+                if key not in cache:
+                    cache[key] = evaluate(db, self.registry, provider_id=task.provider_id, resource=resource)
+                decision, ctx = cache[key]
+                if decision.decision == "ALLOW":
+                    self._move(db, task, "QUEUED", decision=decision, ctx=ctx, event="RESUMED")
+                    resumed += 1
+                elif decision.decision == "BLOCK":
+                    self._move(db, task, "BLOCKED", decision=decision, ctx=ctx)
+                elif decision.reason != task.reason or ctx["policy_version"] != task.policy_version:
+                    self._move(db, task, "WAITING_POLICY", decision=decision, ctx=ctx)
+        if resumed:
+            self.wake.set()
+        return resumed
+
+    def recover(self):
+        """After a restart: settle tasks that were mid-delivery. Never resend them."""
+        with self.db_factory.begin() as db:
+            for task in db.scalars(select(Task).where(Task.status == "RUNNING")):
+                if db.get(Receipt, task.id):
+                    self._delivered(db, task)
+                else:
+                    self._move(db, task, "INTERRUPTED", reason="DELIVERY_OUTCOME_UNKNOWN")
+
+    async def worker(self):
+        while True:
+            try:
+                busy = await self.process_next()
+            except Exception as error:  # noqa: BLE001 - keep the worker alive and visible in logs
+                LOG.warning("Task worker pass failed (%s)", type(error).__name__)
+                busy = False
+            if not busy:
+                self.wake.clear()
+                try:
+                    await asyncio.wait_for(self.wake.wait(), timeout=1)
+                except TimeoutError:
+                    pass
+
+    async def reconciler(self, seconds=2):
+        while True:
+            await asyncio.sleep(seconds)
+            try:
+                async with self.lock:
+                    self.reconcile_waiting()
+            except Exception as error:  # noqa: BLE001
+                LOG.warning("Task reconcile pass failed (%s)", type(error).__name__)
+
+
+def task_view(db, task, *, with_receipt=True):
+    actor = db.get(Actor, task.actor_id)
+    workflow = db.get(Workflow, task.workflow_id)
+    resource = db.get(LiveResource, task.resource_id)
+    provider = db.get(Service, task.provider_id)
+    receipt = db.get(Receipt, task.id) if with_receipt else None
+    return {
+        "id": task.id, "client_task_id": task.client_task_id, "status": task.status, "decision": task.decision,
+        "reason": task.reason, "actor": {"id": task.actor_id, "name": actor.display_name if actor else task.actor_id,
+                                          "department": actor.department if actor else ""},
+        "workflow": {"id": task.workflow_id, "name": workflow.name if workflow else "", "operation": workflow.operation if workflow else ""},
+        "resource": {"id": task.resource_id, "title": resource.title if resource else task.resource_id,
+                     "classification": task.classification},
+        "provider": {"id": task.provider_id, "name": provider.name if provider else task.provider_id},
+        "policy_version": task.policy_version, "rule_version": task.rule_version, "policy_change_id": task.policy_change_id,
+        "attempts": task.attempts, "created_at": task.created_at, "updated_at": task.updated_at,
+        "expires_at": task.expires_at, "delivered_at": task.delivered_at,
+        "receipt": {"received_at": receipt.received_at, "byte_count": receipt.byte_count, "processor": receipt.processor,
+                    "receiver": receipt.receiver, "result": receipt.result} if receipt else None,
+    }
+
+
+def active_session(db):
+    return db.scalar(select(WorkloadSession).where(WorkloadSession.stopped_at.is_(None))
+                     .order_by(WorkloadSession.started_at.desc()).limit(1))
+
+
+def status_counts(db, since=None):
+    query = select(Task.status, func.count()).group_by(Task.status)
+    if since is not None:
+        query = query.where(Task.created_at >= since)
+    return {status: count for status, count in db.execute(query)}

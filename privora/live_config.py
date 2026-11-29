@@ -1,5 +1,6 @@
 import os
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -19,18 +20,10 @@ class LiveSettings:
     chat_url: str = ""
     chat_model: str = ""
     chat_key: str = ""
-    check_seconds: int = 900
-    stale_seconds: int = 3600
-    analyzer_policy_url: str = ""
-    analyzer_b_policy_url: str = ""
-    demo_public_resource: str = ""
     fixture_ca: str = ""
-    queue_resources: frozenset[str] = frozenset()
-
-    demo_resource: str = ""
-    demo_count: int = 30
-    demo_port: int = 8001
-    demo_interval: float = 2.0
+    workspace: str = "live"
+    registry_path: str = ""
+    actor_tokens: dict = field(default_factory=dict)
 
     @classmethod
     def load(cls):
@@ -38,6 +31,7 @@ class LiveSettings:
         if not path.is_file():
             raise ValueError("Live settings file was not found")
         values = dotenv_values(path, interpolate=False)
+        tokens_file = values.get("LIVE_ACTOR_TOKENS") or ""
         settings = cls(
             database_url=values["LIVE_DATABASE_URL"], admin_secret=values["LIVE_ADMIN_SECRET"],
             mcp_secret=values["LIVE_MCP_SECRET"],
@@ -46,34 +40,36 @@ class LiveSettings:
             github_policy_url=values.get("LIVE_GITHUB_POLICY_URL") or "",
             github_repo=values.get("LIVE_GITHUB_REPO") or "", chat_url=values.get("LIVE_LLM_URL") or "",
             chat_model=values.get("LIVE_LLM_MODEL") or "", chat_key=values.get("LIVE_LLM_KEY") or "",
-            analyzer_policy_url=values.get("LIVE_ANALYZER_POLICY_URL") or "",
-            analyzer_b_policy_url=values.get("LIVE_ANALYZER_B_POLICY_URL") or "",
-            demo_public_resource=values.get("LIVE_DEMO_PUBLIC_RESOURCE") or "",
             fixture_ca=values.get("LIVE_POLICY_FIXTURE_CA") or "",
-            demo_resource=values.get("LIVE_DEMO_RESOURCE") or "",
-            demo_count=int(values.get("LIVE_DEMO_COUNT") or 30),
-            demo_port=int(values.get("LIVE_DEMO_MCP_PORT") or 8001),
-            demo_interval=float(values.get("LIVE_DEMO_ITEM_INTERVAL") or 2),
-            queue_resources=frozenset(item.strip() for item in (values.get("LIVE_QUEUE_SYNTHETIC_RESOURCES") or "").split(",") if item.strip()),
+            workspace=values.get("LIVE_WORKSPACE") or "live",
+            registry_path=values.get("LIVE_REGISTRY") or "",
+            actor_tokens=load_actor_tokens(tokens_file, base=path.parent) if tokens_file else {},
         )
-        db = make_url(settings.database_url)
-        if db.drivername != "postgresql+psycopg" or db.database != "policyguard_live" or db.username != "policyguard_live":
-            raise ValueError("Live requires its dedicated PostgreSQL database and role")
-        if min(len(settings.admin_secret), len(settings.mcp_secret)) < 24 or settings.admin_secret == settings.mcp_secret:
-            raise ValueError("Configure distinct Live admin and MCP secrets of at least 24 characters")
-        if any((settings.chat_url, settings.chat_model, settings.chat_key)) and not all((settings.chat_url, settings.chat_model, settings.chat_key)):
-            raise ValueError("Complete the optional LLM configuration")
-        if settings.queue_resources and not (settings.fixture_ca and settings.analyzer_policy_url):
-            raise ValueError("The synthetic queue requires the controlled HTTPS fixture")
-        if settings.demo_resource and (
-            settings.demo_resource not in settings.queue_resources or not 1 <= settings.demo_count <= 50
-            or not 1024 <= settings.demo_port <= 65535 or not 1 <= settings.demo_interval <= 10
-        ):
-            raise ValueError("Configure an allowlisted demo resource, 1?50 items, a loopback MCP port, and a 1?10 second item interval")
-        if settings.analyzer_b_policy_url and (
-            settings.analyzer_b_policy_url == settings.analyzer_policy_url or not settings.fixture_ca
-            or not settings.demo_resource or settings.demo_public_resource not in settings.queue_resources
-            or settings.demo_public_resource == settings.demo_resource
-        ):
-            raise ValueError("Configure a separate Analyzer B HTTPS policy and a distinct allowlisted public fixture")
+        settings.validate()
         return settings
+
+    def validate(self):
+        if not re.fullmatch(r"[a-z][a-z0-9_]{1,30}", self.workspace):
+            raise ValueError("LIVE_WORKSPACE must be a short lowercase identifier")
+        db = make_url(self.database_url)
+        expected = f"privora_{self.workspace}"
+        if db.drivername != "postgresql+psycopg" or db.database != expected or db.username != expected:
+            raise ValueError(f"Workspace '{self.workspace}' requires its dedicated PostgreSQL database and role named {expected}")
+        if min(len(self.admin_secret), len(self.mcp_secret)) < 24 or self.admin_secret == self.mcp_secret:
+            raise ValueError("Configure distinct admin and MCP secrets of at least 24 characters")
+        if any((self.chat_url, self.chat_model, self.chat_key)) and not all((self.chat_url, self.chat_model, self.chat_key)):
+            raise ValueError("Complete the optional LLM configuration")
+        weak = [actor for actor, token in self.actor_tokens.items() if len(token) < 24 or token in (self.admin_secret, self.mcp_secret)]
+        if weak:
+            raise ValueError(f"Actor tokens must be unique and at least 24 characters: {sorted(weak)}")
+
+
+def load_actor_tokens(path, base=Path(".")):
+    path = Path(path)
+    path = path if path.is_absolute() else base / path
+    if not path.is_file():
+        raise ValueError("Actor token file was not found")
+    tokens = {key.strip(): value.strip() for key, value in dotenv_values(path, interpolate=False).items() if value}
+    if len(set(tokens.values())) != len(tokens):
+        raise ValueError("Each actor needs its own token")
+    return tokens

@@ -1,0 +1,40 @@
+Subject: Charged twice for November subscription - refund request
+From: Marcus Okafor <accounts@tidewater-studio.example>
+Account: Tidewater Studio (ACC-41288)
+Plan: Team (annual seats billed monthly)
+Received: 2026-11-27 16:05 IST
+Channel: Web form
+
+Hello,
+
+I hope you are well. I'm writing because it looks like we were charged twice
+for our November subscription.
+
+Looking at our company credit card statement, there are two identical charges
+from Northstar Technologies on 2026-11-01:
+
+  2026-11-01   NORTHSTAR TECH*SUBSCR   USD 348.00
+  2026-11-01   NORTHSTAR TECH*SUBSCR   USD 348.00
+
+In the billing section of our dashboard I can only see a single invoice
+(INV-NS-118204) for USD 348.00, so I believe the second charge was made in
+error by the payment system rather than being a separate purchase.
+
+Could you please:
+
+1. Confirm whether the second charge was a duplicate, and
+2. Issue a refund for the extra USD 348.00 to the same credit card.
+
+If it helps, the card ends in 4417 and the card holder name on the account is
+the studio's finance contact. I'm happy to send a redacted copy of the
+statement if you need it for your records.
+
+There is no rush on our side beyond getting it sorted before our books close
+at month end. We've been very happy with the product and just want to make
+sure the billing is straight.
+
+Thank you so much for your help.
+
+Kind regards,
+Marcus
+Studio Manager, Tidewater Studio

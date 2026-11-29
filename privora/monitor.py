@@ -1,13 +1,9 @@
 import difflib
 import hashlib
-import os
 import re
 from typing import Literal, Protocol
-from urllib.parse import urlsplit
-from urllib.robotparser import RobotFileParser
 
 import httpx
-from bs4 import BeautifulSoup
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 from sqlalchemy import select
 
@@ -15,9 +11,10 @@ from .db import Change, Rule, Service, Version, now
 
 SAFE = "Customer-submitted documents are not used for AI model training."
 DRIFT = "Customer-submitted documents may be used to improve our AI models unless an applicable opt-out is enabled."
-DEMO_SERVICE = "external_analyzer"
 USER_AGENT = "PrivoraMCP"
-LIMIT = 512_000
+# Raw response cap. Modern policy pages inline large scripts, so the HTML can be several
+# megabytes even when the policy text is small.
+LIMIT = 4_000_000
 
 Topic = Literal["AI training", "Data sharing", "Data retention", "Third-party processing",
                 "Confidential-data processing", "Privacy opt-outs", "Unclassified"]
@@ -89,48 +86,8 @@ class ChatExtractor:
         return json.loads(response.json()["choices"][0]["message"]["content"])["clauses"]
 
 
-def configured_extractor():
-    url = os.getenv("LLM_CHAT_URL")
-    return ChatExtractor(url, os.environ["LLM_MODEL"], os.environ["LLM_API_KEY"]) if url else MockExtractor()
-
-
 def normalize(value):
     return "\n".join(line for raw in value.splitlines() if (line := " ".join(raw.split())))
-
-
-async def fetch_policy(url):
-    parsed = urlsplit(url)
-    if parsed.scheme not in {"https", "http"} or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError("Expected a configured public HTTP(S) policy URL")
-    async with httpx.AsyncClient(timeout=8, headers={"User-Agent": USER_AGENT}, trust_env=False) as client:
-        async def read(target):
-            async with client.stream("GET", target) as response:
-                response.raise_for_status()
-                data = bytearray()
-                async for chunk in response.aiter_bytes(chunk_size=8192):
-                    data.extend(chunk)
-                    if len(data) > LIMIT:
-                        raise ValueError("Policy exceeds fetch size limit")
-                return data.decode(response.encoding or "utf-8", errors="replace"), response.headers.get("content-type", "")
-
-        robots = RobotFileParser()
-        try:
-            content, _ = await read(f"{parsed.scheme}://{parsed.netloc}/robots.txt")
-            robots.parse(content.splitlines())
-            if not robots.can_fetch(USER_AGENT, url):
-                raise ValueError("Source disallowed by robots.txt")
-        except httpx.HTTPStatusError as error:
-            if error.response.status_code not in {404, 410}:
-                raise
-        content, content_type = await read(url)
-    if "text/plain" in content_type:
-        return normalize(content)
-    soup = BeautifulSoup(content, "html.parser")
-    for element in soup.select("script, style, nav, footer, header, noscript, aside"):
-        element.decompose()
-    root = soup.find("main") or soup.find("article") or soup.body or soup
-    paragraphs = [element.get_text(" ", strip=True) for element in root.find_all(["p", "li", "h1", "h2", "h3", "h4", "tr"])]
-    return normalize("\n".join(paragraphs) if paragraphs else root.get_text(" ", strip=True))
 
 
 def changed_passages(previous, content):
@@ -142,8 +99,7 @@ def changed_passages(previous, content):
         for tag, i, j, k, l in diff.get_opcodes() if tag != "equal"
     ]
 
-async def observe(db, service: Service, content: str, extractor, *, organization_id="demo-org",
-                  cosmetic_equivalent=None):
+async def observe(db, service: Service, content: str, extractor, *, organization_id, cosmetic_equivalent=None):
     content = normalize(content)
     if not content:
         raise ValueError("Policy is empty")

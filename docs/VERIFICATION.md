@@ -11,8 +11,8 @@ Verified locally on Windows with Python 3.12.10, MCP SDK 1.30.0, PostgreSQL 17, 
 | uv run alembic current | Reported 90e57e9cadb9 at head |
 | uv run alembic check | No upgrade operations pending |
 | uv run pytest -q | 3 passed using isolated SQLite files |
-| docker compose exec -T db createdb -U policyguard policyguard_test | Created dedicated PostgreSQL test database |
-| uv run pytest -q with TEST_DATABASE_URL=postgresql+psycopg://policyguard:policyguard@127.0.0.1:55439/policyguard_test | 3 passed on PostgreSQL |
+| docker compose exec -T db createdb -U privora privora_test | Created dedicated PostgreSQL test database |
+| uv run pytest -q with TEST_DATABASE_URL=postgresql+psycopg://privora:privora@127.0.0.1:55439/privora_test | 3 passed on PostgreSQL |
 | npm.cmd --prefix frontend run lint | Passed without warnings after correcting PostCSS export |
 | npm.cmd --prefix frontend run build | Production build and TypeScript checks passed |
 | uv run uvicorn privora.api:app --host 127.0.0.1 --port 8000 | Started the API and MCP gateway |

@@ -1,0 +1,527 @@
+"""Privora workspace instance: dashboard API, policy monitor, task worker and MCP gateway.
+
+One process serves one workspace (for example Production or Sandbox) with its own
+database and credentials. Every instance runs this same code; only the registry file
+and settings differ.
+"""
+import asyncio
+import logging
+import secrets
+import time
+from contextlib import asynccontextmanager, suppress
+from datetime import timedelta
+from typing import Annotated, Any
+from uuid import uuid4
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
+from mcp.server.fastmcp import Context, FastMCP
+from pydantic import BaseModel, Field, SecretStr
+from sqlalchemy import func, select
+from starlette.responses import JSONResponse
+
+from .claims import DIMENSIONS, LABELS, describe
+from .db import Change, Receipt, Rule, Service, Version, now, sessions
+from .engine import requirement_steps
+from .live_config import LiveSettings
+from .live_connector import github_text
+from .live_fetch import FetchError, fetch_live_policy, fixture_url, permitted_url
+from .live_models import LiveIdentity, LiveResource, LiveReview, LiveSource
+from .mcp_common import locked_service
+from .models import Actor, PolicyClaim, RuleVersion, Task, TaskEvent, Workflow, WorkloadSession
+from .policy_state import approve_current, record_observation, version_row, version_states
+from .registry import load_registry, sync_registry, token_hash
+from .tasks import TaskError, TaskQueue, active_session, aware, evaluate, status_counts, task_view
+
+LOG = logging.getLogger(__name__)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+COOKIE = "privora_session"
+MUTATION_HEADER = "x-privora-live"
+
+
+class Login(BaseModel):
+    secret: SecretStr
+
+
+class ReviewInput(BaseModel):
+    version: Annotated[int, Field(ge=1)]
+    evidence: Annotated[str, Field(min_length=10, max_length=2000)]
+
+
+class WorkloadInput(BaseModel):
+    rate_per_min: Annotated[int, Field(ge=1, le=240)] = 30
+
+
+def matches(provided, expected):
+    return bool(provided and expected and secrets.compare_digest(provided.encode(), expected.encode()))
+
+
+def state_json(state):
+    return {"dimension": state.dimension, "label": LABELS[state.dimension], "status": state.status, "value": state.value,
+            "text": describe(state.dimension, state.value) if state.value is not None else
+            ("unclear wording" if state.status == "AMBIGUOUS" else "not stated"),
+            "quotes": list(state.quotes), "ambiguous": list(state.ambiguous)}
+
+
+def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=github_text, schedule=True):
+    db_factory = sessions(settings.database_url)
+    lock = asyncio.Lock()
+    browser_sessions = {}
+    background = []
+    monitored = registry.monitored()
+    queue = TaskQueue(registry, settings, db_factory, lock, read_github=read_github)
+    cookie_path = f"/api/ws/{registry.workspace.id}"
+
+    def url_check(url, fixture):
+        (fixture_url if fixture else lambda value: permitted_url(value, settings.policy_hosts))(url)
+        if fixture and not settings.fixture_ca:
+            raise ValueError("A fixture policy source needs LIVE_POLICY_FIXTURE_CA")
+
+    # ------------------------------------------------------------ monitoring
+    async def refresh(service_id):
+        if service_id not in monitored:
+            raise HTTPException(404, "Policy source not found")
+        with db_factory() as db:
+            source = db.get(LiveSource, service_id)
+            url, fixture = source.configured_url, source.fixture
+        attempt, error = now(), None
+        try:
+            if fixture:
+                final_url, content = await fetch(url, settings.policy_hosts, fixture_ca=settings.fixture_ca)
+            else:
+                final_url, content = await fetch(url, settings.policy_hosts)
+        except FetchError as problem:
+            error = str(problem)
+        except (httpx.HTTPError, OSError, ValueError, TimeoutError):
+            error = "FETCH_FAILED"
+        async with lock:
+            with db_factory.begin() as db:
+                service = locked_service(db, service_id)
+                source = db.get(LiveSource, service_id)
+                source.last_attempt = attempt
+                if error:
+                    source.fetch_status = error
+                    result = {"status": error, "changed": False}
+                else:
+                    service.source = final_url
+                    rule = db.get(Rule, registry.rule.id)
+                    version, change = record_observation(db, service, content, rule=rule,
+                                                         auto_authorize=registry.workspace.auto_authorize)
+                    source.fetch_status = "OK"
+                    result = {"status": "OK", "version": version.number, "changed": change is not None,
+                              "change_id": change.id if change else None}
+            queue.reconcile_waiting()
+        return result
+
+    async def monitor_loop():
+        while True:
+            for service_id in list(monitored):
+                try:
+                    await refresh(service_id)
+                except Exception as error:  # noqa: BLE001 - one failing source must not stop the others
+                    LOG.warning("Policy refresh for %s failed (%s)", service_id, type(error).__name__)
+            await asyncio.sleep(registry.workspace.check_seconds)
+
+    # ----------------------------------------------------------------- MCP
+    mcp = FastMCP("Privora", stateless_http=True, json_response=True, streamable_http_path="/")
+
+    def caller(ctx: Context):
+        request = ctx.request_context.request
+        actor_id = getattr(request.state, "actor_id", None) if request is not None else None
+        if not actor_id:
+            raise ValueError("This tool needs an actor credential")
+        return actor_id
+
+    @mcp.tool()
+    def list_my_workflows(ctx: Context) -> dict[str, Any]:
+        """List the workflows and registered resources this actor may submit."""
+        actor_id = caller(ctx)
+        with db_factory() as db:
+            items = []
+            for workflow in db.scalars(select(Workflow).where(Workflow.actor_id == actor_id, Workflow.enabled)):
+                resources = [db.get(LiveResource, rid) for rid in workflow.resource_ids]
+                items.append({"id": workflow.id, "name": workflow.name, "operation": workflow.operation,
+                              "provider": workflow.provider_id,
+                              "resources": [{"id": r.id, "title": r.title, "classification": r.classification} for r in resources if r]})
+        return {"actor": actor_id, "workflows": items}
+
+    @mcp.tool()
+    def submit_task(workflow_id: str, resource_id: str, client_task_id: str, ctx: Context) -> dict[str, Any]:
+        """Submit a registered resource to a workflow. Returns the task and its current status.
+
+        A task may wait (WAITING_POLICY) if the provider's current terms do not meet the
+        organisation's rules. Poll get_task_status; waiting is never reported as delivered.
+        """
+        if not 1 <= len(client_task_id) <= 80:
+            raise ValueError("client_task_id must be 1-80 characters")
+        actor_id = caller(ctx)
+        with db_factory() as db:
+            session = active_session(db)
+        try:
+            return jsonable_encoder(queue.submit(actor_id, workflow_id, resource_id, client_task_id,
+                                                 session_id=session.id if session else None))
+        except TaskError as error:
+            raise ValueError(str(error)) from None
+
+    @mcp.tool()
+    def get_task_status(task_id: str, ctx: Context) -> dict[str, Any]:
+        """Return a task's status, reason and receipt result."""
+        actor_id = caller(ctx)
+        with db_factory() as db:
+            task = db.get(Task, task_id)
+            if task is None or task.actor_id != actor_id:
+                raise ValueError("Task not found")
+            return jsonable_encoder(task_view(db, task))
+
+    @mcp.tool()
+    def list_my_tasks(ctx: Context, limit: int = 20) -> dict[str, Any]:
+        """List this actor's most recent tasks."""
+        actor_id = caller(ctx)
+        with db_factory() as db:
+            rows = db.scalars(select(Task).where(Task.actor_id == actor_id).order_by(Task.created_at.desc()).limit(max(1, min(limit, 100))))
+            return jsonable_encoder({"tasks": [task_view(db, row, with_receipt=False) for row in rows]})
+
+    @mcp.tool()
+    def get_workload_session(ctx: Context) -> dict[str, Any]:
+        """Report whether the organisation's simulated workload is switched on (sandbox only)."""
+        caller(ctx)
+        with db_factory() as db:
+            session = active_session(db)
+            return jsonable_encoder({"active": session is not None, "session_id": session.id if session else None,
+                                     "rate_per_min": session.rate_per_min if session else 0})
+
+    mcp_app = mcp.streamable_http_app()
+
+    # ----------------------------------------------------------- lifespan
+    @asynccontextmanager
+    async def lifespan(_):
+        with db_factory.begin() as db:
+            sync_registry(db, registry, actor_tokens=settings.actor_tokens, url_check=url_check)
+        queue.recover()
+        async with mcp.session_manager.run():
+            tasks = []
+            if schedule:
+                tasks = [asyncio.create_task(monitor_loop()), asyncio.create_task(queue.worker()),
+                         asyncio.create_task(queue.reconciler())]
+            background[:] = tasks
+            try:
+                yield
+            finally:
+                for task in tasks:
+                    task.cancel()
+                for task in tasks:
+                    with suppress(asyncio.CancelledError):
+                        await task
+                await queue.pool.close()
+                db_factory.kw["bind"].dispose()
+
+    app = FastAPI(title=f"Privora · {registry.workspace.name}", lifespan=lifespan)
+    app.mount("/mcp", mcp_app)
+    app.state.queue, app.state.refresh, app.state.db_factory = queue, refresh, db_factory
+
+    @app.middleware("http")
+    async def authenticate_mcp(request, call_next):
+        if request.url.path.rstrip("/") == "/mcp":
+            header = request.headers.get("authorization") or ""
+            token = header[7:] if header.startswith("Bearer ") else ""
+            actor_id = None
+            if token and not matches(token, settings.mcp_secret):
+                with db_factory() as db:
+                    actor = db.scalar(select(Actor).where(Actor.token_hash == token_hash(token), Actor.enabled))
+                    actor_id = actor.id if actor else None
+                if actor_id is None:
+                    return JSONResponse({"detail": "MCP credential required"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            elif not token:
+                return JSONResponse({"detail": "MCP credential required"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            request.state.actor_id = actor_id
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def admin(request: Request):
+        key = request.cookies.get(COOKIE)
+        if not key or browser_sessions.get(key, 0) <= time.monotonic():
+            raise HTTPException(401, "Sign in to this workspace")
+
+    def mutation(request: Request, _: Annotated[None, Depends(admin)]):
+        if request.headers.get(MUTATION_HEADER) != "1":
+            raise HTTPException(403, "Mutation header required")
+
+    @app.post("/api/session")
+    async def login(body: Login, request: Request, response: Response):
+        if request.headers.get(MUTATION_HEADER) != "1" or not matches(body.secret.get_secret_value(), settings.admin_secret):
+            raise HTTPException(401, "Invalid credentials")
+        for key in [key for key, expiry in browser_sessions.items() if expiry <= time.monotonic()]:
+            browser_sessions.pop(key)
+        if len(browser_sessions) >= 32:
+            raise HTTPException(429, "Too many sessions")
+        token = secrets.token_urlsafe(32)
+        browser_sessions[token] = time.monotonic() + 8 * 3600
+        response.set_cookie(COOKIE, token, httponly=True, samesite="strict", path=cookie_path, max_age=8 * 3600)
+        return {"authenticated": True}
+
+    @app.delete("/api/session", dependencies=[Depends(mutation)])
+    async def logout(request: Request, response: Response):
+        browser_sessions.pop(request.cookies.get(COOKIE), None)
+        response.delete_cookie(COOKIE, path=cookie_path)
+        return {"authenticated": False}
+
+    @app.get("/api/health")
+    async def health():
+        return {"workspace": registry.workspace.id, "workers": [not task.done() for task in background]}
+
+    # --------------------------------------------------------- read models
+    def provider_summary(db, service, config):
+        source = db.get(LiveSource, service.id)
+        current = version_row(db, service.id, service.current_version)
+        states = version_states(db, current)
+        requirement = db.get(RuleVersion, (registry.rule.id, registry.rule.version))
+        checks = {step.check: step.result for step in requirement_steps(states, requirement.requirements["CONFIDENTIAL"])} if states else {}
+        counts = dict(db.execute(select(Task.status, func.count()).where(Task.provider_id == service.id).group_by(Task.status)).all())
+        return {
+            "id": service.id, "name": service.name, "kind": service.kind,
+            "category": getattr(config, "category", ""), "description": getattr(config, "description", ""),
+            "processors": getattr(config, "processors", []),
+            "policy_url": source.configured_url if source else None, "fetch_status": source.fetch_status if source else "INTERNAL",
+            "last_checked": service.last_checked, "last_attempt": source.last_attempt if source else None,
+            "status": service.status, "reason": service.reason, "approval_origin": service.approval_origin,
+            "current_version": service.current_version, "approved_version": service.approved_version,
+            "dimensions": [state_json(states[name]) | {"check": checks.get(name)} for name in DIMENSIONS] if states else [],
+            "tasks": counts,
+        }
+
+    @app.get("/api/workspace", dependencies=[Depends(admin)])
+    async def workspace():
+        with db_factory() as db:
+            rule = db.get(RuleVersion, (registry.rule.id, registry.rule.version))
+        return jsonable_encoder({**registry.workspace.model_dump(), "rule": {"id": registry.rule.id, "version": registry.rule.version,
+                                 "summary": registry.rule.summary, "requirements": rule.requirements if rule else {}}})
+
+    @app.get("/api/overview", dependencies=[Depends(admin)])
+    async def overview():
+        with db_factory() as db:
+            day = now() - timedelta(days=1)
+            providers = [provider_summary(db, db.get(Service, item.id), item) for item in registry.providers if db.get(Service, item.id)]
+            actors = []
+            for actor in registry.actors:
+                counts = dict(db.execute(select(Task.status, func.count()).where(Task.actor_id == actor.id).group_by(Task.status)).all())
+                workflows = [w for w in registry.workflows if w.actor == actor.id]
+                actors.append({"id": actor.id, "name": actor.name, "department": actor.department, "title": actor.title,
+                               "workflows": [{"id": w.id, "name": w.name, "provider": w.provider} for w in workflows], "tasks": counts})
+            session = active_session(db)
+            latest = db.scalar(select(Change).where(Change.previous_id.is_not(None)).order_by(Change.id.desc()).limit(1))
+            return jsonable_encoder({
+                "workspace": registry.workspace.model_dump(),
+                "counts": status_counts(db), "counts_24h": status_counts(db, day),
+                "providers": providers, "actors": actors,
+                "workload": {"active": session is not None, "session_id": session.id if session else None,
+                             "started_at": session.started_at if session else None, "rate_per_min": session.rate_per_min if session else None},
+                "latest_change": change_brief(db, latest) if latest else None,
+                "waiting": db.scalar(select(func.count()).select_from(Task).where(Task.status == "WAITING_POLICY")),
+            })
+
+    def change_brief(db, change):
+        service = db.get(Service, change.service_id)
+        version = db.get(Version, change.version_id)
+        previous = db.get(Version, change.previous_id) if change.previous_id else None
+        return {"id": change.id, "service_id": change.service_id, "service": service.name if service else change.service_id,
+                "observed_at": change.observed_at, "relevance": change.relevance, "enforcement": change.enforcement,
+                "reason": change.reason, "carried_forward": change.carried_forward,
+                "version": version.number if version else None, "previous_version": previous.number if previous else None,
+                "is_current": bool(version and service and version.number == service.current_version),
+                "service_status": service.status if service else None,
+                "dimensions": change.clauses or [],
+                "held": db.scalar(select(func.count()).select_from(Task).where(Task.policy_change_id == change.id,
+                                                                               Task.status == "WAITING_POLICY"))}
+
+    @app.get("/api/tasks", dependencies=[Depends(admin)])
+    async def tasks(status: str | None = None, provider: str | None = None, actor: str | None = None, limit: int = 50):
+        with db_factory() as db:
+            query = select(Task).order_by(Task.updated_at.desc()).limit(max(1, min(limit, 200)))
+            if status:
+                query = query.where(Task.status.in_(status.split(",")))
+            if provider:
+                query = query.where(Task.provider_id == provider)
+            if actor:
+                query = query.where(Task.actor_id == actor)
+            return jsonable_encoder([task_view(db, row) for row in db.scalars(query)])
+
+    @app.get("/api/tasks/{task_id}", dependencies=[Depends(admin)])
+    async def task_detail(task_id: str):
+        with db_factory() as db:
+            task = db.get(Task, task_id)
+            if task is None:
+                raise HTTPException(404, "Task not found")
+            events = [{"id": e.id, "at": e.at, "status": e.status, "decision": e.decision, "reason": e.reason,
+                       "policy_change_id": e.policy_change_id, "policy_version": e.policy_version,
+                       "rule_version": e.rule_version, "trace": e.trace}
+                      for e in db.scalars(select(TaskEvent).where(TaskEvent.task_id == task_id).order_by(TaskEvent.id))]
+            return jsonable_encoder(task_view(db, task) | {"events": events})
+
+    @app.get("/api/events", dependencies=[Depends(admin)])
+    async def events(after: int = 0, limit: int = 200):
+        with db_factory() as db:
+            if after <= 0:
+                # First load: start from the recent past rather than replaying all history.
+                latest = db.scalar(select(func.max(TaskEvent.id))) or 0
+                after = max(0, latest - min(limit, 60))
+            rows = db.execute(select(TaskEvent, Task).join(Task, Task.id == TaskEvent.task_id)
+                              .where(TaskEvent.id > after).order_by(TaskEvent.id).limit(max(1, min(limit, 500)))).all()
+            items = [{"id": e.id, "at": e.at, "status": e.status, "decision": e.decision, "reason": e.reason,
+                      "task_id": t.id, "actor_id": t.actor_id, "provider_id": t.provider_id,
+                      "classification": t.classification, "resource_id": t.resource_id,
+                      "policy_change_id": e.policy_change_id} for e, t in rows]
+            return jsonable_encoder({"events": items, "cursor": items[-1]["id"] if items else after})
+
+    @app.get("/api/services", dependencies=[Depends(admin)])
+    async def services():
+        with db_factory() as db:
+            configs = {item.id: item for item in [*registry.providers, *registry.sources]}
+            rows = [db.get(Service, key) for key in configs]
+            return jsonable_encoder([provider_summary(db, row, configs[row.id]) for row in rows if row])
+
+    @app.get("/api/services/{service_id}", dependencies=[Depends(admin)])
+    async def service_detail(service_id: str):
+        with db_factory() as db:
+            service = db.get(Service, service_id)
+            config = registry.provider(service_id) or registry.source(service_id)
+            if service is None or config is None:
+                raise HTTPException(404, "Service not found")
+            versions = []
+            for version in db.scalars(select(Version).where(Version.service_id == service_id).order_by(Version.number.desc()).limit(50)):
+                versions.append({"number": version.number, "observed_at": version.observed_at, "digest": version.digest,
+                                 "claims_digest": version.claims_digest, "authorized_by": version.authorized_by,
+                                 "source": version.source})
+            current = version_row(db, service_id, service.current_version)
+            claims = [{"dimension": c.dimension, "value": c.value, "status": c.status, "quote": c.quote,
+                       "text": describe(c.dimension, c.value) if c.value else "unclear wording"}
+                      for c in db.scalars(select(PolicyClaim).where(PolicyClaim.version_id == current.id))] if current else []
+            changes = [change_brief(db, c) for c in db.scalars(select(Change).where(Change.service_id == service_id).order_by(Change.id.desc()).limit(50))]
+            return jsonable_encoder(provider_summary(db, service, config) | {
+                "versions": versions, "content": current.content if current else None, "claims": claims, "changes": changes,
+                "workflows": [w.model_dump() for w in registry.workflows if w.provider == service_id],
+            })
+
+    @app.get("/api/changes", dependencies=[Depends(admin)])
+    async def changes(limit: int = 50):
+        with db_factory() as db:
+            rows = db.scalars(select(Change).order_by(Change.id.desc()).limit(max(1, min(limit, 200))))
+            return jsonable_encoder([change_brief(db, row) for row in rows])
+
+    @app.get("/api/changes/{change_id}", dependencies=[Depends(admin)])
+    async def change_detail(change_id: int):
+        with db_factory() as db:
+            change = db.get(Change, change_id)
+            if change is None:
+                raise HTTPException(404, "Policy change not found")
+            version = db.get(Version, change.version_id)
+            previous = db.get(Version, change.previous_id) if change.previous_id else None
+            observed = aware(change.observed_at)
+            affected = []
+            for workflow in [w for w in registry.workflows if w.provider == change.service_id]:
+                resources = [db.get(LiveResource, rid) for rid in workflow.resources]
+                outcomes = {}
+                for resource in resources:
+                    if resource and resource.classification not in outcomes:
+                        decision, _ = evaluate(db, registry, provider_id=workflow.provider, resource=resource)
+                        outcomes[resource.classification] = {"decision": decision.decision, "reason": decision.reason}
+                counts = dict(db.execute(select(Task.status, func.count()).where(Task.workflow_id == workflow.id,
+                              Task.policy_change_id == change_id).group_by(Task.status)).all())
+                actor = next((a for a in registry.actors if a.id == workflow.actor), None)
+                affected.append({"workflow": workflow.id, "name": workflow.name, "actor": workflow.actor,
+                                 "actor_name": actor.name if actor else workflow.actor,
+                                 "department": actor.department if actor else "",
+                                 "outcomes": outcomes, "held": counts.get("WAITING_POLICY", 0)})
+            after = db.execute(select(Task.status, func.count()).where(Task.provider_id == change.service_id,
+                               Task.updated_at >= observed).group_by(Task.status)).all()
+            elsewhere = db.scalar(select(func.count()).select_from(Task).where(Task.provider_id != change.service_id,
+                                  Task.status == "DELIVERED", Task.delivered_at >= observed))
+            candidates = [task_view(db, t, with_receipt=False) for t in db.scalars(
+                select(Task).where(Task.provider_id == change.service_id, Task.status == "DELIVERED",
+                                   Task.classification == "CONFIDENTIAL", Task.policy_version == (previous.number if previous else -1))
+                .order_by(Task.delivered_at.desc()).limit(25))] if previous else []
+            held = [task_view(db, t, with_receipt=False) for t in db.scalars(
+                select(Task).where(Task.policy_change_id == change_id, Task.status == "WAITING_POLICY").order_by(Task.created_at).limit(50))]
+            sample = db.scalar(select(TaskEvent).where(TaskEvent.policy_change_id == change_id, TaskEvent.trace.is_not(None))
+                               .order_by(TaskEvent.id.desc()).limit(1))
+            return jsonable_encoder(change_brief(db, change) | {
+                "passages": change.passages, "rule": change.rule,
+                "content": version.content if version else "", "previous_content": previous.content if previous else "",
+                "workflows": affected, "after_observation": dict(after), "delivered_elsewhere": elsewhere,
+                "review_candidates": candidates, "held_tasks": held, "trace": sample.trace if sample else None,
+            })
+
+    @app.get("/api/rules", dependencies=[Depends(admin)])
+    async def rules():
+        with db_factory() as db:
+            rows = db.scalars(select(RuleVersion).where(RuleVersion.rule_id == registry.rule.id).order_by(RuleVersion.version.desc()))
+            return jsonable_encoder([{"rule_id": r.rule_id, "version": r.version, "summary": r.summary,
+                                      "requirements": r.requirements, "created_at": r.created_at,
+                                      "current": r.version == registry.rule.version} for r in rows])
+
+    # ----------------------------------------------------------- mutations
+    @app.post("/api/services/{service_id}/refresh", dependencies=[Depends(mutation)])
+    async def refresh_service(service_id: str):
+        return await refresh(service_id)
+
+    @app.post("/api/services/{service_id}/review", dependencies=[Depends(mutation)])
+    async def review(service_id: str, body: ReviewInput):
+        async with lock:
+            with db_factory.begin() as db:
+                service = locked_service(db, service_id)
+                source = db.get(LiveSource, service_id)
+                if not service or service.current_version != body.version:
+                    raise HTTPException(409, "Review must reference the current policy version")
+                if source and source.fetch_status != "OK":
+                    raise HTTPException(409, "Refresh the policy successfully before reviewing it")
+                db.add(LiveReview(service_id=service_id, version=body.version, applicability="VERIFIED",
+                                  agreement=body.evidence.strip(), opt_out="ATTESTED", no_training=True))
+                approve_current(db, service)
+            queue.reconcile_waiting()
+        return {"status": "APPROVED"}
+
+    @app.post("/api/tasks/{task_id}/cancel", dependencies=[Depends(mutation)])
+    async def cancel(task_id: str):
+        async with lock:
+            try:
+                queue.cancel(task_id)
+            except TaskError as error:
+                raise HTTPException(409, str(error)) from None
+        return {"status": "CANCELLED"}
+
+    @app.post("/api/workload/session", dependencies=[Depends(mutation)])
+    async def start_workload(body: WorkloadInput | None = None):
+        if registry.workspace.environment != "sandbox":
+            raise HTTPException(404, "The simulated workload exists only in sandbox workspaces")
+        with db_factory.begin() as db:
+            session = active_session(db)
+            if session is None:
+                session = WorkloadSession(id=str(uuid4()), rate_per_min=(body or WorkloadInput()).rate_per_min)
+                db.add(session)
+                db.flush()
+            return jsonable_encoder({"active": True, "session_id": session.id, "rate_per_min": session.rate_per_min,
+                                     "started_at": session.started_at})
+
+    @app.delete("/api/workload/session", dependencies=[Depends(mutation)])
+    async def stop_workload():
+        with db_factory.begin() as db:
+            session = active_session(db)
+            if session:
+                session.stopped_at = now()
+        return {"active": False}
+
+    return app
+
+
+def app_factory():
+    settings = LiveSettings.load()
+    if not settings.registry_path:
+        raise RuntimeError("Set LIVE_REGISTRY to this workspace's registry file")
+    registry = load_registry(settings.registry_path)
+    if registry.workspace.id != settings.workspace:
+        raise RuntimeError("LIVE_WORKSPACE does not match the registry's workspace id")
+    return create_app(settings, registry)
+
+
+__all__ = ["create_app", "app_factory", "LiveIdentity", "Receipt"]

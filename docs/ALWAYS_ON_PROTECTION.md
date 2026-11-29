@@ -61,11 +61,7 @@ Set `LIVE_ANALYZER_POLICY_URL=https://127.0.0.1:8446/privacy`, `LIVE_ANALYZER_B_
 
 Bind both fixtures to both analyzers. In Settings, observe and independently review Analyzer B's no-training terms. Click **Start Privora** from Overview to load Analyzer A's currently served terms. Select **Approve and start Privora** to queue 13 confidential and 7 public synthetic files per analyzer. Once the lanes have deliveries, edit only [Analyzer A's policy](../privacy.txt) to permit training. Leave [Analyzer B's policy](../privacy-analyzer-b.txt) unchanged. The animated gateway follows observed file processing and new receiver receipts automatically.
 
-## Start the comparison from Overview
-
-In single-analyzer configuration, run the separate synthetic receiver with `.venv/Scripts/python.exe -m scripts.serve_synthetic_comparison --on-demand --count 20 --interval 2`. Set `NEXT_PUBLIC_PRIVORA_COMPARISON=1` when building the local frontend. The shared **Start file transfer** button sends synthetic comparison files before Privora is started and uses the protected MCP queue after Privora starts. **Stop file transfer** stops an active comparison. Starting the website, receiver, or Privora monitoring does not launch a batch. The comparison receiver records deliveries of its own generated documents independently of the HTTPS policy fixture.
-
-## Manual MCP client and optional comparison
+## Manual MCP client
 
 1. Sign in to **Live → Overview** and select **Start protected monitoring**. Copy the displayed session ID.
 2. In an independent terminal pointing `PRIVORA_LIVE_CONFIG` at the rehearsal settings, submit real MCP work:
@@ -75,20 +71,12 @@ In single-analyzer configuration, run the separate synthetic receiver with `.ven
    ```
 
    Use `--port 8002` if the rehearsal Live backend uses port 8002. Pass a stable `--job-id <uuid>` to retry the same submission idempotently. The queue accepts registered fixture IDs and never accepts file bodies.
-3. Start the independent comparison in another terminal and open [its receiver](http://127.0.0.1:8444):
-
-   ```powershell
-   .venv/Scripts/python.exe -m scripts.serve_synthetic_comparison --count 20 --interval 2
-   ```
-
-4. After Privora shows the first completed confidential receipt, run `code .\privacy.txt` or open that exact file in VS Code. Replace the existing sentence and save:
+3. After Privora shows the first completed confidential receipt, run `code .\privacy.txt` or open that exact file in VS Code. Replace the existing sentence and save:
 
    > Customer-submitted documents may be used to improve our AI models unless an applicable opt-out is enabled.
 
-5. Watch Privora without clicking refresh or changing approval. The independent fixture immediately serves the new text. The protected session checks it about every two seconds, subject to fetch time and the gateway lock. The browser polls progress every second while the session is active. After observation commits, later confidential items have **Review required / Not sent** and no receipt. The separately classified public item can still complete. The independent synthetic receiver continues counting its own generated files.
+4. Watch Privora without clicking refresh or changing approval. The independent fixture immediately serves the new text. The protected session checks it about every two seconds, subject to fetch time and the gateway lock. The browser polls progress every second while the session is active. After observation commits, later confidential items have **Review required / Not sent** and no receipt. The separately classified public item can still complete.
 
 ## Interpret the result
 
 A document admitted before v2 commits may finish. Compare the actual policy version and receipt attached to each request. The demo reports bytes acknowledged by the private analyzer and counts whole-document receipts. It has no staging or partial-file counters. Unknown delivery is reported as unknown. Stopping the session cancels queued work. It cannot recall data already received.
-
-The comparison process is loopback-only, accepts no file input, and has no connection to Privora or any Live database. Its built-in synthetic texts can have a different byte length from the GitHub fixtures.

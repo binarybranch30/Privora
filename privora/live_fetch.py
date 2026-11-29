@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import re
 import socket
 import ssl
 from pathlib import Path
@@ -15,10 +16,13 @@ class FetchError(ValueError):
     pass
 
 
+FIXTURE_PATH = re.compile(r"^/(?:privacy|p/[a-z0-9-]{1,40}/privacy)$")
+
+
 def fixture_url(value):
     url = httpx.URL(value)
     if (url.scheme != "https" or url.host != "127.0.0.1" or url.port is None
-            or url.path != "/privacy" or url.query or url.fragment or url.userinfo):
+            or not FIXTURE_PATH.fullmatch(url.path) or url.query or url.fragment or url.userinfo):
         raise FetchError("INVALID_FIXTURE_URL")
     return url
 

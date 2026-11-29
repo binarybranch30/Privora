@@ -2,7 +2,7 @@ from alembic import context
 from sqlalchemy import create_engine
 
 from privora.db import Base, database_url
-from privora import live_models
+from privora import live_models, models  # noqa: F401  (register tables on Base.metadata)
 
 url = context.config.attributes.get("database_url") or database_url()
 

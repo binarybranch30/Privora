@@ -1,0 +1,41 @@
+Northstar Community Forum > Ideas & Feature Requests
+Thread #118: Dark mode for the dashboard + outgoing webhooks for deploy events
+Posted by: quietfox_dev (Community member since 2024)
+Posted: 2026-11-21
+Tags: feature-request, dashboard, integrations
+
+Hi everyone!
+
+First off, thanks to the Northstar team for the steady stream of improvements
+this year. The new project overview page is really nice and the SDK update
+made our scripts a lot shorter.
+
+I'd love to put two small ideas up for discussion:
+
+1. Dark mode for the dashboard
+
+A lot of us keep the dashboard open on a second monitor all day, and it is
+very bright compared to the rest of our tools. A dark theme (or even just
+"follow system setting") would be great. Bonus points if the charts get
+dark-friendly colours too.
+
+2. Outgoing webhooks for deploy events
+
+Right now we poll the events endpoint every minute to notice finished
+deployments. A webhook integration that POSTs to our own URL when a deploy
+starts, succeeds or fails would let us drop the polling job and wire events
+straight into our chat channel. Ideally with a signing secret so we can
+verify the payload, and a way to replay failed deliveries.
+
+Would anyone else find these useful? If so, please add a vote so the product
+team can see the interest. Happy to beta test either feature, and I can share
+our current polling script if it helps anyone in the meantime.
+
+Thanks, and have a great weekend!
+
+---
+Replies (3)
+> lattice_ops: +1 for webhooks, we do the same polling thing.
+> mira.k: Dark mode please! My eyes thank you in advance.
+> Northstar Team (moderator): Thanks for the request - we've added both to the
+  roadmap board for review in the next planning cycle.

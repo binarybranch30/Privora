@@ -1,5 +1,12 @@
 # Architecture decisions
 
+## Retire the Demo pipeline · Approved 2026-11-29
+
+- Remove the separate Demo backend (`privora/api.py`, the Demo gateway, the synthetic documents server, the unvalidated `fetch_policy`, and `verify_demo`). It duplicated the gateway with weaker checks (plain HTTP, no allowlist, unauthenticated MCP), which conflicts with running one policy engine everywhere. Isolated environments are now separate Live instances with their own database and credentials.
+- Remove the unprotected synthetic comparison receiver and its dashboard panel, which supersedes that part of "Always-on transfer protection" below.
+- Shared MCP client helpers move to `privora/mcp_common.py`. Existing tables, including the Demo-era `documents` and `policy_reviews`, stay in place; any schema removal needs its own approved migration.
+- Rename the remaining identifiers from the project's earlier name (database, role, Compose and CI names) to Privora.
+
 ## Phase 2 · Approved 2026-11-24
 
 - Run Demo and Live as two processes from one codebase, with separate PostgreSQL databases and scoped roles, settings, and loopback endpoints. Keep the existing SDK, Streamable HTTP gateway, and deterministic engine. Compared with row partitioning, the database boundary lowers reset and query leakage risk. Separate PostgreSQL servers add setup overhead.

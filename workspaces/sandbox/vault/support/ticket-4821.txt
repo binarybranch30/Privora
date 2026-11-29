@@ -1,0 +1,42 @@
+Subject: URGENT - checkout is down for all users (503 on every order)
+From: Priya Raman <ops-lead@brightcart.example>
+Account: BrightCart Retail (ACC-30917)
+Plan: Business
+Received: 2026-11-28 09:42 IST
+Channel: Email
+
+Hi Northstar team,
+
+Our checkout has been down for all users since roughly 09:10 IST this morning.
+Every attempt to place an order ends with a 503 Service Unavailable page. This
+is our production storefront, not staging. Nothing changed on our side - no
+deploys, no config edits, nothing.
+
+What we are seeing:
+
+- POST /checkout/confirm returns 503 within about 200 ms
+- The status page still says "All systems operational", which is not true
+- Our order volume dropped to zero at 09:11 and has stayed there
+- Retrying from different networks and devices gives the same result
+- The storefront product pages load fine; it is only checkout that is down
+
+Request IDs from the last few failures:
+
+  req_7f3a91c2  09:38:12
+  req_7f3a9d40  09:39:55
+  req_7f3aa1e8  09:41:03
+
+This is the second time this month and frankly it is unacceptable. We are
+running a weekend promotion and we are losing money every minute the checkout
+is unavailable. Our marketing team has already paid for the campaign traffic
+that is now landing on an error page.
+
+I need someone from your on-call team on a call immediately. Please treat this
+as critical. I also want an incident report afterwards explaining why your
+status page did not reflect the outage.
+
+You can reach me on +91-80-5550-0142 (fictional test number) or reply here.
+
+Very frustrated,
+Priya
+Head of Operations, BrightCart Retail

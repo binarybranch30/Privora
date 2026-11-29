@@ -1,0 +1,322 @@
+# Northstar Technologies: the fictional organisation used for the judge-driven sandbox.
+# Everything here is configuration. The engine, gateway and queue are the same as Production.
+
+[workspace]
+id = "sandbox"
+name = "Northstar Technologies"
+environment = "sandbox"
+auto_authorize = true        # terms that meet every requirement are approved without a reviewer
+check_seconds = 4            # how often provider terms are fetched
+stale_seconds = 300
+task_ttl_minutes = 120
+
+[rule]
+id = "northstar-data-policy"
+version = 1
+summary = "Confidential material may only go to services that never train on it, keep it 30 days or less, share it with no one but their own service providers, and let humans see it only for abuse or safety review."
+public_allowed = true
+
+[rule.confidential]
+training = ["PROHIBITED", "OPT_IN"]
+retention_max_days = 30
+sharing = ["NONE", "SERVICE_PROVIDERS_ONLY"]
+human_review = ["NONE", "ABUSE_ONLY"]
+
+[[sources]]
+id = "northstar-vault"
+name = "Northstar document vault"
+kind = "vault"
+root = "sandbox/vault"
+
+# Provider terms are served by the Policy Sandbox site. The local fallback below uses the
+# loopback fixture exception; point these at the public site for the hosted setup.
+[[providers]]
+id = "codepilot"
+name = "CodePilot"
+category = "Code review"
+description = "Automated pull-request review for security and quality issues."
+policy_url = "https://127.0.0.1:8450/p/codepilot/privacy"
+fixture = true
+processors = ["code_findings"]
+
+[[providers]]
+id = "financeparse"
+name = "FinanceParse"
+category = "Invoice extraction"
+description = "Pulls fields, line items and totals out of supplier invoices."
+policy_url = "https://127.0.0.1:8450/p/financeparse/privacy"
+fixture = true
+processors = ["invoice_fields"]
+
+[[providers]]
+id = "supportflow"
+name = "SupportFlow"
+category = "Ticket triage"
+description = "Classifies and routes customer support tickets."
+policy_url = "https://127.0.0.1:8450/p/supportflow/privacy"
+fixture = true
+processors = ["ticket_classify"]
+
+[[providers]]
+id = "docmind"
+name = "DocMind"
+category = "Document intelligence"
+description = "Summaries, meeting notes and contract review."
+policy_url = "https://127.0.0.1:8450/p/docmind/privacy"
+fixture = true
+processors = ["summarize", "contract_review"]
+
+[[actors]]
+id = "riya"
+name = "Riya Sharma"
+department = "Engineering"
+title = "Staff engineer"
+
+[[actors]]
+id = "dev"
+name = "Dev Patel"
+department = "Product"
+title = "Developer advocate"
+
+[[actors]]
+id = "arjun"
+name = "Arjun Mehta"
+department = "Customer Support"
+title = "Support lead"
+
+[[actors]]
+id = "priya"
+name = "Priya Nair"
+department = "Finance"
+title = "Accounts payable"
+
+[[actors]]
+id = "meera"
+name = "Meera Iyer"
+department = "Legal"
+title = "Commercial counsel"
+
+[[actors]]
+id = "kabir"
+name = "Kabir Khan"
+department = "Marketing"
+title = "Content manager"
+
+[[actors]]
+id = "rahul"
+name = "Rahul Verma"
+department = "Sales"
+title = "Account executive"
+
+[[actors]]
+id = "neha"
+name = "Neha Gupta"
+department = "People"
+title = "Recruiting partner"
+
+# --- Registered documents. Classification comes from here, never from the caller.
+[[resources]]
+id = "auth-service"
+source = "northstar-vault"
+path = "engineering/auth_service.py"
+classification = "CONFIDENTIAL"
+title = "auth_service.py"
+
+[[resources]]
+id = "payments-api"
+source = "northstar-vault"
+path = "engineering/payments_api.py"
+classification = "CONFIDENTIAL"
+title = "payments_api.py"
+
+[[resources]]
+id = "billing-report"
+source = "northstar-vault"
+path = "engineering/billing_report.sql"
+classification = "CONFIDENTIAL"
+title = "billing_report.sql"
+
+[[resources]]
+id = "sdk-client"
+source = "northstar-vault"
+path = "opensource/northstar_sdk/client.py"
+classification = "PUBLIC"
+title = "northstar-sdk client.py"
+
+[[resources]]
+id = "sdk-quickstart"
+source = "northstar-vault"
+path = "opensource/northstar_sdk/quickstart.py"
+classification = "PUBLIC"
+title = "northstar-sdk quickstart.py"
+
+[[resources]]
+id = "ticket-4821"
+source = "northstar-vault"
+path = "support/ticket-4821.txt"
+classification = "CONFIDENTIAL"
+title = "Ticket #4821 · checkout outage"
+
+[[resources]]
+id = "ticket-4835"
+source = "northstar-vault"
+path = "support/ticket-4835.txt"
+classification = "CONFIDENTIAL"
+title = "Ticket #4835 · double charge"
+
+[[resources]]
+id = "ticket-4840"
+source = "northstar-vault"
+path = "support/ticket-4840.txt"
+classification = "CONFIDENTIAL"
+title = "Ticket #4840 · locked out"
+
+[[resources]]
+id = "forum-post-118"
+source = "northstar-vault"
+path = "support/forum-post-118.txt"
+classification = "PUBLIC"
+title = "Community forum post #118"
+
+[[resources]]
+id = "invoice-acme-2291"
+source = "northstar-vault"
+path = "finance/invoice-acme-2291.txt"
+classification = "CONFIDENTIAL"
+title = "Acme Cloud invoice INV-2291"
+
+[[resources]]
+id = "invoice-lumen-0457"
+source = "northstar-vault"
+path = "finance/invoice-lumen-0457.txt"
+classification = "CONFIDENTIAL"
+title = "Lumen Office invoice LO-0457"
+
+[[resources]]
+id = "invoice-quarry-118"
+source = "northstar-vault"
+path = "finance/invoice-quarry-118.txt"
+classification = "CONFIDENTIAL"
+title = "Quarry Analytics invoice Q-118"
+
+[[resources]]
+id = "msa-orbital"
+source = "northstar-vault"
+path = "legal/msa-orbital-logistics.md"
+classification = "CONFIDENTIAL"
+title = "MSA · Orbital Logistics"
+
+[[resources]]
+id = "nda-helio"
+source = "northstar-vault"
+path = "legal/nda-helio-health.md"
+classification = "CONFIDENTIAL"
+title = "Mutual NDA · Helio Health"
+
+[[resources]]
+id = "blog-launch"
+source = "northstar-vault"
+path = "marketing/blog-launch-draft.md"
+classification = "PUBLIC"
+title = "Launch blog draft"
+
+[[resources]]
+id = "press-release"
+source = "northstar-vault"
+path = "marketing/press-release-series-b.md"
+classification = "PUBLIC"
+title = "Series B press release"
+
+[[resources]]
+id = "call-notes-orbital"
+source = "northstar-vault"
+path = "sales/call-notes-orbital.md"
+classification = "CONFIDENTIAL"
+title = "Discovery call · Orbital Logistics"
+
+[[resources]]
+id = "job-description"
+source = "northstar-vault"
+path = "people/job-senior-backend.md"
+classification = "PUBLIC"
+title = "Job post · Senior backend engineer"
+
+[[resources]]
+id = "interview-feedback"
+source = "northstar-vault"
+path = "people/interview-feedback-cand-2207.md"
+classification = "CONFIDENTIAL"
+title = "Interview feedback · candidate 2207"
+
+# --- Workflows: which employee sends which documents to which service.
+[[workflows]]
+id = "riya-code-review"
+name = "Pull-request review"
+actor = "riya"
+provider = "codepilot"
+operation = "code_review"
+processor = "code_findings"
+resources = ["auth-service", "payments-api", "billing-report"]
+
+[[workflows]]
+id = "dev-sdk-review"
+name = "Open-source SDK review"
+actor = "dev"
+provider = "codepilot"
+operation = "code_review"
+processor = "code_findings"
+resources = ["sdk-client", "sdk-quickstart"]
+
+[[workflows]]
+id = "arjun-ticket-triage"
+name = "Ticket triage"
+actor = "arjun"
+provider = "supportflow"
+operation = "ticket_triage"
+processor = "ticket_classify"
+resources = ["ticket-4821", "ticket-4835", "ticket-4840", "forum-post-118"]
+
+[[workflows]]
+id = "priya-invoices"
+name = "Invoice extraction"
+actor = "priya"
+provider = "financeparse"
+operation = "invoice_extraction"
+processor = "invoice_fields"
+resources = ["invoice-acme-2291", "invoice-lumen-0457", "invoice-quarry-118"]
+
+[[workflows]]
+id = "meera-contracts"
+name = "Contract review"
+actor = "meera"
+provider = "docmind"
+operation = "contract_review"
+processor = "contract_review"
+resources = ["msa-orbital", "nda-helio"]
+
+[[workflows]]
+id = "kabir-content"
+name = "Content summaries"
+actor = "kabir"
+provider = "docmind"
+operation = "summarize"
+processor = "summarize"
+resources = ["blog-launch", "press-release"]
+
+[[workflows]]
+id = "rahul-call-notes"
+name = "Meeting notes"
+actor = "rahul"
+provider = "docmind"
+operation = "summarize"
+processor = "summarize"
+resources = ["call-notes-orbital"]
+
+[[workflows]]
+id = "neha-hiring"
+name = "Hiring documents"
+actor = "neha"
+provider = "docmind"
+operation = "summarize"
+processor = "summarize"
+resources = ["job-description", "interview-feedback"]

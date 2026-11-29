@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, now
@@ -17,6 +17,7 @@ class LiveSource(Base):
     configured_url: Mapped[str] = mapped_column(Text)
     fetch_status: Mapped[str] = mapped_column(String(40), default="PENDING")
     last_attempt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fixture: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class LiveReview(Base):
@@ -63,6 +64,8 @@ class LiveResource(Base):
     path: Mapped[str] = mapped_column(Text)
     commit: Mapped[str] = mapped_column(String(40))
     classification: Mapped[str] = mapped_column(String(24))
+    source_kind: Mapped[str] = mapped_column(String(16), default="GITHUB")
+    title: Mapped[str | None] = mapped_column(String(200))
 
 
 class LiveWorkflow(Base):

@@ -1,0 +1,44 @@
+LUMEN DESIGN COLLECTIVE LLP
+3rd Floor, 21 Residency Road, Bengaluru 560025
+billing@lumen-design.example | GSTIN 29ABCDE1234F1Z5 (sample)
+
+TAX INVOICE
+
+Invoice Number: INV-0457
+From: Lumen Design Collective LLP
+Bill To: Northstar Technologies
+Invoice Date: 2026-11-10
+Due Date: 2026-11-25
+Payment Terms: Net 15
+PO Number: PO-7802
+Currency: INR
+
+Place of supply: Karnataka
+Project: Dashboard redesign, phase 2
+Engagement lead: Lumen studio team
+
+Description                          Qty    Unit Price    Amount
+--------------------------------------------------------------------
+Monthly design retainer (November)    1    ₹85,000.00    ₹85,000.00
+UX research sessions    6    ₹7,500.00    ₹45,000.00
+Illustration assets    12    ₹2,250.00    ₹27,000.00
+--------------------------------------------------------------------
+
+Subtotal: ₹157,000.00
+Tax (GST 18%): ₹28,260.00
+Total: ₹185,260.00
+
+Amount in words: Indian Rupees One Lakh Eighty-Five Thousand Two Hundred Sixty Only
+
+Bank details
+  Bank: Sample Cooperative Bank (fictional)
+  Account name: Lumen Design Collective LLP
+  Account no.: 000123456789 (sandbox)
+  IFSC: SMPL0001234
+
+Notes
+  GST is charged as IGST at 18% for this engagement. Research session
+  recordings and design files have been shared through the agreed project
+  workspace. Please quote INV-0457 on your payment advice.
+
+This is a computer-generated invoice and does not require a signature.

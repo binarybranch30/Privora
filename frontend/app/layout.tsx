@@ -4,8 +4,8 @@ import { GeistMono } from "geist/font/mono";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Privora MCP",
-  description: "Review provider policy changes and inspect MCP transfer decisions.",
+  title: "Privora",
+  description: "Policy-aware enforcement for AI-agent data transfers.",
 };
 
 export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {

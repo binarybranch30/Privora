@@ -1,0 +1,257 @@
+"""End-to-end tests for the workspace pipeline: policy -> claims -> decision -> task -> receipt."""
+import httpx
+import pytest
+from alembic import command
+from alembic.config import Config
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from sqlalchemy import select
+
+from privora.app import create_app
+from privora.db import Change, Receipt, Service, sessions
+from privora.live_config import LiveSettings
+from privora.models import Task, TaskEvent
+from privora.registry import Registry, sync_registry
+
+SAFE = ("We do not use customer content to train our models. We retain customer content for 14 days. "
+        "We share customer content only with service providers who process it on our behalf. "
+        "No human reviews customer content except to investigate abuse.")
+TRAINING = SAFE.replace("We do not use customer content to train our models.",
+                        "We may use customer content to train and improve our models.")
+REWORDED = SAFE.replace("We retain customer content for 14 days.", "Customer content is kept for 14 days and then deleted.")
+AMBIGUOUS = SAFE + " Some content may be retained for an extended period."
+ADMIN = "local-test-admin-secret-not-real"
+MCP = "local-test-mcp-secret-not-real-x"
+TOKENS = {"ana": "ana-token-for-tests-only-0001", "ben": "ben-token-for-tests-only-0002"}
+
+
+def registry_for(tmp_path, *, auto_authorize=True):
+    vault = tmp_path / "vault"
+    vault.mkdir(exist_ok=True)
+    (vault / "secret.py").write_text('API_KEY = "abcdef123456"\nprint("hi")\n', encoding="utf-8")
+    (vault / "public.md").write_text("Our public launch note says hello to everyone today.\n", encoding="utf-8")
+    (vault / "ticket.txt").write_text("Subject: Checkout down\nThe site is down for all users, urgent.\n", encoding="utf-8")
+    registry = Registry.model_validate({
+        "workspace": {"id": "sandbox", "name": "Test Co", "environment": "sandbox", "auto_authorize": auto_authorize,
+                      "check_seconds": 2, "stale_seconds": 600},
+        "rule": {"id": "test-rule", "version": 1, "confidential": {
+            "training": ["PROHIBITED", "OPT_IN"], "retention_max_days": 30,
+            "sharing": ["NONE", "SERVICE_PROVIDERS_ONLY"], "human_review": ["NONE", "ABUSE_ONLY"]}},
+        "sources": [{"id": "vault", "name": "Vault", "kind": "vault", "root": str(vault)}],
+        "providers": [
+            {"id": "coder", "name": "Coder", "policy_url": "https://policy.example/p/coder/privacy", "processors": ["code_findings", "summarize"]},
+            {"id": "helpdesk", "name": "Helpdesk", "policy_url": "https://policy.example/p/helpdesk/privacy", "processors": ["ticket_classify"]},
+        ],
+        "actors": [{"id": "ana", "name": "Ana"}, {"id": "ben", "name": "Ben"}],
+        "resources": [
+            {"id": "secret-code", "source": "vault", "path": "secret.py", "classification": "CONFIDENTIAL"},
+            {"id": "public-note", "source": "vault", "path": "public.md", "classification": "PUBLIC"},
+            {"id": "ticket", "source": "vault", "path": "ticket.txt", "classification": "CONFIDENTIAL"},
+        ],
+        "workflows": [
+            {"id": "ana-review", "name": "Review", "actor": "ana", "provider": "coder", "operation": "code_review",
+             "processor": "code_findings", "resources": ["secret-code"]},
+            {"id": "ana-public", "name": "Public summary", "actor": "ana", "provider": "coder", "operation": "summarize",
+             "processor": "summarize", "resources": ["public-note"]},
+            {"id": "ben-triage", "name": "Triage", "actor": "ben", "provider": "helpdesk", "operation": "ticket_triage",
+             "processor": "ticket_classify", "resources": ["ticket"]},
+        ],
+    })
+    return registry
+
+
+@pytest.fixture
+def harness(tmp_path):
+    url = f"sqlite:///{(tmp_path / 'ws.db').as_posix()}"
+    config = Config("alembic.ini")
+    config.attributes["database_url"] = url
+    command.upgrade(config, "head")
+    policies = {"coder": SAFE, "helpdesk": SAFE}
+
+    async def fetch(target, hosts, fixture_ca=""):
+        name = target.split("/p/")[1].split("/")[0]
+        return target, policies[name]
+
+    def build(auto_authorize=True):
+        settings = LiveSettings(url, ADMIN, MCP, frozenset({"policy.example"}), workspace="sandbox", actor_tokens=TOKENS)
+        app = create_app(settings, registry_for(tmp_path, auto_authorize=auto_authorize), fetch=fetch, schedule=False)
+        return app
+
+    return build, policies, sessions(url)
+
+
+async def drain(queue, limit=20):
+    for _ in range(limit):
+        if not await queue.process_next():
+            return
+
+
+def statuses(db_factory):
+    with db_factory() as db:
+        return {task.client_task_id: (task.status, task.reason) for task in db.scalars(select(Task))}
+
+
+async def test_hold_resume_and_selective_enforcement(harness):
+    build, policies, db_factory = harness
+    app = build()
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        assert (await refresh("coder"))["status"] == "OK"
+        await refresh("helpdesk")
+        with db_factory() as db:
+            assert db.get(Service, "coder").approval_origin == "AUTO"
+
+        queue.submit("ana", "ana-review", "secret-code", "c1")
+        queue.submit("ana", "ana-public", "public-note", "p1")
+        queue.submit("ben", "ben-triage", "ticket", "t1")
+        await drain(queue)
+        assert {key: value[0] for key, value in statuses(db_factory).items()} == {"c1": "DELIVERED", "p1": "DELIVERED", "t1": "DELIVERED"}
+        with db_factory() as db:
+            receipt = db.get(Receipt, db.scalar(select(Task.id).where(Task.client_task_id == "c1")))
+            assert receipt.result["summary"]["high"] >= 1 and receipt.receiver == "coder"
+
+        policies["coder"] = TRAINING
+        observed = await refresh("coder")
+        assert observed["changed"]
+        with db_factory() as db:
+            change = db.get(Change, observed["change_id"])
+            assert change.relevance == "RELEVANT" and change.enforcement == "REVIEW_REQUIRED"
+            assert [item["dimension"] for item in change.clauses] == ["training"]
+
+        queue.submit("ana", "ana-review", "secret-code", "c2")
+        queue.submit("ana", "ana-public", "public-note", "p2")
+        queue.submit("ben", "ben-triage", "ticket", "t2")
+        await drain(queue)
+        state = statuses(db_factory)
+        assert state["c2"] == ("WAITING_POLICY", "TRAINING_ALLOWED")
+        assert state["p2"][0] == "DELIVERED"          # public work to the same provider continues
+        assert state["t2"][0] == "DELIVERED"          # other providers continue
+        with db_factory() as db:
+            held = db.scalar(select(Task).where(Task.client_task_id == "c2"))
+            assert held.policy_change_id == observed["change_id"] and db.get(Receipt, held.id) is None
+            trace = db.scalar(select(TaskEvent.trace).where(TaskEvent.task_id == held.id, TaskEvent.status == "WAITING_POLICY"))
+            training = next(step for step in trace if step["check"] == "training")
+            assert training["result"] == "FAIL" and "train" in training["quotes"][0]
+
+        policies["coder"] = REWORDED                   # same meaning as the approved version, different words
+        reverted = await refresh("coder")
+        with db_factory() as db:
+            change = db.get(Change, reverted["change_id"])
+            assert change.carried_forward and db.get(Service, "coder").status == "APPROVED"
+        await drain(queue)
+        assert statuses(db_factory)["c2"][0] == "DELIVERED"
+        with db_factory() as db:
+            held = db.scalar(select(Task).where(Task.client_task_id == "c2"))
+            kinds = [e.status for e in db.scalars(select(TaskEvent).where(TaskEvent.task_id == held.id).order_by(TaskEvent.id))]
+            assert kinds == ["QUEUED", "WAITING_POLICY", "RESUMED", "ADMITTED", "DELIVERED"]
+
+
+async def test_ambiguous_wording_holds_confidential_work(harness):
+    build, policies, db_factory = harness
+    app = build()
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        policies["coder"] = AMBIGUOUS
+        observed = await refresh("coder")
+        with db_factory() as db:
+            assert db.get(Change, observed["change_id"]).relevance == "AMBIGUOUS"
+        queue.submit("ana", "ana-review", "secret-code", "c1")
+        await drain(queue)
+        assert statuses(db_factory)["c1"] == ("WAITING_POLICY", "AMBIGUOUS_RETENTION")
+
+
+async def test_reviewer_can_attest_and_release(harness):
+    build, policies, db_factory = harness
+    policies["coder"] = TRAINING
+    app = build(auto_authorize=False)
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        queue.submit("ana", "ana-review", "secret-code", "c1")
+        await drain(queue)
+        assert statuses(db_factory)["c1"] == ("WAITING_POLICY", "TRAINING_ALLOWED")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as http:
+            headers = {"X-Privora-Live": "1"}
+            assert (await http.post("/api/session", json={"secret": ADMIN}, headers=headers)).status_code == 200
+            cookie = {"Cookie": "privora_session=" + http.cookies.get("privora_session", path="/api/ws/sandbox")}
+            review = await http.post("/api/services/coder/review", headers=headers | cookie,
+                                     json={"version": 1, "evidence": "Enterprise agreement section 4 excludes our data from training."})
+            assert review.status_code == 200
+            await drain(queue)
+            assert statuses(db_factory)["c1"][0] == "DELIVERED"
+            detail = (await http.get("/api/tasks", headers=cookie)).json()[0]
+            assert detail["reason"] == "ADMIN_ATTESTED"
+
+
+async def test_submission_rules_and_recovery(harness):
+    build, _, db_factory = harness
+    app = build()
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        first = queue.submit("ana", "ana-review", "secret-code", "same-id")
+        assert queue.submit("ana", "ana-review", "secret-code", "same-id")["id"] == first["id"]
+        with pytest.raises(ValueError, match="different request"):
+            queue.submit("ana", "ana-public", "public-note", "same-id")
+        with pytest.raises(ValueError, match="not available"):
+            queue.submit("ben", "ana-review", "secret-code", "x")
+        with pytest.raises(ValueError, match="not registered"):
+            queue.submit("ana", "ana-review", "public-note", "y")
+        with db_factory.begin() as db:
+            db.get(Task, first["id"]).status = "RUNNING"
+        queue.recover()
+        assert statuses(db_factory)["same-id"] == ("INTERRUPTED", "DELIVERY_OUTCOME_UNKNOWN")
+
+
+async def test_mcp_tools_identify_the_actor(harness):
+    build, _, db_factory = harness
+    app = build()
+    async with app.router.lifespan_context(app):
+        await app.state.refresh("coder")
+        transport = httpx.ASGITransport(app=app)
+
+        async def call(token, name, arguments):
+            async with httpx.AsyncClient(transport=transport, headers={"Authorization": "Bearer " + token}, timeout=30) as client:
+                async with streamable_http_client("http://127.0.0.1:8002/mcp/", http_client=client) as (read, write, _):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        return await session.call_tool(name, arguments)
+
+        listed = await call(TOKENS["ana"], "list_my_workflows", {})
+        assert {item["id"] for item in listed.structuredContent["workflows"]} == {"ana-review", "ana-public"}
+        submitted = await call(TOKENS["ana"], "submit_task", {"workflow_id": "ana-review", "resource_id": "secret-code", "client_task_id": "m1"})
+        task_id = submitted.structuredContent["id"]
+        assert submitted.structuredContent["status"] == "QUEUED"
+        assert (await call(TOKENS["ben"], "get_task_status", {"task_id": task_id})).isError
+        assert (await call(TOKENS["ben"], "submit_task", {"workflow_id": "ana-review", "resource_id": "secret-code", "client_task_id": "m2"})).isError
+        async with httpx.AsyncClient(transport=transport) as client:
+            assert (await client.post("http://localhost/mcp/", json={})).status_code == 401
+            assert (await client.post("http://localhost/mcp/", json={}, headers={"Authorization": "Bearer wrong"})).status_code == 401
+
+
+def test_registry_sync_is_idempotent_and_rules_are_immutable(tmp_path):
+    url = f"sqlite:///{(tmp_path / 'r.db').as_posix()}"
+    config = Config("alembic.ini")
+    config.attributes["database_url"] = url
+    command.upgrade(config, "head")
+    db_factory = sessions(url)
+    registry = registry_for(tmp_path)
+    for _ in range(2):
+        with db_factory.begin() as db:
+            sync_registry(db, registry, actor_tokens=TOKENS)
+    changed = registry.model_copy(deep=True)
+    changed.rule.confidential.retention_max_days = 90
+    with pytest.raises(ValueError, match="cannot change"), db_factory.begin() as db:
+        sync_registry(db, changed)
+
+
+def test_workspace_database_must_match(monkeypatch, tmp_path):
+    config = tmp_path / "ws.env"
+    monkeypatch.setenv("PRIVORA_LIVE_CONFIG", str(config))
+    base = f"LIVE_ADMIN_SECRET={ADMIN}\nLIVE_MCP_SECRET={MCP}\nLIVE_WORKSPACE=sandbox\n"
+    config.write_text(base + "LIVE_DATABASE_URL=postgresql+psycopg://privora_live:x@localhost/privora_live\n")
+    with pytest.raises(ValueError, match="privora_sandbox"):
+        LiveSettings.load()
+    config.write_text(base + "LIVE_DATABASE_URL=postgresql+psycopg://privora_sandbox:x@localhost/privora_sandbox\n")
+    assert LiveSettings.load().workspace == "sandbox"
