@@ -4,15 +4,18 @@ Privora is an MCP gateway that reads AI providers' published terms and decides, 
 
 ## 1. Set up (about 15 minutes, once)
 
-Install: [Git](https://git-scm.com/download/win), [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Node.js 24 LTS](https://nodejs.org/), [uv](https://docs.astral.sh/uv/getting-started/installation/). Start Docker Desktop. Then:
+Install: [Git](https://git-scm.com/downloads), [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Node.js 24 LTS](https://nodejs.org/), [uv](https://docs.astral.sh/uv/getting-started/installation/). Start Docker Desktop. Then:
 
 ```powershell
 git clone https://github.com/binarybranch30/Privora.git
 cd Privora
-.\start.cmd
+.\start.cmd      # Windows
+./start.sh       # macOS (if it says "permission denied": bash start.sh)
 ```
 
-The dashboard opens at http://127.0.0.1:3000. `.\stop.cmd` stops everything; `.\start.cmd -SandboxOnly` uses less memory. Run `.\start.cmd` again after every `git pull`.
+The dashboard opens at http://127.0.0.1:3000. Stop with `.\stop.cmd` or `./stop.sh`. To use less memory: `.\start.cmd -SandboxOnly` or `./start.sh --sandbox-only`. Run the start command again after every `git pull`.
+
+Do the first run at home: it downloads the database image and all dependencies, and the event rules forbid heavy downloads on the venue network.
 
 ## 2. See it work (20 minutes)
 

@@ -63,24 +63,27 @@ Wording Privora can't read with confidence, such as *"We may keep some informati
 
 ## Quick start (local)
 
-**Install once** (Windows): [Git](https://git-scm.com/download/win), [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Node.js 24 LTS](https://nodejs.org/) and [uv](https://docs.astral.sh/uv/getting-started/installation/). You don't need to install Python yourself, because uv fetches 3.12. Start Docker Desktop before running Privora.
+**Install once** (Windows or macOS): [Git](https://git-scm.com/downloads), [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Node.js 24 LTS](https://nodejs.org/) and [uv](https://docs.astral.sh/uv/getting-started/installation/). You don't need to install Python yourself, because uv fetches 3.12. Start Docker Desktop before running Privora.
 
 **Then, one command:**
 
 ```powershell
 git clone https://github.com/binarybranch30/Privora.git
 cd Privora
-.\start.cmd
+.\start.cmd        # Windows
+./start.sh         # macOS or Linux
 ```
 
 The first run takes a few minutes. It starts the database, installs Python and dashboard dependencies, creates the local certificate, provisions both workspaces (database, role, secrets, agent tokens and migrations), starts everything and opens the dashboard. Later runs take about 20 seconds.
 
 | Command | What it does |
 | --- | --- |
-| `.\start.cmd` | Set up anything missing, then (re)start the whole stack. Run it again after every `git pull`; it installs new dependencies and applies new migrations. |
-| `.\start.cmd -SandboxOnly` | Skip the Production instance. Uses less memory and works offline. |
-| `.\start.cmd -NoBrowser` | Don't open the dashboard. |
-| `.\stop.cmd` | Stop everything. |
+| Windows | macOS / Linux | What it does |
+| --- | --- | --- |
+| `.\start.cmd` | `./start.sh` | Set up anything missing, then (re)start the whole stack. Run it again after every `git pull`; it installs new dependencies and applies new migrations. |
+| `.\start.cmd -SandboxOnly` | `./start.sh --sandbox-only` | Skip the Production instance. Uses less memory and works offline. |
+| `.\start.cmd -NoBrowser` | `./start.sh --no-browser` | Don't open the dashboard. |
+| `.\stop.cmd` | `./stop.sh` | Stop everything. |
 
 | What | Where |
 | --- | --- |

@@ -5,12 +5,12 @@ About six minutes. Two parts: real providers in Production, then live enforcemen
 ## Before you present (10 minutes before)
 
 1. Close memory-heavy apps. Start Docker Desktop.
-2. `git pull`, then `.\start.cmd`. Wait for "Privora is running." Note the Policy Sandbox passcode it prints.
+2. `git pull`, then `.\start.cmd` (Windows) or `./start.sh` (macOS). Wait for "Privora is running." Note the Policy Sandbox passcode it prints.
 3. Connect Claude Code once: run the `claude mcp add ...` command the launcher printed, in any terminal. Check with `claude mcp list`.
 4. Open http://127.0.0.1:3000 (Production) and, in a second tab, https://127.0.0.1:8450 (accept the certificate warning, sign in with the passcode).
 5. On the Policy Sandbox site, select **Revert to the original terms** for every service you'll edit, so every Sandbox provider is approved.
 6. In the dashboard, switch to **Northstar Sandbox** and confirm all four services show **Approved** under Services.
-7. Have a fallback: if the venue network is bad, run `.\start.cmd -SandboxOnly` and present the Sandbox part only.
+7. Have a fallback: if the venue network is bad, run `.\start.cmd -SandboxOnly` (or `./start.sh --sandbox-only`) and present the Sandbox part only.
 
 ## Part 1: Production (real terms, about 2 minutes)
 
