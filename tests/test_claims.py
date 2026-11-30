@@ -72,6 +72,52 @@ HUMAN = [
 ]
 
 
+# Sentences taken from real published provider terms, each with the reading a careful human gives it.
+REAL_TERMS = [
+    ("OpenAI will not use Customer Content to develop or improve the Services, unless Customer explicitly agrees to such use.", "training", "OPT_IN"),
+    ("We do not train our models on your data by default", "training", "OPT_IN"),
+    ("Customer Data, Prompts, and Completions are NOT used to improve Microsoft or third-party products or services without your explicit permission or instruction.", "training", "OPT_IN"),
+    ("We will not build generative AI models using customer content without consent.", "training", "OPT_IN"),
+    ("Texts are never stored or used for model training without your consent", "training", "OPT_IN"),
+    ("Perplexity shall not use (or authorize third parties to use) Customer Content to train, retrain, fine-tune or otherwise improve any generative artificial intelligence models.", "training", "PROHIBITED"),
+    ("These LLM providers will not store customer inputs and outputs or use this data to train their services.", "training", "PROHIBITED"),
+    ("When enabled, we will not train on your data.", "training", "AMBIGUOUS"),
+    ("When “Content Training” is toggled on within Customer’s administrative user settings, Figma may use Customer Content to maintain, improve, and enhance Figma’s products and services by training machine learning and artificial intelligence algorithms and models.", "training", "AMBIGUOUS"),
+    ("Google won't use your data to train or fine-tune any AI/ML models without your prior\npermission or instruction.", "training", "OPT_IN"),
+    # Not claims about the provider training on customer content.
+    ("Customer will not, and will not permit End Users to: (a) use Output to develop models that compete with OpenAI.", "training", None),
+    ("Does Atlassian send customer data to any LLM platform to train its services?", "training", None),
+    ("You can provide your own training data consisting of prompt-completion pairs for the purposes of fine-tuning a model .", "training", None),
+    ("To achieve zero data retention for Google trained models, customers must take additional specific actions within each of these areas:", "training", None),
+    ("Perplexity may use Usage Data for any lawful purpose (e.g., to assess the relative popularity of the Services' features or to improve categorization algorithms) without remuneration to Customer.", "training", None),
+    ("Note: For information about how we collect and use training information to develop our models that power the Service, please see our Privacy Overview.", "training", None),
+    ("4 September 2024 Added information about data processing for new features including fine-tuning of models with your data.", "training", None),
+    # Retention.
+    ("If this Agreement terminates: (a) the rights granted by OpenAI to Customer will cease immediately; and (b) OpenAI will delete all Customer Content from its systems within thirty days.", "retention", None),
+    ("In those cases, response data will be stored for at least 30 days.", "retention", "AMBIGUOUS"),
+    ("Customer prompts, file inputs, and model responses aren't stored in the 30-day abuse-monitoring logs.", "retention", None),
+    ("Free, Plus, and Business : AI provider retains your data for 30 days or fewer, then deletes it.", "retention", "30"),
+    ("After 30 days, deleted content is unrecoverable and moves into permanent deletion.", "retention", "30"),
+    ("The period for which Personal Data will be retained and the criteria used to determine that period is as follows:", "retention", None),
+    # Sharing.
+    ("A sub-processor is a third party engaged by Atlassian who has or may have access to Customer Personal Data for the purpose of helping us provide our products and services to you.", "sharing", "SERVICE_PROVIDERS_ONLY"),
+    ("By default, when using Rovo, data is transferred outside of the current site to third party LLM providers (e.g., OpenAI) in order to generate a response.", "sharing", "SERVICE_PROVIDERS_ONLY"),
+    ("We may disclose personal data to government authorities or other third parties if we believe doing so is necessary to comply with applicable laws.", "sharing", None),
+    ("Categories of data subjects whose Personal Data is Processed: individuals whose Personal Data is provided to Atlassian by or at the direction of Customer, including from Third-Party Products.", "sharing", None),
+    # Human access: access controls are not people reading content.
+    ("Human reviewers assessing potential abuse can access prompts and completions data only when that data has already been flagged by the abuse monitoring system.", "human_review", "ABUSE_ONLY"),
+    ("Vercel personnel are authorized to access Customer Data based on their job function, role and responsibilities.", "human_review", None),
+    ("Linear conducts background checks on all new employees and requires all employees to sign a non-disclosure agreement before gaining access to Linear information.", "human_review", None),
+    ("Information security policies and standards are reviewed and approved by management at least annually and are made available to all employees.", "human_review", None),
+    ("Customer is responsible for evaluating Output for accuracy and suitability for Customer's use case, including by employing human review of Output.", "human_review", None),
+]
+
+
+@pytest.mark.parametrize(("text", "dimension", "expected"), REAL_TERMS)
+def test_real_published_terms(text, dimension, expected):
+    assert value(text, dimension) == expected
+
+
 @pytest.mark.parametrize(("text", "expected"), TRAINING)
 def test_training(text, expected):
     assert value(text, "training") == expected

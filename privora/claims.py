@@ -46,7 +46,9 @@ class DimensionState:
 
 
 I = re.IGNORECASE
-NEGATION = re.compile(r"\b(not|never|no|neither|nor|without|prohibit\w*|exclud\w*|refrain\w*)\b|n't\b", I)
+# "without" is not a negation on its own ("without remuneration"); consent forms are read by OPT_IN.
+NEGATION = re.compile(r"\b(not|never|no|neither|nor|prohibit\w*|exclud\w*|refrain\w*)\b|n't\b"
+                      r"|\b(?:restrict\w*|prevent\w*|bar|bars|barred)\b[^.;]{0,60}\bfrom\b", I)
 CLAUSE_SPLIT = re.compile(r";|\s+but\s+|,?\s+however,?\s+|,\s+(?:and|while|whereas)\s+(?=(?:we|our|your|customer|it|they|this|these|such|any|all)\b)", I)
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(\[0-9§])")
 SECTION_NUMBER = re.compile(r"^(?:§\s*)?\d+(?:\.\d+)*[.)]?\s+")
@@ -79,7 +81,7 @@ HUMAN_ACTOR = re.compile(
 )
 # A claim must be about the customer's content or data, not products, people or services.
 DATA_NOUN = re.compile(
-    r"\b(content|data|information|documents?|files?|inputs?|outputs?|prompts?|conversations?|messages?|"
+    r"\b(content|data|information|documents?|files?|texts?|inputs?|outputs?|prompts?|conversations?|messages?|"
     r"submissions?|materials?|records?|code|tickets?|invoices?|uploads?)\b",
     I,
 )
@@ -89,6 +91,34 @@ SHARING_ACT = re.compile(
     r"|\b(is|are|be|been|being|may be|will be)\s+(?:only\s+|never\s+|not\s+)?(shared|disclosed|provided|transferred|sold|rented|made available|given)\b",
     I,
 )
+# A refusal to use content for product development covers training too ("will not use Customer
+# Content to develop or improve the Services"). The positive form is too vague to read as training.
+SERVICE_IMPROVEMENT = re.compile(r"\bus(?:e|ed|es|ing)\b[^.;]{0,60}\bto (?:develop|improve|enhance|train)\b[^.;]{0,40}\b(?:services?|products?)\b", I)
+# The customer fine-tuning its own model with its own data is not the provider training on it.
+CUSTOMER_TUNING = re.compile(r"\b(?:you|customers?) (?:can|may|could)\b|\byour own\b|\ballows? (?:you|customers?)\b|\(?custom\)? models?\b", I)
+# Changelog entries ("4 September 2024 Added information about ...") describe edits, not terms.
+MONTH = r"(?:January|February|March|April|May|June|July|August|September|October|November|December)"
+CHANGELOG = re.compile(rf"^(?:\d{{1,2}} )?{MONTH}(?: \d{{1,2}},)? \d{{4}}\b|^\d{{4}}-\d{{2}}-\d{{2}}\b")
+# What the customer must or may not do is an obligation on the customer, not a claim about the provider.
+CUSTOMER_OBLIGATION = re.compile(
+    r"^\W*(?:\(?[a-z0-9]{1,3}\)\s*)?(?:the\s+)?(?:customer|customers|you|licensee|end users?)\s+"
+    r"(?:will|shall|must|agrees?|acknowledges?|represents?|warrants?|is responsible|are responsible|may not|cannot|can not)\b",
+    I,
+)
+# Access controls say who could reach data, not that people read it.
+ACCESS_CONTROL = re.compile(
+    r"\b(?:authori[sz]ed to access|access (?:controls?|rights|privileges|provisioning|reviews?|is (?:limited|restricted|removed|revoked))"
+    r"|job (?:functions?|duties|responsibilit\w*)|need[- ]to[- ]know|least[- ]privilege|background checks?|non-?disclosure"
+    r"|confidentiality (?:agreements?|obligations?)|security (?:training|awareness)|role changes?|gaining access)\b",
+    I,
+)
+# What happens after the agreement ends is an exit obligation, not how long content is kept in use.
+TERMINATION = re.compile(r"\b(?:terminat\w*|expir\w*|end of the (?:agreement|term|subscription|contract))\b", I)
+# Data supplied by the customer flows to the provider; that is not the provider sharing it.
+INBOUND = re.compile(r"\b(?:provided|submitted|uploaded|supplied)\b[^.;]{0,40}\bby (?:or at the direction of )?(?:the )?(?:customer|you|users?)\b", I)
+NON_CONTENT = re.compile(r"\b(?:usage|telemetry|diagnostic|analytics|aggregated?|de-?identified|anonymi[sz]ed|account|billing)\s+(?:data|information)\b", I)
+CONTENT = re.compile(r"\b(?:content|prompts?|inputs?|outputs?|documents?|files?|conversations?|messages?|code|customer data|your data)\b", I)
+SUBJECT_START = re.compile(r"^(?:we|our|your|you|customer|customers)\b", I)
 SALE_OPT_OUT = re.compile(r"\bright to opt[- ]?out of (?:the )?sale\b|\bdo not sell or share\b", I)
 TITLE_LIKE = re.compile(r"^[^a-z]*(?:[A-Z][\w’'&-]*\s*[(),:/-]*\s*)+[.]?$")
 HUMAN_ACTION = re.compile(r"\b(review\w*|access\w*|read|reads|view\w*|look at|inspect\w*|label\w*|annotat\w*|examin\w*|see|monitor\w*)\b", I)
@@ -97,7 +127,8 @@ HUMAN_ACTION = re.compile(r"\b(review\w*|access\w*|read|reads|view\w*|look at|in
 OPT_OUT = re.compile(r"opt[- ]?out|unless you (?:disable|turn off|object|withdraw|change)|you (?:may|can) (?:disable|turn off|object)|by default", I)
 OPT_IN = re.compile(
     r"\bopt[- ]?in\b|\b(?:only|solely)\b[^.;]{0,40}\b(?:if|when|with|after|where)\b[^.;]{0,40}\b(?:consent|permission|agree|opt|enable|choose|authori[sz])"
-    r"|with your (?:prior |express |explicit |written )?(?:consent|permission|authori[sz]ation)|explicit(?:ly)? (?:consent|agree|opt)",
+    r"|with your (?:prior |express |explicit |written )?(?:consent|permission|authori[sz]ation)|explicit(?:ly)? (?:consent|agree|opt)"
+    r"|without (?:your |the customer's |customer's |their )?(?:prior |express |explicit |written )?(?:consent|permission|authori[sz]ation|instruction|agreement)",
     I,
 )
 EXCEPTION = re.compile(r"\b(unless|except|other than|only|solely|limited to|exclusively|strictly)\b", I)
@@ -109,8 +140,14 @@ BROAD_PARTY = re.compile(
     r"|\bthird[- ]part(?:y|ies)\b(?!\s+(?:service providers?|sub-?processors?|vendors?|processors?))",
     I,
 )
-NARROW_PARTY = re.compile(r"\b(service providers?|sub-?processors?|vendors?|processors?)\b", I)
-INDEFINITE = re.compile(r"\b(indefinite\w*|as long as|permanent\w*|forever|no fixed (?:period|term)|until you delete)\b", I)
+NARROW_PARTY = re.compile(r"\b(service providers?|sub-?processors?|vendors?|processors?|(?:llm|ai|model|hosting|cloud|infrastructure) providers?)\b", I)
+# Disclosure the law compels ("to comply with applicable laws", "in response to a subpoena") is not a sharing choice.
+LEGAL_DISCLOSURE = re.compile(
+    r"\b(?:comply with (?:applicable )?(?:laws?|legal|regulations?)|required by (?:applicable )?law|legal process\w*|law enforcement|"
+    r"government(?:al)? (?:authorities|agencies)|court orders?|subpoenas?|lawful requests?)\b",
+    I,
+)
+INDEFINITE = re.compile(r"\b(indefinite\w*|as long as|permanent\w*(?! (?:delet|eras|remov|destr)\w*)|forever|no fixed (?:period|term)|until you delete)\b", I)
 BOUNDED = re.compile(r"\b(no longer than|not longer than|no more than|at most|maximum of|up to)\b", I)
 ZERO_RETENTION = re.compile(
     r"\b(?:do|does|will|shall)? ?not (?:retain|store|keep|persist)|\bzero[- ]retention\b|\bimmediately (?:delet|discard|purg|eras)\w*"
@@ -153,26 +190,63 @@ POINTER = re.compile(
 )
 
 
+def _joined_lines(text):
+    """Rejoin sentences that HTML wrapping split across lines ("... without your prior" / "permission or instruction.")."""
+    pending = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            if pending:
+                yield pending
+                pending = ""
+            continue
+        if pending and not re.search(r"[.!?:;]$", pending) and line[:1].islower():
+            pending = f"{pending} {line}"
+            continue
+        if pending:
+            yield pending
+        pending = line
+    if pending:
+        yield pending
+
+
+# An unpunctuated line is a statement when it has a verb of its own; link titles start with "How", "What" ...
+VERB = re.compile(r"\b(?:is|are|will|won't|do|does|don't|doesn't|aren't|isn't|may|can|cannot|shall|must|never)\b", I)
+QUESTION_START = re.compile(r"^(?:how|what|why|when|where|which|who|can|does|do|is|are)\b", I)
+
+
 def sentences(text):
     """Split normalized policy text into sentences, keeping the exact source wording."""
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
+    for line in _joined_lines(text):
         for sentence in SENTENCE_SPLIT.split(line):
             sentence = sentence.strip()
             body = SECTION_NUMBER.sub("", sentence)
+            # Questions ("Does X train on my data?") ask; they don't commit.
+            if body.rstrip().endswith("?"):
+                continue
+            # A short line with its own subject is a statement, even without a full stop
+            # ("We do not train our models on your data by default").
+            plain_body = body.translate(PLAIN)
+            statement = len(body.split()) >= 5 and (bool(SUBJECT_START.match(plain_body))
+                                                    or (bool(VERB.search(plain_body)) and not QUESTION_START.match(plain_body)))
             # Headings ("Human review", "4.2 Use of customer content") make no claim.
-            if len(body.split()) < 6 and not re.search(r"[.!?]$", body):
+            if len(body.split()) < 6 and not re.search(r"[.!?]$", body) and not statement:
                 continue
             words = body.rstrip(".").split()
             if len(words) < 10 and sum(word[:1].isupper() for word in words) >= 0.6 * len(words):
                 continue
             plain = body.translate(PLAIN)
-            if DEFINITION.match(plain) or POINTER.match(plain):
+            unprefixed = re.sub(r"^note:\s*", "", plain, flags=re.IGNORECASE)
+            if DEFINITION.match(plain) or POINTER.match(unprefixed) or CUSTOMER_OBLIGATION.match(plain) or CHANGELOG.match(plain):
+                continue
+            # A lead-in ("... is as follows:") introduces text; the claim is in what follows.
+            if re.search(r"\b(?:as follows|the following|below|include|includes):$", body.rstrip()):
+                continue
+            # A run of Title Case topics ("Policies and Procedures, Asset Management, ...") is a list, not a claim.
+            if len(words) >= 8 and sum(word[:1].isupper() for word in words) >= 0.5 * len(words):
                 continue
             # Link titles and list labels ("How your data is used to improve model performance").
-            if len(words) < 12 and not re.search(r"[.!?:;)]$", body):
+            if len(words) < 12 and not re.search(r"[.!?:;)]$", body) and not statement:
                 continue
             yield sentence
 
@@ -182,16 +256,34 @@ def _clauses(sentence):
 
 
 def _training(clause, sentence):
-    if not TRAINING_TOPIC.search(clause) or not DATA_NOUN.search(sentence):
+    if not DATA_NOUN.search(sentence):
         return None
     negated = bool(NEGATION.search(clause))
+    # "Google trained models", "globally trained ML models": "trained" describes a model, not training on this data.
+    topic = re.sub(r"\b(?:pre-?|globally |google |already )?trained (?:\w+ )?(?:ml |ai )?models?\b", "", clause, flags=I)
+    if not TRAINING_TOPIC.search(topic) and not (negated and SERVICE_IMPROVEMENT.search(clause)):
+        return None
+    if not negated and re.search(r"fine[- ]?tun", clause, I) and CUSTOMER_TUNING.search(clause):
+        return None
+    # Usage data, telemetry or de-identified data is not the customer's content.
+    if NON_CONTENT.search(clause) and not CONTENT.search(clause.replace(NON_CONTENT.search(clause).group(0), "")):
+        return None
     # Consent conditions often sit in a neighbouring clause ("..., but you can opt out").
     if OPT_IN.search(sentence):
+        return "OPT_IN"
+    # "When enabled, we will not train on your data": depends on a setting whose default isn't stated.
+    if negated and re.search(r"^\W*(?:when|if|once) (?:it is |this is )?(?:enabled|turned on|toggled on|switched on)\b", clause, I):
+        return "AMBIGUOUS"
+    # "We do not train on your data by default": off unless the customer turns it on.
+    if negated and re.search(r"\bby default\b", clause, I) and not re.search(r"opt[- ]?out", sentence, I):
         return "OPT_IN"
     if OPT_OUT.search(sentence):
         return "OPT_OUT"
     if negated:
         return "PROHIBITED"
+    # "When Content Training is toggled on, we may use ...": depends on a setting whose default isn't stated.
+    if re.search(r"\b(?:when|if|where|once)\b[^.;]{0,60}\b(?:toggled|turned|switched) on\b|\b(?:when|if|where|once)\b[^.;]{0,40}\bis enabled\b", sentence, I):
+        return "AMBIGUOUS"
     if re.search(r"\b(use[sd]?|using|utili[sz]\w*|process\w*|leverag\w*|incorporat\w*|includ\w*|train\w*|analy[sz]\w*|appl\w*)\b", clause, I):
         return "PERMITTED"
     return "AMBIGUOUS"
@@ -199,6 +291,11 @@ def _training(clause, sentence):
 
 def _retention(clause, sentence):
     if not (RETENTION_VERB.search(clause) and RETENTION_TIME.search(clause) and DATA_NOUN.search(sentence)):
+        return None
+    if TERMINATION.search(sentence):
+        return None
+    # "aren't stored in the 30-day logs": the period describes the logs, and the content isn't in them.
+    if NEGATION.search(clause) and re.search(r"\b\d{1,4}-day\b", clause) and not re.search(r"\bfor\b[^.;]{0,20}\b\d{1,4}", clause):
         return None
     days = []
     for amount, digits, unit in DURATION.findall(clause):
@@ -208,6 +305,9 @@ def _retention(clause, sentence):
             days.append(value * UNIT_DAYS[unit.lower()])
     if INDEFINITE.search(clause) and not (days and BOUNDED.search(clause)):
         return "INDEFINITE"
+    # "At least 30 days" is a minimum with no upper bound.
+    if days and re.search(r"\b(?:at least|a minimum of|minimum of|not less than|no less than)\b", clause, I):
+        return "AMBIGUOUS"
     if days:
         return str(max(days))
     if ZERO_RETENTION.search(clause):
@@ -217,9 +317,9 @@ def _retention(clause, sentence):
 
 def _sharing(clause, sentence):
     if not (SHARING_VERB.search(clause) and SHARING_PARTY.search(clause) and SHARING_ACT.search(clause)
-            and DATA_NOUN.search(sentence)):
+            and DATA_NOUN.search(sentence)) or INBOUND.search(clause):
         return None
-    if SALE_OPT_OUT.search(clause):
+    if SALE_OPT_OUT.search(clause) or LEGAL_DISCLOSURE.search(clause):
         return "NEUTRAL"
     negated = bool(NEGATION.search(clause))
     if SALE.search(clause):
@@ -233,7 +333,11 @@ def _sharing(clause, sentence):
         if EXCEPTION.search(clause) and BROAD_PARTY.search(clause.split("except", 1)[-1]):
             return "PARTNERS"
         return "NONE"
-    if BROAD_PARTY.search(clause):
+    broad = [match.group(0) for match in BROAD_PARTY.finditer(clause)]
+    # "A sub-processor is a third party engaged by us": the third party is the service provider.
+    if broad and NARROW_PARTY.search(clause) and all(re.fullmatch(r"third[- ]part(?:y|ies)", item, I) for item in broad):
+        return "SERVICE_PROVIDERS_ONLY"
+    if broad:
         return "PARTNERS"
     if NARROW_PARTY.search(clause):
         return "SERVICE_PROVIDERS_ONLY"
@@ -252,11 +356,14 @@ def _provider_human(clause):
 
 
 def _human_review(clause, _sentence):
-    if not (_provider_human(clause) and HUMAN_ACTION.search(clause)):
+    if not (_provider_human(clause) and HUMAN_ACTION.search(clause)) or ACCESS_CONTROL.search(clause):
         return None
     if re.search(r"\bwhere human review is appropriate\b|\bhuman oversight\b", clause, I):
         return None
-    if not re.search(r"\b(content|data|documents?|files?|inputs?|outputs?|prompts?|conversations?|submissions?|information|materials?|messages?|tickets?|code)\b", clause, I):
+    # The object must be what customers send: "your content", "customer data", prompts, files.
+    # Generic "information" or "data" alone also covers policies and security standards.
+    if not re.search(r"\b(content|documents?|files?|inputs?|outputs?|prompts?|conversations?|submissions?|materials?|messages?|tickets?|code)\b"
+                     r"|\b(?:customer|your|user|users'?|submitted|personal)\s+(?:\w+\s+)?(?:data|information)\b", clause, I):
         return None
     negated = bool(NEGATION.search(clause))
     exception = bool(EXCEPTION.search(clause))
@@ -318,7 +425,8 @@ def summarize(claims):
         for claim in resolved:
             if value is None or worse(dimension, claim.value, value):
                 value = claim.value
-        quotes = tuple(claim.quote for claim in resolved if claim.value == value)
+        quotes = tuple(dict.fromkeys(claim.quote for claim in resolved if claim.value == value))
+        ambiguous = tuple(dict.fromkeys(ambiguous))
         status = "AMBIGUOUS" if ambiguous else "RESOLVED" if resolved else "MISSING"
         states[dimension] = DimensionState(dimension, status, value, quotes, ambiguous)
     return states
