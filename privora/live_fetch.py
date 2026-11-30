@@ -27,6 +27,49 @@ def fixture_url(value):
     return url
 
 
+# Suffixes under which unrelated parties get their own subdomain: never treat one as a company's site.
+SHARED_SUFFIXES = {
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "co.in", "net.in", "org.in", "com.au", "net.au", "org.au", "co.nz", "co.jp",
+    "com.br", "com.mx", "com.sg", "com.hk", "co.za", "com.tr", "co.kr", "com.cn",
+    "github.io", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "herokuapp.com", "notion.site", "webflow.io",
+    "framer.website", "azurewebsites.net", "cloudfront.net", "appspot.com", "web.app", "firebaseapp.com", "blogspot.com",
+}
+
+
+def registrable_domain(host):
+    """The company-level domain of a host: docs.cloud.google.com -> google.com, www.bbc.co.uk -> bbc.co.uk."""
+    labels = host.lower().rstrip(".").split(".")
+    if len(labels) < 2:
+        raise FetchError("URL_NOT_ALLOWLISTED")
+    keep = 3 if ".".join(labels[-2:]) in SHARED_SUFFIXES else 2
+    if len(labels) < keep:
+        raise FetchError("URL_NOT_ALLOWLISTED")
+    return ".".join(labels[-keep:])
+
+
+class SiteScope:
+    """Allow a registrable domain and its subdomains, e.g. openai.com and developers.openai.com."""
+
+    def __init__(self, domain, *others):
+        self.domain = domain
+        self.domains = {domain, *others}
+
+    def __contains__(self, host):
+        host = str(host).lower()
+        return any(host == domain or host.endswith("." + domain) for domain in self.domains)
+
+    def __repr__(self):
+        return f"SiteScope({self.domain!r})"
+
+
+class _AnyHost:
+    def __contains__(self, host):
+        return True
+
+
+_ANY_HOST = _AnyHost()
+
+
 def permitted_url(value, allowed):
     try:
         url = httpx.URL(value)
@@ -47,6 +90,36 @@ async def public_ip(host):
 
 
 async def fetch_live_policy(value, allowed, *, transport=None, resolve=public_ip, fixture_ca=""):
+    """Fetch a policy page and return (final URL, normalized text)."""
+    url, media, body = await fetch_page(value, allowed, transport=transport, resolve=resolve, fixture_ca=fixture_ca)
+    return url, page_text(media, body)
+
+
+def page_text(media, body):
+    """Readable text of a fetched page: the main content of HTML, or plain text as is."""
+    if media == "text/html":
+        soup = BeautifulSoup(body, "html.parser")
+        for element in soup.select("script,style,nav,footer,header,noscript,aside"):
+            element.decompose()
+        root = soup.find("main") or soup.find("article") or soup.body or soup
+        parts = root.find_all(["p", "li", "h1", "h2", "h3", "tr"])
+        body = "\n".join(part.get_text(" ", strip=True) for part in parts) if parts else root.get_text(" ", strip=True)
+    elif media not in {"text/plain", "text/markdown"}:
+        raise FetchError("UNSUPPORTED_POLICY_TYPE")
+    text = normalize(body)
+    if len(text) < 30 or "\x00" in text:
+        raise FetchError("MALFORMED_POLICY")
+    return text
+
+
+TEXT_TYPES = frozenset({"text/html", "text/plain", "text/markdown"})
+
+
+async def fetch_page(value, allowed, *, transport=None, resolve=public_ip, fixture_ca="", media_types=TEXT_TYPES, robots_cache=None):
+    """Fetch one page under every safety check and return (final URL, media type, body).
+
+    HTTPS only, hosts limited to `allowed` (redirects included), public addresses only, robots.txt
+    respected, 4 MB cap. `robots_cache` lets one discovery run read each host's robots.txt once."""
     url = fixture_url(value) if fixture_ca else permitted_url(value, allowed)
     trust = ssl.create_default_context(cafile=str(Path(fixture_ca))) if fixture_ca else True
     async with asyncio.timeout(20), httpx.AsyncClient(
@@ -73,15 +146,33 @@ async def fetch_live_policy(value, allowed, *, transport=None, resolve=public_ip
                         raise FetchError("RESPONSE_TOO_LARGE")
                 return response.status_code, response.headers.get("content-type", ""), data.decode(response.encoding or "utf-8", errors="strict")
 
-        for _ in range(4):
-            status, _, robots_text = await read(url.copy_with(path="/robots.txt", query=None))
-            if status not in {404, 410}:
-                if status != 200 or robots_text is None:
-                    raise FetchError("ROBOTS_UNAVAILABLE")
+        async def robots_for(target):
+            key = target.netloc.decode()
+            if robots_cache is not None and key in robots_cache:
+                return robots_cache[key]
+            location = target.copy_with(path="/robots.txt", query=None)
+            for _ in range(3):
+                status, detail, robots_text = await read(location)
+                if not (300 <= status < 400 and detail) or fixture_ca:
+                    break
+                # robots.txt may redirect, even to another domain (zoom.com -> zoom.us); crawlers follow it.
+                # Only the robots file is read there, still over HTTPS to a public address.
+                location = permitted_url(str(location.join(detail)), _ANY_HOST)
+            if status in {404, 410}:
+                robots = None
+            elif status != 200 or robots_text is None:
+                raise FetchError("ROBOTS_UNAVAILABLE")
+            else:
                 robots = RobotFileParser()
                 robots.parse(robots_text.splitlines())
-                if not robots.can_fetch(USER_AGENT, str(url)):
-                    raise FetchError("ROBOTS_DENIED")
+            if robots_cache is not None:
+                robots_cache[key] = robots
+            return robots
+
+        for _ in range(4):
+            robots = await robots_for(url)
+            if robots is not None and not robots.can_fetch(USER_AGENT, str(url)):
+                raise FetchError("ROBOTS_DENIED")
             status, detail, body = await read(url)
             if 300 <= status < 400 and detail:
                 if fixture_ca:
@@ -91,17 +182,7 @@ async def fetch_live_policy(value, allowed, *, transport=None, resolve=public_ip
             if status != 200 or body is None:
                 raise FetchError("POLICY_UNAVAILABLE")
             media = detail.split(";", 1)[0].strip().lower()
-            if media == "text/html":
-                soup = BeautifulSoup(body, "html.parser")
-                for element in soup.select("script,style,nav,footer,header,noscript,aside"):
-                    element.decompose()
-                root = soup.find("main") or soup.find("article") or soup.body or soup
-                parts = root.find_all(["p", "li", "h1", "h2", "h3", "tr"])
-                body = "\n".join(part.get_text(" ", strip=True) for part in parts) if parts else root.get_text(" ", strip=True)
-            elif media not in {"text/plain", "text/markdown"}:
+            if media not in media_types:
                 raise FetchError("UNSUPPORTED_POLICY_TYPE")
-            text = normalize(body)
-            if len(text) < 30 or "\x00" in text:
-                raise FetchError("MALFORMED_POLICY")
-            return str(url), text
+            return str(url), media, body
         raise FetchError("TOO_MANY_REDIRECTS")

@@ -112,6 +112,9 @@ h3 { font-size: 14px; font-weight: 600; }
 .field { display: grid; gap: 7px; font-size: 13px; color: var(--ink-2); }
 .input.mono { font-size: 13px; }
 .allow-ink { color: var(--allow); }
+.message.success { border-color: color-mix(in oklab, var(--allow) 40%, var(--line)); }
+.message.working { display: flex; gap: 10px; align-items: center; }
+.pulse-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); animation: breathe 1.6s ease-out infinite; }
 
 /* provider suggestions in the add drawer */
 .suggestions { display: grid; gap: 6px; }

@@ -36,7 +36,7 @@ The same code runs as one instance per workspace. Each instance has its own Post
 
 | Workspace | What it is | Registry |
 | --- | --- | --- |
-| **Production** | Real providers' published terms. It starts empty: select **Add a website** and enter the address of any provider's terms, or pick one of the checked suggestions (Anthropic, OpenAI, Google Vertex AI, Azure OpenAI, Notion, Slack and more). GitHub is the document source. Nothing is approved automatically; a reviewer approves each version against the organisation's own agreement. | [`workspaces/production.toml`](workspaces/production.toml) |
+| **Production** | Real providers' published terms. It starts empty: select **Add a website** and enter any provider's website, and Privora finds its data terms; or pick one of the checked suggestions (Anthropic, OpenAI, Google Vertex AI, Azure OpenAI, Notion, Slack and more). GitHub is the document source. Nothing is approved automatically; a reviewer approves each version against the organisation's own agreement. | [`workspaces/production.toml`](workspaces/production.toml) |
 | **Northstar Sandbox** | A fictional company: 8 employees continuously sending real documents to 4 fictional services (CodePilot, FinanceParse, SupportFlow, DocMind). Their terms are published on the independent **Policy Sandbox** site, which anyone with the passcode can edit. | [`workspaces/sandbox.toml`](workspaces/sandbox.toml) |
 
 *The providers in the Sandbox are controlled; the enforcement is not simulated.* Privora discovers a judge's edit the same way it would discover a real provider's update: by fetching the public page.
@@ -44,9 +44,10 @@ The same code runs as one instance per workspace. Each instance has its own Post
 ## Watch real providers
 
 1. Open the dashboard. It starts in **Production**.
-2. Select **Add a website**, then pick a suggested provider or enter the address of any provider's published terms, such as its data-processing, API data or AI terms page.
-3. Privora fetches the page from that provider's own website and shows what it says about AI training, retention, sharing and human access, each with the sentence it came from. Pages it can't read are named with the reason, for example a robots.txt refusal or a page that needs JavaScript.
-4. Open the provider in **Services** to see the full text, the quotes, its version history, and to review and approve it with evidence or remove it.
+2. Select **Add a website** and enter the provider's website, for example `openai.com`.
+3. Privora looks through the site (its links, legal and trust pages, and sitemap) for the document that governs your content: data processing, business, API or AI-data terms rank above consumer privacy policies. When it's sure, it tracks that page and says why it chose it. When it isn't, it tracks nothing and shows what it found so you can pick the page or paste its address.
+4. It shows what the terms say about AI training, retention, sharing and human access, each with the sentence it came from. Pages it can't read are named with the reason, for example a robots.txt refusal or a page that needs JavaScript.
+5. Open the provider in **Services** to see the full text, the quotes, its version history, and to review and approve it with evidence or remove it.
 
 The suggested pages were checked by hand against what the reader extracts. Their readings are covered by tests built from their real sentences in [`tests/test_claims.py`](tests/test_claims.py).
 

@@ -28,7 +28,8 @@ from .db import Change, Receipt, Rule, Service, Version, now, sessions
 from .engine import requirement_steps
 from .live_config import LiveSettings
 from .live_connector import github_text
-from .live_fetch import FetchError, fetch_live_policy, fixture_url, permitted_url
+from .discovery import DiscoveryError, discover as discover_terms, start_url
+from .live_fetch import FetchError, SiteScope, fetch_live_policy, fixture_url, permitted_url, registrable_domain
 from .live_models import LiveIdentity, LiveResource, LiveReview, LiveSource
 from .mcp_common import locked_service
 from .models import Actor, PolicyClaim, RuleVersion, Task, TaskEvent, Workflow, WorkloadSession
@@ -52,8 +53,11 @@ class ReviewInput(BaseModel):
 
 
 class ProviderInput(BaseModel):
-    name: Annotated[str, Field(min_length=2, max_length=60)]
-    policy_url: Annotated[str, Field(min_length=12, max_length=500)]
+    # A homepage or domain ("openai.com"), or the address of the terms page itself.
+    address: Annotated[str, Field(min_length=3, max_length=500)]
+    name: Annotated[str, Field(max_length=60)] = ""
+    # True when the person picked or pasted the exact page: track it without discovery.
+    exact: bool = False
 
 
 @dataclass(frozen=True)
@@ -88,7 +92,7 @@ def state_json(state):
             "quotes": list(state.quotes), "ambiguous": list(state.ambiguous)}
 
 
-def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=github_text, schedule=True):
+def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=github_text, schedule=True, discover=discover_terms):
     db_factory = sessions(settings.database_url)
     lock = asyncio.Lock()
     browser_sessions = {}
@@ -121,7 +125,8 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             source = db.get(LiveSource, service_id)
             url, fixture = source.configured_url, source.fixture
         # A provider added from the dashboard may be read only from its own host.
-        allowed = settings.policy_hosts if service_id in registered else frozenset({httpx.URL(url).host})
+        # A provider added from the dashboard may be read only from its own company's domain.
+        allowed = settings.policy_hosts if service_id in registered else SiteScope(registrable_domain(httpx.URL(url).host))
         attempt, error = now(), None
         try:
             if fixture:
@@ -512,15 +517,28 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     async def add_provider(body: ProviderInput):
         if registry.workspace.environment != "production":
             raise HTTPException(403, "Providers are added in Production. The Sandbox reads the Policy Sandbox site.")
-        name, value = " ".join(body.name.split()), body.policy_url.strip()
         try:
-            host = httpx.URL(value).host
-            if not host or "." not in host or re.fullmatch(r"[\d.]+|\[.*\]|localhost", host):
-                raise FetchError("URL_NOT_ALLOWLISTED")
-            url = str(permitted_url(value, {host}))
-        except (FetchError, httpx.InvalidURL):
-            raise HTTPException(422, "Enter the public https:// address of the provider's terms, "
-                                     "for example https://example.com/legal/privacy") from None
+            entered = start_url(body.address)
+            url = str(permitted_url(str(entered), SiteScope(registrable_domain(entered.host))))
+        except (DiscoveryError, FetchError, httpx.InvalidURL):
+            raise HTTPException(422, "Enter a public website, like openai.com, or the https:// address of its terms.") from None
+        name = " ".join(body.name.split())
+        found = None
+        if not body.exact and entered.path in {"", "/"}:
+            # Only a homepage was given: find the document that governs customer content.
+            try:
+                found = await discover(body.address)
+            except DiscoveryError as problem:
+                raise HTTPException(422, str(problem)) from None
+            if not found.confident:
+                # Not sure which page is the policy: track nothing and let the person choose.
+                return jsonable_encoder({"status": "NEEDS_CHOICE", "name": found.name, "discovery": found.public()})
+            url, name = found.chosen.url, name or found.name
+        if not name:
+            label = registrable_domain(entered.host).split(".")[0]
+            name = label[:1].upper() + label[1:]
+        if len(name) < 2:
+            raise HTTPException(422, "Give the provider a name")
         async with lock:
             with db_factory.begin() as db:
                 watched = catalogue(db)
@@ -542,7 +560,8 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                     db.flush()
                     db.add(LiveSource(service_id=service_id, configured_url=url))
         result = await refresh(service_id)
-        return {"id": service_id, **result}
+        return jsonable_encoder({"id": service_id, "name": name, "policy_url": url, **result,
+                                 "discovery": found.public() if found else None})
 
     @app.delete("/api/providers/{service_id}", dependencies=[Depends(mutation)])
     async def remove_provider(service_id: str):
