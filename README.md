@@ -67,7 +67,7 @@ Wording Privora can't read with confidence, such as *"We may keep some informati
 
 **Then, one command:**
 
-```powershell
+```
 git clone https://github.com/binarybranch30/Privora.git
 cd Privora
 .\start.cmd        # Windows
@@ -88,10 +88,10 @@ The first run takes a few minutes. It starts the database, installs Python and d
 | What | Where |
 | --- | --- |
 | Dashboard | http://127.0.0.1:3000 (switch workspace in the sidebar) |
-| Policy Sandbox site | https://127.0.0.1:8450 (the passcode is printed at startup and kept in `secrets\policy-site.env`; accept the browser's warning about the local certificate) |
+| Policy Sandbox site | https://127.0.0.1:8450 (the passcode is printed at startup and kept in `secrets/policy-site.env`; accept the browser's warning about the local certificate) |
 | Sandbox instance / MCP | http://127.0.0.1:8002/api, http://127.0.0.1:8002/mcp/ |
 | Production instance / MCP | http://127.0.0.1:8001/api, http://127.0.0.1:8001/mcp/ |
-| Logs | `logs\<component>.log` (`policy-site`, `sandbox`, `production`, `workload`, `dashboard`) |
+| Logs | `logs/<component>.log` (`policy-site`, `sandbox`, `production`, `workload`, `dashboard`) |
 
 If something fails, the launcher names the step and shows the end of the relevant log. Common fixes: start Docker Desktop, or close whatever is using port 3000, 8001, 8002 or 8450.
 
@@ -100,16 +100,16 @@ Generated secrets live in the git-ignored files `.env.<workspace>` and `secrets/
 <details>
 <summary>What the launcher runs (manual setup)</summary>
 
-```powershell
+```bash
 docker compose up -d --wait
 uv sync --locked --python 3.12
-npm.cmd ci --prefix frontend
+npm ci --prefix frontend                                          # npm.cmd in Windows PowerShell
 uv run python -m scripts.make_dev_cert certs/policy-site          # local certificate, 127.0.0.1 only
 uv run python -m scripts.provision_workspace sandbox --fixture-ca "$PWD/certs/policy-site.crt"
 uv run python -m scripts.provision_workspace production           # policy hosts come from workspaces/production.toml
 ```
 
-It then starts the policy site (:8450), the Sandbox (:8002) and Production (:8001) instances, the Northstar workload and the dashboard (:3000) as background processes. See [`scripts/start.ps1`](scripts/start.ps1).
+It then starts the policy site (:8450), the Sandbox (:8002) and Production (:8001) instances, the Northstar workload and the dashboard (:3000) as background processes. See [`start.sh`](start.sh) (macOS / Linux) and [`scripts/start.ps1`](scripts/start.ps1) (Windows).
 </details>
 
 ### Connecting an agent
@@ -124,9 +124,9 @@ Each actor in a registry gets its own bearer token in `secrets/<workspace>-actor
 
 The client sends only IDs. Classification, document location and destination always come from the registry, never from the agent.
 
-**Claude Code as the agent (Production).** `start.cmd` prints a one-time command that connects Claude Code to Production as the `claude-code` actor:
+**Claude Code as the agent (Production).** The launcher (`start.cmd` or `start.sh`) prints a one-time command that connects Claude Code to Production as the `claude-code` actor:
 
-```powershell
+```bash
 claude mcp add --transport http privora http://127.0.0.1:8001/mcp/ --header "Authorization: Bearer <token>"
 ```
 
@@ -134,17 +134,18 @@ Then ask Claude Code in plain words, for example *"Use privora to send the order
 
 ## Verification
 
-```powershell
-uv run pytest -q                       # claims reader, engine, queue, gateway, MCP auth, policy site, fetcher
-npm.cmd --prefix frontend run lint
-npm.cmd --prefix frontend run build
-uv run python workspaces/sandbox/check_baselines.py   # every Sandbox baseline policy meets the rule with no unclear wording
+```bash
+uv run pytest -q                                   # claims reader, engine, queue, gateway, MCP auth, discovery, fetcher
+npm --prefix frontend run lint                     # npm.cmd in Windows PowerShell
+npm --prefix frontend run build
+uv run python -m workspaces.sandbox.check_baselines   # every Sandbox baseline policy meets the rule with no unclear wording
 ```
 
 The end-to-end tests run real vault and receiver subprocesses through hold, resume, carry-forward, reviewer approval, idempotent submission, crash recovery and per-actor MCP authorisation. After the claims reader improves, re-read stored versions without changing approvals:
 
-```powershell
-$env:PRIVORA_LIVE_CONFIG = ".env.production"; uv run python -m privora.live_setup reinterpret
+```bash
+PRIVORA_LIVE_CONFIG=.env.production uv run python -m privora.live_setup reinterpret            # macOS / Linux
+$env:PRIVORA_LIVE_CONFIG = ".env.production"; uv run python -m privora.live_setup reinterpret  # Windows PowerShell
 ```
 
 ## Security model and limits

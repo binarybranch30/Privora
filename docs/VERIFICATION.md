@@ -6,7 +6,7 @@ What has actually been run, and what it showed. Re-run the checks before every h
 .\.venv\Scripts\python.exe -m pytest -q
 npm.cmd --prefix frontend run lint
 npm.cmd --prefix frontend run build
-.\.venv\Scripts\python.exe workspaces\sandbox\check_baselines.py
+.\.venv\Scripts\python.exe -m workspaces.sandbox.check_baselines
 ```
 
 ## Automated tests (124, all passing on 30 November 2026)
