@@ -1,0 +1,185 @@
+<#
+Privora in one command. Sets up whatever is missing, then starts the whole local stack:
+the Policy Sandbox site, the Sandbox and Production instances, the Northstar workload and the dashboard.
+
+    .\start.cmd                  set up and start everything (safe to re-run; it restarts the stack)
+    .\start.cmd -SandboxOnly     skip the Production instance (uses less memory, works offline)
+    .\start.cmd -NoBrowser       don't open the dashboard when ready
+    .\stop.cmd                   stop everything
+
+Every step is idempotent: re-running after a `git pull` installs new dependencies and applies new migrations.
+Logs are written to logs\<component>.log.
+#>
+param([switch]$SandboxOnly, [switch]$NoBrowser, [switch]$Stop)
+
+$ErrorActionPreference = 'Continue'
+$root = Split-Path $PSScriptRoot -Parent
+Set-Location $root
+$python = Join-Path $root '.venv\Scripts\python.exe'
+$logs = Join-Path $root 'logs'
+$pidFile = Join-Path $logs 'running.pids'
+$ports = [ordered]@{ 'policy-site' = 8450; 'sandbox' = 8002; 'production' = 8001; 'dashboard' = 3000 }
+
+function Write-Step($text) { Write-Host "`n> $text" -ForegroundColor Cyan }
+function Stop-WithError($text) { Write-Host "`n$text" -ForegroundColor Red; exit 1 }
+function Assert-Ok($what) { if ($LASTEXITCODE) { Stop-WithError "$what failed (exit code $LASTEXITCODE). See the output above." } }
+function Read-Setting($file, $key) { ((Get-Content $file | Where-Object { $_ -match "^$key=" }) -split '=', 2)[1] }
+function Stop-Tree($id) { cmd.exe /c "taskkill /T /F /PID $id >nul 2>&1" }
+
+function Stop-Privora {
+    $count = 0
+    if (Test-Path $pidFile) {
+        foreach ($id in Get-Content $pidFile) {
+            if ($id -and (Get-Process -Id $id -ErrorAction SilentlyContinue)) { Stop-Tree $id; $count++ }
+        }
+        Remove-Item $pidFile -Force
+    }
+    # Leftovers from an earlier manual start: only Privora's own processes, never anything else on these ports.
+    foreach ($port in $ports.Values) {
+        $owners = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
+        foreach ($owner in $owners) {
+            $process = Get-CimInstance Win32_Process -Filter "ProcessId=$owner" -ErrorAction SilentlyContinue
+            if ($process -and $process.CommandLine -match 'policy_site\.app|privora\.app|next') { Stop-Tree $owner; $count++ }
+        }
+    }
+    Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match 'privora\.workload' } | ForEach-Object { Stop-Tree $_.ProcessId; $count++ }
+    return $count
+}
+
+if ($Stop) {
+    $count = Stop-Privora
+    if ($count) { Write-Host "Stopped Privora ($count processes)." } else { Write-Host 'Privora was not running.' }
+    exit 0
+}
+
+# --- 1. Prerequisites --------------------------------------------------------------------------
+Write-Step 'Checking prerequisites'
+$missing = @{
+    'git'     = 'Git: https://git-scm.com/download/win'
+    'docker'  = 'Docker Desktop: https://www.docker.com/products/docker-desktop/'
+    'uv'      = 'uv: powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"'
+    'npm.cmd' = 'Node.js 24 LTS: https://nodejs.org/'
+}
+$absent = @($missing.Keys | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) })
+if ($absent) { Stop-WithError ("Install these, open a new terminal, then run .\start.cmd again:`n  " + (($absent | ForEach-Object { $missing[$_] }) -join "`n  ")) }
+$nodeMajor = [int]((node --version) -replace '^v(\d+).*', '$1')
+if ($nodeMajor -lt 20) { Stop-WithError "Node.js $nodeMajor is too old; install Node.js 24 LTS from https://nodejs.org/" }
+cmd.exe /c 'docker info >nul 2>&1'
+if ($LASTEXITCODE) { Stop-WithError 'Docker is installed but not running. Start Docker Desktop, wait until it says "running", then run .\start.cmd again.' }
+
+$previous = Stop-Privora
+if ($previous) { Write-Host "Stopped the previous run ($previous processes)." }
+foreach ($name in $ports.Keys) {
+    if ($SandboxOnly -and $name -eq 'production') { continue }
+    $busy = Get-NetTCPConnection -LocalPort $ports[$name] -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($busy) {
+        $owner = (Get-Process -Id $busy.OwningProcess -ErrorAction SilentlyContinue).ProcessName
+        Stop-WithError "Port $($ports[$name]) (needed for $name) is already used by '$owner'. Close it and try again."
+    }
+}
+
+# --- 2. Setup (each step skips or is quick when already done) ----------------------------------
+Write-Step 'Starting the database (Docker)'
+docker compose up -d --wait
+Assert-Ok 'Starting the database'
+
+Write-Step 'Installing Python dependencies'
+uv sync --locked --python 3.12 --quiet
+Assert-Ok 'uv sync'
+
+$installed = Join-Path $root 'frontend\node_modules\.package-lock.json'
+if (-not (Test-Path $installed) -or (Get-Item 'frontend\package-lock.json').LastWriteTime -gt (Get-Item $installed).LastWriteTime) {
+    Write-Step 'Installing dashboard dependencies (first run takes a minute)'
+    npm.cmd ci --prefix frontend --no-audit --no-fund --loglevel=error
+    Assert-Ok 'npm ci'
+}
+
+$cert = Join-Path $root 'certs\policy-site.crt'
+$renew = -not (Test-Path $cert)
+if (-not $renew) {
+    $renew = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 $cert).NotAfter -lt (Get-Date).AddDays(2)
+}
+if ($renew) {
+    Write-Step 'Creating the local certificate for the Policy Sandbox site'
+    & $python -m scripts.make_dev_cert certs/policy-site
+    Assert-Ok 'Creating the certificate'
+}
+
+Write-Step 'Preparing workspaces (databases, secrets, migrations)'
+& $python -m scripts.provision_workspace sandbox --fixture-ca $cert
+Assert-Ok 'Provisioning the Sandbox workspace'
+if (-not $SandboxOnly) {
+    & $python -m scripts.provision_workspace production
+    Assert-Ok 'Provisioning the Production workspace'
+}
+$passcodeFile = Join-Path $root 'secrets\policy-site.env'
+if (-not (Test-Path $passcodeFile)) {
+    $code = -join ((48..57 + 97..122) | Get-Random -Count 20 | ForEach-Object { [char]$_ })
+    "POLICY_SITE_PASSCODE=$code" | Out-File -Encoding ascii $passcodeFile
+}
+
+# --- 3. Start ----------------------------------------------------------------------------------
+New-Item -ItemType Directory -Force $logs | Out-Null
+
+function Start-Component($name, $file, $arguments, $environment) {
+    # Run through cmd so output goes to a log file without the child inheriting this console's handles:
+    # the stack keeps running after this script exits, and piping this script's output never hangs.
+    $log = Join-Path $logs "$name.log"
+    foreach ($key in $environment.Keys) { Set-Item "env:$key" $environment[$key] }
+    $process = Start-Process -FilePath 'cmd.exe' -ArgumentList "/d /s /c `"`"$file`" $arguments > `"$log`" 2>&1`"" `
+        -WorkingDirectory $root -WindowStyle Hidden -PassThru
+    foreach ($key in $environment.Keys) { Remove-Item "env:$key" }
+    Add-Content $pidFile $process.Id
+    return $process
+}
+
+function Wait-Component($name, $process, $port, $seconds) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $deadline -and -not $process.HasExited) {
+        $client = New-Object Net.Sockets.TcpClient
+        try { $client.Connect('127.0.0.1', $port); Write-Host "  $name is up on port $port" -ForegroundColor Green; return }
+        catch { Start-Sleep -Milliseconds 500 }
+        finally { $client.Close() }
+    }
+    Write-Host "`n$name did not start. Last lines of logs\$name.log:" -ForegroundColor Red
+    Get-Content (Join-Path $logs "$name.log") -Tail 25 -ErrorAction SilentlyContinue
+    Stop-Privora | Out-Null
+    exit 1
+}
+
+Write-Step 'Starting Privora'
+$site = Start-Component 'policy-site' $python '-m uvicorn policy_site.app:app --host 127.0.0.1 --port 8450 --ssl-certfile certs\policy-site.crt --ssl-keyfile certs\policy-site.key' @{
+    POLICY_SITE_PASSCODE = (Read-Setting $passcodeFile 'POLICY_SITE_PASSCODE'); POLICY_SITE_DB = (Join-Path $root 'secrets\policy-site.db') }
+Wait-Component 'policy-site' $site 8450 60
+
+$sandbox = Start-Component 'sandbox' $python '-m uvicorn privora.app:app_factory --factory --host 127.0.0.1 --port 8002' @{ PRIVORA_LIVE_CONFIG = '.env.sandbox' }
+Wait-Component 'sandbox' $sandbox 8002 90
+Start-Component 'workload' $python '-m privora.workload --url http://127.0.0.1:8002/mcp/ --tokens secrets\sandbox-actors.env' @{} | Out-Null
+
+$dashboard = @{
+    PRIVORA_SANDBOX_ADMIN_SECRET      = (Read-Setting '.env.sandbox' 'LIVE_ADMIN_SECRET')
+    NEXT_PUBLIC_PRIVORA_LOCAL_SESSION = '1'
+    PRIVORA_LOCAL_ORIGIN              = 'http://127.0.0.1:3000'
+}
+if ($SandboxOnly) {
+    $dashboard.NEXT_PUBLIC_PRIVORA_WORKSPACES = 'sandbox:Northstar Sandbox'
+    $dashboard.PRIVORA_WORKSPACE_PORTS = 'sandbox=8002'
+} else {
+    $production = Start-Component 'production' $python '-m uvicorn privora.app:app_factory --factory --host 127.0.0.1 --port 8001' @{ PRIVORA_LIVE_CONFIG = '.env.production' }
+    Wait-Component 'production' $production 8001 90
+    $dashboard.PRIVORA_PRODUCTION_ADMIN_SECRET = (Read-Setting '.env.production' 'LIVE_ADMIN_SECRET')
+}
+$frontend = Start-Component 'dashboard' (Get-Command npm.cmd).Source'--prefix frontend run dev -- --hostname 127.0.0.1 --port 3000' $dashboard
+Wait-Component 'dashboard' $frontend 3000 120
+Write-Host '  compiling the dashboard...'
+try { Invoke-WebRequest 'http://127.0.0.1:3000/' -UseBasicParsing -TimeoutSec 180 | Out-Null } catch { }
+
+Write-Host ''
+Write-Host 'Privora is running.' -ForegroundColor Green
+Write-Host "  Dashboard        http://127.0.0.1:3000"
+Write-Host "  Policy Sandbox   https://127.0.0.1:8450   passcode: $(Read-Setting $passcodeFile 'POLICY_SITE_PASSCODE')"
+Write-Host '                   (your browser will warn about the local certificate; continue to the site)'
+Write-Host "  Logs             logs\"
+Write-Host "  Stop             .\stop.cmd"
+if (-not $NoBrowser) { Start-Process 'http://127.0.0.1:3000' }

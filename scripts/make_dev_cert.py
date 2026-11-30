@@ -6,9 +6,22 @@ Writes <prefix>.crt and <prefix>.key valid for https://127.0.0.1 only. Use it fo
 local Policy Sandbox fallback; never reuse it for anything public.
 """
 import argparse
+import os
 import shutil
 import subprocess
 from pathlib import Path
+
+
+def find_openssl():
+    """OpenSSL on PATH, or the copy that ships with Git for Windows."""
+    found = shutil.which("openssl")
+    if found:
+        return found
+    git = shutil.which("git")
+    candidates = [Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git" / "usr" / "bin" / "openssl.exe"]
+    if git:
+        candidates += [Path(git).resolve().parent.parent / sub / "openssl.exe" for sub in ("usr/bin", "mingw64/bin")]
+    return next((str(path) for path in candidates if path.is_file()), None)
 
 
 def main():
@@ -16,9 +29,9 @@ def main():
     parser.add_argument("prefix")
     parser.add_argument("--days", type=int, default=30)
     args = parser.parse_args()
-    openssl = shutil.which("openssl")
+    openssl = find_openssl()
     if not openssl:
-        raise SystemExit("OpenSSL is required")
+        raise SystemExit("OpenSSL is required (it ships with Git for Windows)")
     prefix = Path(args.prefix)
     prefix.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", str(args.days),

@@ -53,34 +53,51 @@ Wording Privora can't read with confidence, such as *"We may keep some informati
 
 ## Quick start (local)
 
-Prerequisites: Git, Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 24, Docker with Compose, and OpenSSL. The commands are for PowerShell.
+**Install once** (Windows): [Git](https://git-scm.com/download/win), [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Node.js 24 LTS](https://nodejs.org/) and [uv](https://docs.astral.sh/uv/getting-started/installation/). You don't need to install Python yourself, because uv fetches 3.12. Start Docker Desktop before running Privora.
+
+**Then, one command:**
 
 ```powershell
 git clone https://github.com/binarybranch30/Privora.git
 cd Privora
-docker compose up -d --wait
-uv sync --locked --python 3.12
-npm.cmd ci --prefix frontend
-
-# Local certificate for the Policy Sandbox site (127.0.0.1 only)
-uv run python -m scripts.make_dev_cert certs/policy-site
-
-# Provision each workspace: role, database, secrets, actor tokens and migrations
-uv run python -m scripts.provision_workspace sandbox --fixture-ca "$PWD/certs/policy-site.crt"
-uv run python -m scripts.provision_workspace production --hosts "docs.github.com,www.anthropic.com,openai.com,policies.google.com,slack.com,www.atlassian.com,www.dropbox.com,www.figma.com,linear.app,vercel.com"
-
-# Start the policy site, both workspaces, the Sandbox workload and the dashboard
-.\scripts\run_local.ps1
+.\start.cmd
 ```
+
+The first run takes a few minutes. It starts the database, installs Python and dashboard dependencies, creates the local certificate, provisions both workspaces (database, role, secrets, agent tokens and migrations), starts everything and opens the dashboard. Later runs take about 20 seconds.
+
+| Command | What it does |
+| --- | --- |
+| `.\start.cmd` | Set up anything missing, then (re)start the whole stack. Run it again after every `git pull`; it installs new dependencies and applies new migrations. |
+| `.\start.cmd -SandboxOnly` | Skip the Production instance. Uses less memory and works offline. |
+| `.\start.cmd -NoBrowser` | Don't open the dashboard. |
+| `.\stop.cmd` | Stop everything. |
 
 | What | Where |
 | --- | --- |
 | Dashboard | http://127.0.0.1:3000 (switch workspace in the sidebar) |
-| Policy Sandbox site | https://127.0.0.1:8450 (passcode in `secrets\policy-site.env`) |
+| Policy Sandbox site | https://127.0.0.1:8450 (the passcode is printed at startup and kept in `secrets\policy-site.env`; accept the browser's warning about the local certificate) |
 | Sandbox instance / MCP | http://127.0.0.1:8002/api, http://127.0.0.1:8002/mcp/ |
 | Production instance / MCP | http://127.0.0.1:8001/api, http://127.0.0.1:8001/mcp/ |
+| Logs | `logs\<component>.log` (`policy-site`, `sandbox`, `production`, `workload`, `dashboard`) |
+
+If something fails, the launcher names the step and shows the end of the relevant log. Common fixes: start Docker Desktop, or close whatever is using port 3000, 8001, 8002 or 8450.
 
 Generated secrets live in the git-ignored files `.env.<workspace>` and `secrets/`. The launcher signs the local browser in automatically on loopback; keep that off anywhere shared.
+
+<details>
+<summary>What the launcher runs (manual setup)</summary>
+
+```powershell
+docker compose up -d --wait
+uv sync --locked --python 3.12
+npm.cmd ci --prefix frontend
+uv run python -m scripts.make_dev_cert certs/policy-site          # local certificate, 127.0.0.1 only
+uv run python -m scripts.provision_workspace sandbox --fixture-ca "$PWD/certs/policy-site.crt"
+uv run python -m scripts.provision_workspace production           # policy hosts come from workspaces/production.toml
+```
+
+It then starts the policy site (:8450), the Sandbox (:8002) and Production (:8001) instances, the Northstar workload and the dashboard (:3000) as background processes. See [`scripts/start.ps1`](scripts/start.ps1).
+</details>
 
 ### Connecting an agent
 

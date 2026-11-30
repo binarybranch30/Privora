@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from alembic import command
 from alembic.config import Config
@@ -38,7 +39,8 @@ def main():
     parser.add_argument("--container", default="privora-db-1")
     parser.add_argument("--superuser", default="privora")
     parser.add_argument("--port", type=int, default=55439)
-    parser.add_argument("--hosts", default="", help="Comma-separated HTTPS hosts this workspace may fetch policies from")
+    parser.add_argument("--hosts", default="", help="Comma-separated HTTPS hosts this workspace may fetch policies from "
+                                                    "(default: every non-fixture policy URL in the registry)")
     parser.add_argument("--fixture-ca", default="", help="Certificate for loopback fixture policy sources")
     args = parser.parse_args()
 
@@ -73,7 +75,8 @@ def main():
         tokens.setdefault(actor.id, secrets.token_urlsafe(32))
     tokens_path.write_text("".join(f"{key}={value}\n" for key, value in tokens.items()), encoding="utf-8")
 
-    hosts = args.hosts or existing.get("LIVE_POLICY_HOSTS", "")
+    hosts = args.hosts or ",".join(sorted({urlsplit(item.policy_url).hostname for item in registry.monitored().values()
+                                           if not item.fixture}))
     values = {
         "LIVE_WORKSPACE": workspace,
         "LIVE_REGISTRY": str(registry_path.relative_to(ROOT)).replace("\\", "/"),
