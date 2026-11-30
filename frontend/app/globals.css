@@ -116,6 +116,18 @@ h3 { font-size: 14px; font-weight: 600; }
 .message.working { display: flex; gap: 10px; align-items: center; }
 .pulse-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); animation: breathe 1.6s ease-out infinite; }
 
+.segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.segmented button {
+  border: 0; background: transparent; color: var(--ink-3); font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 7px; cursor: pointer;
+  transition: background .2s var(--ease), color .2s var(--ease);
+}
+.segmented button:hover { color: var(--ink); }
+.segmented button[aria-selected="true"] { background: var(--surface-2); color: var(--ink); }
+.segmented button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+details.quiet summary { cursor: pointer; color: var(--ink-3); font-size: 13px; list-style: none; }
+details.quiet summary::-webkit-details-marker { display: none; }
+details.quiet summary:hover { color: var(--ink-2); }
+
 /* provider suggestions in the add drawer */
 .suggestions { display: grid; gap: 6px; }
 .suggestion {

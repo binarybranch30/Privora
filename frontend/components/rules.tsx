@@ -15,7 +15,7 @@ export function RulesView({ workspace }: { workspace: string }) {
     {data && !current && <div className="panel"><Empty title="No rule configured" /></div>}
     {current && <div className="panel panel-pad" style={{ display: "grid", gap: 22, maxWidth: 820 }}>
       <div style={{ display: "grid", gap: 6 }}>
-        <span className="faint" style={{ fontSize: 13 }}>{current.rule_id} · version {current.version}</span>
+        <span className="faint" style={{ fontSize: 13 }}>Version {current.version}</span>
         <p style={{ fontSize: 17, lineHeight: 1.55 }}>{current.summary}</p>
       </div>
       <dl className="facts" style={{ fontSize: 15 }}>

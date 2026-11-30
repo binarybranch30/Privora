@@ -118,8 +118,8 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
       </div>
       {data.policy_url && <div style={{ display: "grid", gap: 6, justifyItems: "end" }}>
         <button className="btn" onClick={() => void fetchNow()} disabled={busy}><RefreshCw size={14} aria-hidden="true" className={busy ? "spin" : ""} />{busy ? "Reading…" : "Read terms now"}</button>
-        <span className="faint" style={{ fontSize: 12, maxWidth: 280, textAlign: "right" }}>{data.fetch_status === "OK" ? `Read ${ago(data.last_checked, now)}`
-          : data.fetch_status === "PENDING" ? "Not read yet" : `Last attempt failed: ${fetchProblem(data.fetch_status)}`}</span>
+        {data.fetch_status !== "OK" && <span className="faint" style={{ fontSize: 12, maxWidth: 280, textAlign: "right" }}>{data.fetch_status === "PENDING"
+          ? "Not read yet" : `Last attempt failed: ${fetchProblem(data.fetch_status)}`}</span>}
         {data.added && <RemoveProvider workspace={workspace} id={data.id} name={data.name} />}
       </div>}
     </div>
@@ -131,8 +131,7 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
     </div>}
 
     {data.dimensions.length > 0 && <section>
-      <h3 style={{ marginBottom: 4 }}>What the terms say about your data</h3>
-      <p className="faint" style={{ fontSize: 13, marginBottom: 6 }}>Read deterministically from the published text. Expand any row to see the exact sentence.</p>
+      <h3 style={{ marginBottom: 6 }}>What the terms say about your data</h3>
       <div className="dims">{data.dimensions.map(dim => <div className="dim" key={dim.dimension}>
         <span className="muted">{dim.label}</span>
         <div>

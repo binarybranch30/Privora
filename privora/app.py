@@ -454,7 +454,9 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     @app.get("/api/changes", dependencies=[Depends(admin)])
     async def changes(limit: int = 50):
         with db_factory() as db:
-            rows = db.scalars(select(Change).order_by(Change.id.desc()).limit(max(1, min(limit, 200))))
+            # Removed providers' changes stay in the database for audit but leave the working list.
+            rows = db.scalars(select(Change).join(Service, Service.id == Change.service_id).where(Service.enabled.is_(True))
+                              .order_by(Change.id.desc()).limit(max(1, min(limit, 200))))
             return jsonable_encoder([change_brief(db, row) for row in rows])
 
     @app.get("/api/changes/{change_id}", dependencies=[Depends(admin)])

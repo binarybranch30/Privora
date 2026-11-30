@@ -74,16 +74,25 @@ function Investigation({ workspace, id, openTask }: { workspace: string; id: num
       </p>
       {main?.before && data.relevance !== "UNRELATED" && <span className="faint">The previous version said it {stance(main.dimension, main.before.value, main.before.status)}.</span>}
       <span className="muted" style={{ fontSize: 15 }}>{data.carried_forward ? "Same meaning as an approved version, so approval carried forward automatically."
-        : data.enforcement === "APPROVED" ? reason(data.reason) : `${reason(data.reason)}. Confidential work to ${data.service} is held; everything else keeps running.`}</span>
+        : data.relevance === "UNRELATED" ? (data.enforcement === "APPROVED" ? "Its approval stays in place." : `${data.service} still needs a reviewer’s approval, as before.`)
+          : data.enforcement === "APPROVED" ? reason(data.reason) : `${reason(data.reason)}. Confidential work to ${data.service} is held; everything else keeps running.`}</span>
     </div>
 
-    {passage && <div className="clauses">
+    {passage && data.relevance === "UNRELATED" && <details className="quiet">
+      <summary>Show the reworded passage</summary>
+      <div className="clauses" style={{ marginTop: 12 }}>
+        <div className="clause"><span>Before</span><p>{highlight(passage.old, passage.new)}</p></div>
+        <div className="clause after"><span>After</span><p>{highlight(passage.new, passage.old)}</p></div>
+      </div>
+    </details>}
+
+    {passage && data.relevance !== "UNRELATED" && <div className="clauses">
       <div className="clause"><span>Before</span><p>{passage.old ? highlight(passage.old, passage.new)
         : main?.before?.quotes[0] ? <>“{main.before.quotes[0]}”</> : <span className="faint">Not in the earlier version</span>}</p></div>
       <div className="clause after"><span>After</span><p>{passage.new ? highlight(passage.new, passage.old) : <del>Removed</del>}</p></div>
     </div>}
 
-    <div className="panel panel-pad" style={{ display: "grid", gap: 18 }}>
+    {(data.relevance !== "UNRELATED" || data.held_tasks.length > 0) && <div className="panel panel-pad" style={{ display: "grid", gap: 18 }}>
       <h3>What happened to the work</h3>
       <div style={{ display: "flex", gap: 34, flexWrap: "wrap" }}>
         <Stat value={data.held_tasks.length} label={`held for ${data.service}`} tone="hold" />
@@ -93,14 +102,14 @@ function Investigation({ workspace, id, openTask }: { workspace: string; id: num
       {affected.length > 0 && <div style={{ display: "grid", gap: 10 }}>
         {affected.map(item => <div key={item.workflow} style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <span className="who" style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={item.actor_name} />
-            <span>{item.actor_name} <span className="faint">· {item.department} · {item.name}</span></span></span>
+            <span>{item.actor_name} <span className="faint">· {item.name}</span></span></span>
           <span style={{ display: "flex", gap: 8 }}>{Object.entries(item.outcomes).map(([classification, outcome]) =>
             <span key={classification} style={{ display: "flex", gap: 6, alignItems: "center" }}><Classification value={classification} />
               <Pill status={outcome.decision === "ALLOW" ? "DELIVERED" : outcome.decision === "BLOCK" ? "BLOCKED" : "WAITING_POLICY"}
                 label={outcome.decision === "ALLOW" ? "continues" : outcome.decision === "BLOCK" ? "blocked" : "held"} /></span>)}</span>
         </div>)}
       </div>}
-    </div>
+    </div>}
 
     {data.trace && <section><h3 style={{ marginBottom: 10 }}>How Privora decided</h3><Trace steps={data.trace} /></section>}
 

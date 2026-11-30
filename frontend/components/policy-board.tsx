@@ -3,8 +3,8 @@
 import { Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Overview } from "@/lib/api";
-import { ago, valueText } from "@/lib/format";
-import { href, useNow } from "@/lib/hooks";
+import { valueText } from "@/lib/format";
+import { href } from "@/lib/hooks";
 import { AddProvider, fetchProblem } from "./add-provider";
 import { Pill } from "./ui";
 
@@ -13,7 +13,6 @@ const HEAD = { training: "AI training", retention: "Retention", sharing: "Sharin
 
 /** Production overview: what every monitored provider's published terms say, against the rule. */
 export function PolicyBoard({ workspace, overview, refresh }: { workspace: string; overview: Overview; refresh: () => void }) {
-  const now = useNow();
   const [adding, setAdding] = useState(false);
   const closeAdd = useCallback(() => setAdding(false), []);
   const drawer = adding && <AddProvider workspace={workspace} providers={overview.providers} close={closeAdd} added={() => refresh()} />;
@@ -60,7 +59,7 @@ export function PolicyBoard({ workspace, overview, refresh }: { workspace: strin
     </div>
     <div style={{ overflowX: "auto", padding: "8px 10px 14px" }}>
       <table className="table board">
-        <thead><tr><th>Provider</th>{DIMS.map(dim => <th key={dim}>{HEAD[dim]}</th>)}<th>Status</th><th className="hide-sm">Read</th></tr></thead>
+        <thead><tr><th>Provider</th>{DIMS.map(dim => <th key={dim}>{HEAD[dim]}</th>)}<th>Status</th></tr></thead>
         <tbody>{providers.map(provider => {
           const dims = Object.fromEntries(provider.dimensions.map(item => [item.dimension, item]));
           return <tr key={provider.id} className={fresh[provider.id] ? "enter" : undefined}
@@ -77,7 +76,6 @@ export function PolicyBoard({ workspace, overview, refresh }: { workspace: strin
             })}
             <td>{provider.fetch_status !== "OK" && provider.fetch_status !== "PENDING"
               ? <span title={`Privora couldn’t read this page: ${fetchProblem(provider.fetch_status)}`}><Pill status="FAIL" label="Can’t read" /></span> : <Pill status={provider.status} label={provider.status === "APPROVED" ? "Approved" : provider.current_version ? "Needs review" : "Reading…"} />}</td>
-            <td className="hide-sm faint num">{ago(provider.last_checked, now)}</td>
           </tr>;
         })}</tbody>
       </table>
