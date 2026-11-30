@@ -65,3 +65,9 @@ The user explicitly approved these four decisions in the project conversation.
 - Privora tracks a page on its own only when it is sure: the best page is a data processing, business, API or AI-data document that clearly states at least one of the four topics. Otherwise it tracks nothing and returns the candidates with what each says, and the administrator picks one or pastes the exact address. A full page address is tracked as given.
 - Every request goes through the hardened fetcher. Discovery is scoped to the company's registrable domain and its subdomains (shared hosting suffixes excluded), plus the domain the homepage redirects to. robots.txt redirects may be followed across domains to read the robots file only. An added provider is monitored within its own registrable domain.
 - No schema change: the discovery result is returned to the dashboard, not stored.
+
+## Unreadable terms keep the last decision for a grace period · Approved 2026-11-30
+
+- Requested by the product owner: when a provider's terms can't be read (site down, robots.txt, network), Privora keeps deciding on the last version it read successfully instead of holding confidential work at once. Approved work keeps flowing; work held by the rule stays held for its original reason.
+- Bounded by the workspace's `stale_seconds` (Production 2 hours, Sandbox 5 minutes): once the last successful read is older than that, confidential work waits (`POLICY_UNAVAILABLE`) until the terms are read again, so a provider can't change its terms behind an outage indefinitely. Public work is never affected. Set `stale_seconds` higher to lengthen the grace period.
+- The decision trace states which version decided, when it was read, and that the latest read failed.

@@ -103,7 +103,7 @@ def requirements_met(states, confidential):
     return all(step.result == "PASS" for step in requirement_steps(states, confidential))
 
 
-def evaluate_transfer(*, classification, provider, provider_fresh, states, requirements, source=None, source_ok=True):
+def evaluate_transfer(*, classification, provider, provider_fresh, states, requirements, source=None, source_ok=True, monitoring=""):
     """Decide one transfer. `requirements` is the current rule version's requirement map."""
     steps = []
     if provider is None or not provider.enabled:
@@ -126,10 +126,11 @@ def evaluate_transfer(*, classification, provider, provider_fresh, states, requi
                                 "PUBLIC_TRANSFER_ALLOWED" if allowed else "PUBLIC_TRANSFER_PROHIBITED", steps)
 
     if not provider_fresh:
-        steps.append(Step("monitoring", "Current terms observed", "FAIL", "a recent successful fetch", "unavailable or stale"))
+        steps.append(Step("monitoring", "Current terms observed", "FAIL", "a successful read within the grace period",
+                          monitoring or "unavailable or stale"))
         return TransferDecision("REVIEW_REQUIRED", "POLICY_UNAVAILABLE", steps)
-    steps.append(Step("monitoring", "Current terms observed", "PASS", "a recent successful fetch",
-                      f"version {provider.current_version}"))
+    steps.append(Step("monitoring", "Current terms observed", "PASS", "a successful read within the grace period",
+                      monitoring or f"version {provider.current_version}"))
 
     authorized = provider.current_version is not None and provider.approved_version == provider.current_version
     attested = authorized and provider.approval_origin == "ADMIN_REVIEW"

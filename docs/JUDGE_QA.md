@@ -55,7 +55,7 @@ It looks through the company's own site (homepage links, legal and trust pages, 
 
 | Situation | What happens | Where |
 | --- | --- | --- |
-| Provider's site is down or the page can't be read | Confidential work waits (`POLICY_UNAVAILABLE`); public work continues; held work resumes when the page reads again. Drilled live on 30 Nov. | `engine.py`, `tasks.py` |
+| Provider's site is down or the page can't be read | The last version read keeps deciding for a grace period (2 hours in Production), and the trace says the latest read failed. If it's still unreadable after that, confidential work waits (`POLICY_UNAVAILABLE`) until it reads again; public work continues. Drilled live on 30 Nov. | `tasks.py` `fresh`, `engine.py` |
 | Terms change to something the rule forbids | Only that provider's confidential work waits, with the reason and the sentence | `policy_state.py`, `tasks.py` |
 | Same meaning, different wording | Approval carries forward; nothing stops | `policy_state.py` |
 | Vague wording | Held as unclear, never guessed | `claims.py` |

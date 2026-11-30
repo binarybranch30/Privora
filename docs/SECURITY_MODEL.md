@@ -18,7 +18,7 @@ Privora decides transfers that go through its gateway. An agent that calls a pro
 - Deterministic. A decision is rule evaluation over extracted claims with a stored, step-by-step trace. No language model takes part. Unclear or missing wording never counts as meeting the rule.
 - Approvals are per provider and tied to one exact version. A changed meaning needs a new approval; the same meaning carries the old approval forward.
 - Production approves nothing automatically: published terms may not describe an organization's own agreement, so a reviewer approves with written evidence, shown as an attestation in every trace.
-- Fail closed for privacy, degrade gracefully for work: when terms can't be read or are stale, confidential work waits (`POLICY_UNAVAILABLE`); public work continues. Waiting work is kept and resumes; nothing fails over to another provider.
+- When terms can't be read, the last version read successfully keeps deciding for the workspace's grace period (`stale_seconds`: Production 2 hours, Sandbox 5 minutes), and the trace says so. After that, confidential work waits (`POLICY_UNAVAILABLE`) until the terms are read again; public work continues. Waiting work is kept and resumes; nothing fails over to another provider.
 
 ## Fetching the web
 

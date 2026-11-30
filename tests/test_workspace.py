@@ -70,6 +70,8 @@ def harness(tmp_path):
 
     async def fetch(target, hosts, fixture_ca=""):
         name = target.split("/p/")[1].split("/")[0]
+        if isinstance(policies[name], Exception):
+            raise policies[name]
         return target, policies[name]
 
     def build(auto_authorize=True):
@@ -352,3 +354,49 @@ async def test_homepage_discovery_tracks_only_when_sure(harness, tmp_path):
         picked = (await http.post("/api/providers", headers=auth,
                                   json={"address": "https://unsure.example/privacy", "exact": True})).json()
         assert picked["status"] == "OK" and picked["name"] == "Unsure"
+
+
+async def test_unreadable_terms_keep_the_last_decision_for_the_grace_period(harness):
+    from datetime import timedelta
+
+    from privora.db import now
+    from privora.live_fetch import FetchError
+
+    build, policies, db_factory = harness
+    app = build()
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        policies["helpdesk"] = TRAINING
+        await refresh("coder")
+        await refresh("helpdesk")
+        queue.submit("ben", "ben-triage", "ticket", "held-before")
+        await drain(queue)
+        assert statuses(db_factory)["held-before"] == ("WAITING_POLICY", "TRAINING_ALLOWED")
+
+        # Both sites go down. Within the grace period the last version read keeps deciding.
+        policies["coder"] = policies["helpdesk"] = FetchError("POLICY_UNAVAILABLE")
+        assert (await refresh("coder"))["status"] == "POLICY_UNAVAILABLE"
+        await refresh("helpdesk")
+        queue.submit("ana", "ana-review", "secret-code", "during-outage")
+        await drain(queue)
+        assert statuses(db_factory)["during-outage"][0] == "DELIVERED"
+        assert statuses(db_factory)["held-before"] == ("WAITING_POLICY", "TRAINING_ALLOWED")
+        with db_factory() as db:
+            task = db.scalar(select(Task).where(Task.client_task_id == "during-outage"))
+            trace = [e for e in db.scalars(select(TaskEvent).where(TaskEvent.task_id == task.id)) if e.trace][-1].trace
+            assert "latest read failed" in next(step for step in trace if step["check"] == "monitoring")["observed"]
+
+        # Past the grace period (stale_seconds = 600), confidential work waits; public work never does.
+        with db_factory.begin() as db:
+            db.get(Service, "coder").last_checked = now() - timedelta(seconds=601)
+        queue.submit("ana", "ana-review", "secret-code", "after-grace")
+        queue.submit("ana", "ana-public", "public-note", "public-after-grace")
+        await drain(queue)
+        assert statuses(db_factory)["after-grace"] == ("WAITING_POLICY", "POLICY_UNAVAILABLE")
+        assert statuses(db_factory)["public-after-grace"][0] == "DELIVERED"
+
+        # The site comes back: the held work resumes on its own.
+        policies["coder"] = SAFE
+        await refresh("coder")
+        await drain(queue)
+        assert statuses(db_factory)["after-grace"][0] == "DELIVERED"

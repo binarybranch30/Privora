@@ -40,9 +40,26 @@ def aware(value):
 
 
 def fresh(service, source, seconds):
-    if not source or source.fetch_status != "OK" or service.last_checked is None:
+    """Whether decisions may rely on the last successful read of the terms.
+
+    A failed read does not stop work on its own: the version read last keeps deciding for up to
+    `seconds` (the workspace's stale_seconds grace period). After that, confidential work waits
+    until the terms can be read again."""
+    if not source or service.last_checked is None:
         return False
     return (now() - aware(service.last_checked)).total_seconds() <= seconds
+
+
+def monitoring_note(service, source):
+    """How the terms behind a decision were observed, for the trace."""
+    if service is None or service.last_checked is None:
+        return "never read"
+    minutes = int((now() - aware(service.last_checked)).total_seconds() // 60)
+    age = "just now" if minutes < 1 else f"{minutes} min ago" if minutes < 120 else f"{minutes // 60} h ago"
+    note = f"version {service.current_version}, read {age}"
+    if source is not None and source.fetch_status not in {"OK", "PENDING"}:
+        note += f"; latest read failed ({source.fetch_status.replace('_', ' ').lower()}), using the last version read"
+    return note
 
 
 def latest_change_id(db, service):
@@ -68,6 +85,7 @@ def evaluate(db, registry, *, provider_id, resource):
     decision = evaluate_transfer(
         classification=resource.classification, provider=provider,
         provider_fresh=bool(provider and fresh(provider, provider_source, stale)),
+        monitoring=monitoring_note(provider, provider_source),
         states=version_states(db, current), requirements=requirement.requirements if requirement else {},
         source=source, source_ok=source_ok,
     )
