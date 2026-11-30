@@ -77,7 +77,7 @@ It looks through the company's own site (homepage links, legal and trust pages, 
 - Published terms are not your contract. That's why Production requires a reviewer.
 - Pages that need JavaScript to render, and sites whose robots.txt refuses us, can't be read.
 - Terms spread across several pages are read one page at a time.
-- Production providers have no workflows yet, so Privora watches their terms but sends them nothing. The full send path is shown in the Sandbox.
+- In Production, only Anthropic is wired to receive work, and until an API key is configured the work is done by Privora's local stand-in service, not by Anthropic. Providers added from the dashboard are watched but receive nothing until a workflow is configured.
 - It's a prototype: one worker per instance, run on one machine.
 - Prompt injection inside a document isn't Privora's job: it controls *where* data may go, not what a model does with it.
 

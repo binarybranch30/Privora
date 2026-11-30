@@ -54,7 +54,7 @@ export function OverviewView({ workspace, overview, refresh, openTask }: {
     </header>
     {error && <p className="message error" role="alert" style={{ marginBottom: 16 }}>{error}</p>}
 
-    {people > 0 ? <GateScene workspace={workspace} overview={overview} /> : <PolicyBoard workspace={workspace} overview={overview} refresh={refresh} />}
+    {sandbox ? <GateScene workspace={workspace} overview={overview} /> : <PolicyBoard workspace={workspace} overview={overview} refresh={refresh} />}
 
     {change && <a className="panel panel-pad change-card" href={href(workspace, "changes", change.id)}
       style={{ display: "flex", gap: 18, alignItems: "center", justifyContent: "space-between", marginTop: 20, textDecoration: "none", color: "inherit" }}>

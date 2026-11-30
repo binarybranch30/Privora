@@ -31,12 +31,89 @@ kind = "github"
 repo = ""                    # set to the authorised repository when its workflow is configured
 policy_url = "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
 
+# Documents an agent may send, read by Privora itself only after a transfer is allowed.
+[[sources]]
+id = "production-documents"
+name = "Company documents"
+kind = "vault"
+root = "production/vault"
+
 # Providers are added from the dashboard (Production -> Add a website): an administrator enters
-# the address of a provider's published terms, and Privora reads it from that host only.
-# Providers listed here instead are fixed by configuration and can carry workflows, e.g.:
-#
-# [[providers]]
-# id = "anthropic"
-# name = "Anthropic API"
-# category = "AI model provider"
-# policy_url = "https://www.anthropic.com/legal/commercial-terms"
+# the provider's website and Privora finds and reads its terms. Providers listed here are fixed by
+# configuration and can receive work through workflows.
+[[providers]]
+id = "anthropic"
+name = "Anthropic API"
+category = "AI model provider"
+description = "Receives code reviews, contract reviews and summaries. Until an API key is configured, the work is done by Privora's local stand-in service, not sent to Anthropic."
+policy_url = "https://www.anthropic.com/legal/commercial-terms"
+processors = ["code_findings", "contract_review", "summarize"]
+
+# The AI agent: Claude Code (or any MCP client) connected with this actor's token.
+[[actors]]
+id = "claude-code"
+name = "Claude Code"
+department = "Engineering"
+title = "AI coding agent"
+
+[[resources]]
+id = "order-service"
+source = "production-documents"
+path = "engineering/order_service.py"
+classification = "CONFIDENTIAL"
+title = "order_service.py"
+
+[[resources]]
+id = "http-client-example"
+source = "production-documents"
+path = "engineering/http_client_example.py"
+classification = "PUBLIC"
+title = "http_client_example.py (public example)"
+
+[[resources]]
+id = "vendor-agreement"
+source = "production-documents"
+path = "legal/vendor-agreement-draft.md"
+classification = "CONFIDENTIAL"
+title = "Vendor agreement draft"
+
+[[resources]]
+id = "release-notes"
+source = "production-documents"
+path = "product/release-notes-v2.md"
+classification = "PUBLIC"
+title = "Release notes 2.0"
+
+[[resources]]
+id = "q4-planning"
+source = "production-documents"
+path = "leadership/q4-planning-notes.md"
+classification = "CONFIDENTIAL"
+title = "Q4 planning notes"
+
+[[workflows]]
+id = "code-review"
+name = "Code review"
+actor = "claude-code"
+provider = "anthropic"
+operation = "code_review"
+processor = "code_findings"
+resources = ["order-service", "http-client-example"]
+
+[[workflows]]
+id = "contract-review"
+name = "Contract review"
+actor = "claude-code"
+provider = "anthropic"
+operation = "contract_review"
+processor = "contract_review"
+resources = ["vendor-agreement"]
+
+[[workflows]]
+id = "summaries"
+name = "Summaries"
+actor = "claude-code"
+provider = "anthropic"
+operation = "summarize"
+processor = "summarize"
+resources = ["release-notes", "q4-planning"]

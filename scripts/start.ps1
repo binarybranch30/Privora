@@ -182,4 +182,10 @@ Write-Host "  Policy Sandbox   https://127.0.0.1:8450   passcode: $(Read-Setting
 Write-Host '                   (your browser will warn about the local certificate; continue to the site)'
 Write-Host "  Logs             logs\"
 Write-Host "  Stop             .\stop.cmd"
+$agentToken = if (-not $SandboxOnly -and (Test-Path 'secrets\production-actors.env')) { Read-Setting 'secrets\production-actors.env' 'claude-code' }
+if ($agentToken) {
+    Write-Host ''
+    Write-Host 'Connect Claude Code to Production (run once in any terminal):' -ForegroundColor Cyan
+    Write-Host "  claude mcp add --transport http privora http://127.0.0.1:8001/mcp/ --header `"Authorization: Bearer $agentToken`""
+}
 if (-not $NoBrowser) { Start-Process 'http://127.0.0.1:3000' }

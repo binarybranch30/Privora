@@ -121,6 +121,14 @@ Each actor in a registry gets its own bearer token in `secrets/<workspace>-actor
 
 The client sends only IDs. Classification, document location and destination always come from the registry, never from the agent.
 
+**Claude Code as the agent (Production).** `start.cmd` prints a one-time command that connects Claude Code to Production as the `claude-code` actor:
+
+```powershell
+claude mcp add --transport http privora http://127.0.0.1:8001/mcp/ --header "Authorization: Bearer <token>"
+```
+
+Then ask Claude Code in plain words, for example *"Use privora to send the order service code for code review."* Production's documents are in `workspaces/production/vault/`; they go to Anthropic API workflows, processed by Privora's local stand-in until an API key is configured.
+
 ## Verification
 
 ```powershell

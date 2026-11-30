@@ -71,3 +71,10 @@ The user explicitly approved these four decisions in the project conversation.
 - Requested by the product owner: when a provider's terms can't be read (site down, robots.txt, network), Privora keeps deciding on the last version it read successfully instead of holding confidential work at once. Approved work keeps flowing; work held by the rule stays held for its original reason.
 - Bounded by the workspace's `stale_seconds` (Production 2 hours, Sandbox 5 minutes): once the last successful read is older than that, confidential work waits (`POLICY_UNAVAILABLE`) until the terms are read again, so a provider can't change its terms behind an outage indefinitely. Public work is never affected. Set `stale_seconds` higher to lengthen the grace period.
 - The decision trace states which version decided, when it was read, and that the latest read failed.
+
+## Production can send work · Approved 2026-11-30
+
+- Requested by the product owner: Production gets a real send path instead of monitoring only. `workspaces/production.toml` adds a vault document source (`workspaces/production/vault/`, five sample documents, public and confidential), Anthropic API as a registered provider with code review, contract review and summary workflows, and a `claude-code` actor whose token `start.cmd` provisions and prints as a `claude mcp add` command.
+- Until an Anthropic API key is configured, delivery goes to Privora's local stand-in receiving service; the provider's description says so. A real Anthropic receiver is a separate, later change.
+- Anthropic's terms are not approved automatically: confidential work waits until a reviewer approves the current version with evidence. Public work is delivered.
+- The Overview shows the gateway animation only in the Sandbox; Production keeps the policy board.

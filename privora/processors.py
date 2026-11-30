@@ -17,7 +17,10 @@ CODE_RULES = [
     ("hardcoded-secret", "high", "Hardcoded credential",
      re.compile(r"(?i)(?:\b|_)(password|passwd|pwd|secret|api[_-]?key|token|client_secret)\b\s*[:=]\s*['\"][^'\"\s]{6,}['\"]")),
     ("sql-injection", "high", "SQL built from string formatting",
-     re.compile(r"(?i)(execute|query|raw)\s*\(\s*(f['\"].*\b(select|insert|update|delete)\b|['\"].*\b(select|insert|update|delete)\b.*['\"]\s*(\+|%))")),
+     re.compile(r"(?i)(execute|query|raw)\s*\(\s*(f['\"].*\b(select|insert|update|delete)\b|['\"].*\b(select|insert|update|delete)\b.*['\"]\s*(\+|%))"
+                # Built first, run later: a SQL string joined with + or %, or an f-string with a placeholder.
+                r"|(?P<q>['\"])\s*(?:select\b(?:(?!(?P=q))[^\n])*\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b(?:(?!(?P=q))[^\n])*(?P=q)\s*(\+|%\s*[(\w])"
+                r"|\bf(?P<f>['\"])\s*(?:select\b(?:(?!(?P=f))[^\n])*\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from)\b(?:(?!(?P=f))[^\n])*\{")),
     ("shell-injection", "high", "Shell command with shell=True or os.system",
      re.compile(r"shell\s*=\s*True|\bos\.system\s*\(|\bos\.popen\s*\(")),
     ("dynamic-eval", "high", "Dynamic code execution", re.compile(r"(?<![\w.])(eval|exec)\s*\(")),
