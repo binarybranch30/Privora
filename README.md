@@ -76,8 +76,6 @@ cd Privora
 
 The first run takes a few minutes. It starts the database, installs Python and dashboard dependencies, creates the local certificate, provisions both workspaces (database, role, secrets, agent tokens and migrations), starts everything and opens the dashboard. Later runs take about 20 seconds.
 
-| Command | What it does |
-| --- | --- |
 | Windows | macOS / Linux | What it does |
 | --- | --- | --- |
 | `.\start.cmd` | `./start.sh` | Set up anything missing, then (re)start the whole stack. Run it again after every `git pull`; it installs new dependencies and applies new migrations. |
