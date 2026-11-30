@@ -6,9 +6,11 @@ and settings differ.
 """
 import asyncio
 import logging
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Annotated, Any
 from uuid import uuid4
@@ -49,6 +51,28 @@ class ReviewInput(BaseModel):
     evidence: Annotated[str, Field(min_length=10, max_length=2000)]
 
 
+class ProviderInput(BaseModel):
+    name: Annotated[str, Field(min_length=2, max_length=60)]
+    policy_url: Annotated[str, Field(min_length=12, max_length=500)]
+
+
+@dataclass(frozen=True)
+class AddedProvider:
+    """A provider an administrator added from the dashboard. Monitored like a registry provider,
+    but no workflow sends work to it until one is configured."""
+    id: str
+    name: str
+    policy_url: str
+    category: str = ""
+    description: str = "Added from the dashboard."
+    processors: list = field(default_factory=list)
+    fixture: bool = False
+    added: bool = True
+
+
+MAX_ADDED_PROVIDERS = 60
+
+
 class WorkloadInput(BaseModel):
     rate_per_min: Annotated[int, Field(ge=1, le=240)] = 30
 
@@ -69,7 +93,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     lock = asyncio.Lock()
     browser_sessions = {}
     background = []
-    monitored = registry.monitored()
+    registered = registry.monitored()
     queue = TaskQueue(registry, settings, db_factory, lock, read_github=read_github)
     cookie_path = f"/api/ws/{registry.workspace.id}"
 
@@ -79,18 +103,31 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             raise ValueError("A fixture policy source needs LIVE_POLICY_FIXTURE_CA")
 
     # ------------------------------------------------------------ monitoring
+    def catalogue(db):
+        """Every monitored service: the registry's, plus enabled providers added from the dashboard."""
+        items = dict(registered)
+        rows = db.execute(select(Service, LiveSource).join(LiveSource, LiveSource.service_id == Service.id)
+                          .where(Service.enabled.is_(True), Service.kind == "PROVIDER").order_by(Service.name)).all()
+        for service, source in rows:
+            if service.id not in items:
+                host = httpx.URL(source.configured_url).host
+                items[service.id] = AddedProvider(service.id, service.name, source.configured_url, category=host)
+        return items
+
     async def refresh(service_id):
-        if service_id not in monitored:
-            raise HTTPException(404, "Policy source not found")
         with db_factory() as db:
+            if service_id not in catalogue(db):
+                raise HTTPException(404, "Policy source not found")
             source = db.get(LiveSource, service_id)
             url, fixture = source.configured_url, source.fixture
+        # A provider added from the dashboard may be read only from its own host.
+        allowed = settings.policy_hosts if service_id in registered else frozenset({httpx.URL(url).host})
         attempt, error = now(), None
         try:
             if fixture:
-                final_url, content = await fetch(url, settings.policy_hosts, fixture_ca=settings.fixture_ca)
+                final_url, content = await fetch(url, allowed, fixture_ca=settings.fixture_ca)
             else:
-                final_url, content = await fetch(url, settings.policy_hosts)
+                final_url, content = await fetch(url, allowed)
         except FetchError as problem:
             error = str(problem)
         except (httpx.HTTPError, OSError, ValueError, TimeoutError):
@@ -116,7 +153,9 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
 
     async def monitor_loop():
         while True:
-            for service_id in list(monitored):
+            with db_factory() as db:
+                watched = list(catalogue(db))
+            for service_id in watched:
                 try:
                     await refresh(service_id)
                 except Exception as error:  # noqa: BLE001 - one failing source must not stop the others
@@ -282,7 +321,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         return {
             "id": service.id, "name": service.name, "kind": service.kind,
             "category": getattr(config, "category", ""), "description": getattr(config, "description", ""),
-            "processors": getattr(config, "processors", []),
+            "processors": getattr(config, "processors", []), "added": getattr(config, "added", False),
             "policy_url": source.configured_url if source else None, "fetch_status": source.fetch_status if source else "INTERNAL",
             "last_checked": service.last_checked, "last_attempt": source.last_attempt if source else None,
             "status": service.status, "reason": service.reason, "approval_origin": service.approval_origin,
@@ -302,7 +341,9 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     async def overview():
         with db_factory() as db:
             day = now() - timedelta(days=1)
-            providers = [provider_summary(db, db.get(Service, item.id), item) for item in registry.providers if db.get(Service, item.id)]
+            sources = {source.id for source in registry.sources}
+            providers = [provider_summary(db, db.get(Service, key), item) for key, item in catalogue(db).items()
+                         if key not in sources and db.get(Service, key)]
             actors = []
             for actor in registry.actors:
                 counts = dict(db.execute(select(Task.status, func.count()).where(Task.actor_id == actor.id).group_by(Task.status)).all())
@@ -310,7 +351,9 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 actors.append({"id": actor.id, "name": actor.name, "department": actor.department, "title": actor.title,
                                "workflows": [{"id": w.id, "name": w.name, "provider": w.provider} for w in workflows], "tasks": counts})
             session = active_session(db)
-            latest = db.scalar(select(Change).where(Change.previous_id.is_not(None)).order_by(Change.id.desc()).limit(1))
+            # Removed providers keep their audit history, but don't headline the overview.
+            latest = db.scalar(select(Change).join(Service, Service.id == Change.service_id)
+                               .where(Change.previous_id.is_not(None), Service.enabled.is_(True)).order_by(Change.id.desc()).limit(1))
             return jsonable_encoder({
                 "workspace": registry.workspace.model_dump(),
                 "counts": status_counts(db), "counts_24h": status_counts(db, day),
@@ -377,7 +420,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     @app.get("/api/services", dependencies=[Depends(admin)])
     async def services():
         with db_factory() as db:
-            configs = {item.id: item for item in [*registry.providers, *registry.sources]}
+            configs = catalogue(db)
             rows = [db.get(Service, key) for key in configs]
             return jsonable_encoder([provider_summary(db, row, configs[row.id]) for row in rows if row])
 
@@ -385,7 +428,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     async def service_detail(service_id: str):
         with db_factory() as db:
             service = db.get(Service, service_id)
-            config = registry.provider(service_id) or registry.source(service_id)
+            config = catalogue(db).get(service_id)
             if service is None or config is None:
                 raise HTTPException(404, "Service not found")
             versions = []
@@ -464,6 +507,55 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     @app.post("/api/services/{service_id}/refresh", dependencies=[Depends(mutation)])
     async def refresh_service(service_id: str):
         return await refresh(service_id)
+
+    @app.post("/api/providers", dependencies=[Depends(mutation)])
+    async def add_provider(body: ProviderInput):
+        if registry.workspace.environment != "production":
+            raise HTTPException(403, "Providers are added in Production. The Sandbox reads the Policy Sandbox site.")
+        name, value = " ".join(body.name.split()), body.policy_url.strip()
+        try:
+            host = httpx.URL(value).host
+            if not host or "." not in host or re.fullmatch(r"[\d.]+|\[.*\]|localhost", host):
+                raise FetchError("URL_NOT_ALLOWLISTED")
+            url = str(permitted_url(value, {host}))
+        except (FetchError, httpx.InvalidURL):
+            raise HTTPException(422, "Enter the public https:// address of the provider's terms, "
+                                     "for example https://example.com/legal/privacy") from None
+        async with lock:
+            with db_factory.begin() as db:
+                watched = catalogue(db)
+                same = db.scalar(select(LiveSource).where(LiveSource.configured_url == url))
+                if same and same.service_id in watched:
+                    raise HTTPException(409, f"Already watching this address as {watched[same.service_id].name}")
+                if sum(1 for item in watched.values() if getattr(item, "added", False)) >= MAX_ADDED_PROVIDERS:
+                    raise HTTPException(429, "Too many providers added")
+                if same:
+                    # Re-adding a removed provider resumes its history instead of starting a new one.
+                    service = db.get(Service, same.service_id)
+                    service.enabled, service.name, service_id = True, name, service.id
+                else:
+                    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "provider"
+                    service_id, number = base, 2
+                    while db.get(Service, service_id) is not None or service_id in registered:
+                        service_id, number = f"{base}-{number}", number + 1
+                    db.add(Service(id=service_id, name=name, source=url, kind="PROVIDER"))
+                    db.flush()
+                    db.add(LiveSource(service_id=service_id, configured_url=url))
+        result = await refresh(service_id)
+        return {"id": service_id, **result}
+
+    @app.delete("/api/providers/{service_id}", dependencies=[Depends(mutation)])
+    async def remove_provider(service_id: str):
+        if service_id in registered:
+            raise HTTPException(409, "This provider is defined in the workspace registry file")
+        async with lock:
+            with db_factory.begin() as db:
+                service = db.get(Service, service_id)
+                if service is None or not service.enabled or service.kind != "PROVIDER":
+                    raise HTTPException(404, "Provider not found")
+                # Stop monitoring but keep its versions and audit; adding the address again resumes them.
+                service.enabled = False
+        return {"status": "REMOVED"}
 
     @app.post("/api/services/{service_id}/review", dependencies=[Depends(mutation)])
     async def review(service_id: str, body: ReviewInput):

@@ -3,7 +3,7 @@
 
 export type Workspace = { id: string; label: string };
 
-export const WORKSPACES: Workspace[] = (process.env.NEXT_PUBLIC_PRIVORA_WORKSPACES ?? "sandbox:Northstar Sandbox,production:Production")
+export const WORKSPACES: Workspace[] = (process.env.NEXT_PUBLIC_PRIVORA_WORKSPACES ?? "production:Production,sandbox:Northstar Sandbox")
   .split(",").map(item => item.split(":")).filter(parts => parts[0]).map(([id, label]) => ({ id: id.trim(), label: (label ?? id).trim() }));
 
 export const LOCAL_SESSION = process.env.NEXT_PUBLIC_PRIVORA_LOCAL_SESSION === "1";
@@ -40,7 +40,7 @@ export type DimensionState = {
 };
 
 export type Provider = {
-  id: string; name: string; kind: string; category: string; description: string; processors: string[];
+  id: string; name: string; kind: string; category: string; description: string; processors: string[]; added?: boolean;
   policy_url: string | null; fetch_status: string; last_checked: string | null; last_attempt: string | null;
   status: string; reason: string; approval_origin: string | null; current_version: number | null; approved_version: number | null;
   dimensions: DimensionState[]; tasks: Record<string, number>;

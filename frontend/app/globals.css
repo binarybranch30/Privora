@@ -108,6 +108,22 @@ h3 { font-size: 14px; font-weight: 600; }
   color: var(--ink); font: inherit;
 }
 .textarea { min-height: 96px; resize: vertical; }
+.input:focus-visible, .textarea:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; border-color: transparent; }
+.field { display: grid; gap: 7px; font-size: 13px; color: var(--ink-2); }
+.input.mono { font-size: 13px; }
+.allow-ink { color: var(--allow); }
+
+/* provider suggestions in the add drawer */
+.suggestions { display: grid; gap: 6px; }
+.suggestion {
+  display: flex; justify-content: space-between; align-items: center; gap: 14px; width: 100%; padding: 11px 14px;
+  border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 14px;
+  cursor: pointer; transition: background .2s var(--ease), border-color .2s var(--ease);
+}
+.suggestion .faint { font-size: 12px; }
+.suggestion:hover:not(:disabled) { background: var(--surface); border-color: var(--line-strong); }
+.suggestion:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.suggestion:disabled { cursor: default; opacity: .55; }
 .pill {
   display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 500;
   border: 1px solid transparent; white-space: nowrap; transition: background .4s var(--ease), color .4s var(--ease);
@@ -167,7 +183,7 @@ h3 { font-size: 14px; font-weight: 600; }
 .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
 .legend b { font-weight: 600; color: var(--ink); margin-right: 4px; }
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
-.stage svg { display: block; width: 100%; height: auto; }
+.stage-scroll > svg { display: block; width: 100%; height: auto; }
 .node-label { font: 500 13px var(--font); fill: var(--ink); }
 .node-sub { font: 12px var(--font); fill: var(--ink-3); }
 .node-ring { fill: var(--surface-2); stroke: var(--line-strong); stroke-width: 1; transition: stroke .6s var(--ease), fill .6s var(--ease); }

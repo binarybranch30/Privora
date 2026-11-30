@@ -38,7 +38,9 @@ export function OverviewView({ workspace, overview, refresh, openTask }: {
         <h1>{overview.workspace.name}</h1>
         <p>{sandbox
           ? `${people} people send their work to ${overview.providers.length} AI services. Privora checks each service’s published terms before any document leaves.`
-          : `Privora is watching ${overview.providers.length} published policies. Every transfer through the gateway is checked against their current terms.`}</p>
+          : overview.providers.length
+            ? `Privora is watching ${overview.providers.length} providers’ published terms. Every transfer through the gateway is checked against their current version.`
+            : "Real providers, real published terms. Add the services your agents use and Privora starts reading their terms."}</p>
       </div>
       {sandbox && <div style={{ display: "grid", gap: 8, justifyItems: "end" }}>
         <button className={"btn big " + (running ? "stop" : "primary")} onClick={() => void toggle()} disabled={busy}>
@@ -52,7 +54,7 @@ export function OverviewView({ workspace, overview, refresh, openTask }: {
     </header>
     {error && <p className="message error" role="alert" style={{ marginBottom: 16 }}>{error}</p>}
 
-    {people > 0 ? <GateScene workspace={workspace} overview={overview} /> : <PolicyBoard workspace={workspace} overview={overview} />}
+    {people > 0 ? <GateScene workspace={workspace} overview={overview} /> : <PolicyBoard workspace={workspace} overview={overview} refresh={refresh} />}
 
     {change && <a className="panel panel-pad change-card" href={href(workspace, "changes", change.id)}
       style={{ display: "flex", gap: 18, alignItems: "center", justifyContent: "space-between", marginTop: 20, textDecoration: "none", color: "inherit" }}>

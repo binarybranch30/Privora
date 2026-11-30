@@ -255,3 +255,54 @@ def test_workspace_database_must_match(monkeypatch, tmp_path):
         LiveSettings.load()
     config.write_text(base + "LIVE_DATABASE_URL=postgresql+psycopg://privora_sandbox:x@localhost/privora_sandbox\n")
     assert LiveSettings.load().workspace == "sandbox"
+
+
+async def test_admin_adds_and_removes_providers_in_production(harness, tmp_path):
+    build, policies, db_factory = harness
+    sandbox = build()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=sandbox), base_url="http://localhost") as http:
+        headers = {"X-Privora-Live": "1"}
+        await http.post("/api/session", json={"secret": ADMIN}, headers=headers)
+        cookie = {"Cookie": "privora_session=" + http.cookies.get("privora_session", path="/api/ws/sandbox")}
+        refused = await http.post("/api/providers", headers=headers | cookie, json={"name": "Acme", "policy_url": "https://acme.example/terms"})
+        assert refused.status_code == 403
+
+    seen = []
+
+    async def fetch(target, hosts, fixture_ca=""):
+        seen.append((target, set(hosts)))
+        if "acme.example" in target:
+            return target, "Acme will not use Customer Content to train its models. We retain prompts for 30 days."
+        name = target.split("/p/")[1].split("/")[0]
+        return target, policies[name]
+
+    registry = registry_for(tmp_path)
+    registry.workspace.environment = "production"
+    settings = LiveSettings(f"sqlite:///{(tmp_path / 'ws.db').as_posix()}", ADMIN, MCP, frozenset({"policy.example"}),
+                            workspace="sandbox", actor_tokens=TOKENS)
+    app = create_app(settings, registry, fetch=fetch, schedule=False)
+    async with app.router.lifespan_context(app), \
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as http:
+        headers = {"X-Privora-Live": "1"}
+        await http.post("/api/session", json={"secret": ADMIN}, headers=headers)
+        auth = headers | {"Cookie": "privora_session=" + http.cookies.get("privora_session", path="/api/ws/sandbox")}
+        for bad in ("http://acme.example/terms", "https://10.0.0.1/terms", "https://localhost/terms", "https://acme.example:8443/x"):
+            assert (await http.post("/api/providers", headers=auth, json={"name": "Acme", "policy_url": bad})).status_code == 422, bad
+
+        added = await http.post("/api/providers", headers=auth, json={"name": "Acme AI", "policy_url": "https://acme.example/terms"})
+        assert added.status_code == 200 and added.json()["id"] == "acme-ai" and added.json()["status"] == "OK"
+        assert seen[-1] == ("https://acme.example/terms", {"acme.example"})  # only its own host, not the registry list
+        listed = {item["id"]: item for item in (await http.get("/api/services", headers=auth)).json()}
+        assert listed["acme-ai"]["added"] is True and listed["acme-ai"]["current_version"] == 1
+        assert {d["dimension"]: d["value"] for d in listed["acme-ai"]["dimensions"]}["training"] == "PROHIBITED"
+        assert (await http.post("/api/providers", headers=auth, json={"name": "Again", "policy_url": "https://acme.example/terms"})).status_code == 409
+
+        assert (await http.delete("/api/providers/coder", headers=auth)).status_code == 409
+        assert (await http.delete("/api/providers/acme-ai", headers=auth)).status_code == 200
+        assert "acme-ai" not in {item["id"] for item in (await http.get("/api/services", headers=auth)).json()}
+        assert (await http.post("/api/services/acme-ai/refresh", headers=auth)).status_code == 404
+
+        again = await http.post("/api/providers", headers=auth, json={"name": "Acme", "policy_url": "https://acme.example/terms"})
+        assert again.json()["id"] == "acme-ai" and again.json()["version"] == 1  # history resumed, not restarted
+        with db_factory() as db:
+            assert db.get(Service, "acme-ai").enabled

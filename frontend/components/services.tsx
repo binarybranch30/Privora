@@ -1,10 +1,11 @@
 "use client";
 
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, type Provider, type ServiceDetail } from "@/lib/api";
 import { ago, reason, valueText } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
+import { fetchProblem } from "./add-provider";
 import { Empty, Pill } from "./ui";
 
 const ORIGIN: Record<string, string> = {
@@ -68,6 +69,28 @@ function ReviewBox({ workspace, service, done }: { workspace: string; service: S
   </section>;
 }
 
+function RemoveProvider({ workspace, id, name }: { workspace: string; id: string; name: string }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function remove() {
+    setBusy(true);
+    setError("");
+    try {
+      await api(workspace, `providers/${id}`, { method: "DELETE" });
+      window.location.hash = href(workspace, "services");
+    } catch (failure) { setError((failure as Error).message); setBusy(false); }
+  }
+  return <span style={{ display: "grid", gap: 6, justifyItems: "end" }}>
+    {confirming ? <span style={{ display: "flex", gap: 8 }}>
+      <button className="btn" onClick={() => setConfirming(false)} disabled={busy}>Keep</button>
+      <button className="btn stop" onClick={() => void remove()} disabled={busy}>{busy ? "Removing…" : `Stop watching ${name}`}</button>
+    </span> : <button className="btn stop" onClick={() => setConfirming(true)}><Trash2 size={14} aria-hidden="true" />Remove</button>}
+    {confirming && <span className="faint" style={{ fontSize: 12, maxWidth: 280, textAlign: "right" }}>Its history stays in the audit. Adding the same address again resumes it.</span>}
+    {error && <span className="message error" role="alert">{error}</span>}
+  </span>;
+}
+
 function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
   const { data, error, refresh } = usePoll(signal => api<ServiceDetail>(workspace, `services/${id}`, { signal }), 4000, workspace + id);
   const [busy, setBusy] = useState(false);
@@ -80,7 +103,7 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
     setBusy(true);
     try {
       const result = await api<{ status: string; changed: boolean }>(workspace, `services/${id}/refresh`, { body: {} });
-      setNote(result.status !== "OK" ? `Couldn’t read the terms: ${result.status.replaceAll("_", " ").toLowerCase()}` : result.changed ? "A new version was found." : "No change since the last read.");
+      setNote(result.status !== "OK" ? `Couldn’t read the terms: ${fetchProblem(result.status)}.` : result.changed ? "A new version was found." : "No change since the last read.");
       refresh();
     } catch (failure) { setNote((failure as Error).message); } finally { setBusy(false); }
   }
@@ -95,7 +118,9 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
       </div>
       {data.policy_url && <div style={{ display: "grid", gap: 6, justifyItems: "end" }}>
         <button className="btn" onClick={() => void fetchNow()} disabled={busy}><RefreshCw size={14} aria-hidden="true" className={busy ? "spin" : ""} />{busy ? "Reading…" : "Read terms now"}</button>
-        <span className="faint" style={{ fontSize: 12 }}>{data.fetch_status === "OK" ? `Read ${ago(data.last_checked, now)}` : `Last attempt failed: ${data.fetch_status.replaceAll("_", " ").toLowerCase()}`}</span>
+        <span className="faint" style={{ fontSize: 12, maxWidth: 280, textAlign: "right" }}>{data.fetch_status === "OK" ? `Read ${ago(data.last_checked, now)}`
+          : data.fetch_status === "PENDING" ? "Not read yet" : `Last attempt failed: ${fetchProblem(data.fetch_status)}`}</span>
+        {data.added && <RemoveProvider workspace={workspace} id={data.id} name={data.name} />}
       </div>}
     </div>
     {note && <p className="message" role="status">{note}</p>}
@@ -111,7 +136,8 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
       <div className="dims">{data.dimensions.map(dim => <div className="dim" key={dim.dimension}>
         <span className="muted">{dim.label}</span>
         <div>
-          <span style={{ fontSize: 15 }}>{dim.status === "AMBIGUOUS" && !dim.value ? "Unclear wording" : valueText(dim.dimension, dim.value)}</span>
+          <span style={{ fontSize: 15 }}>{dim.status === "AMBIGUOUS" ? "Unclear wording" : valueText(dim.dimension, dim.value)}</span>
+          {dim.status === "AMBIGUOUS" && dim.value && <span className="faint" style={{ display: "block", fontSize: 12 }}>Elsewhere it says: {valueText(dim.dimension, dim.value)}</span>}
           {(dim.quotes.length > 0 || dim.ambiguous.length > 0) && <details>
             <summary>Show the sentence{dim.quotes.length + dim.ambiguous.length > 1 ? "s" : ""}</summary>
             {dim.quotes.slice(0, 2).map(quote => <blockquote key={quote}>“{quote}”</blockquote>)}

@@ -1,4 +1,4 @@
-# Production: real, published provider policies. Nothing here is simulated.
+# Production: real, published provider terms. Nothing here is simulated.
 # Public terms may not describe an organisation's own agreement with a provider, so no
 # version is approved automatically: a reviewer approves each one with evidence.
 
@@ -31,74 +31,12 @@ kind = "github"
 repo = ""                    # set to the authorised repository when its workflow is configured
 policy_url = "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
 
-# Services AI agents commonly send work to. Monitored now; workflows bind to them once
-# an authorised integration exists.
-[[providers]]
-id = "anthropic"
-name = "Anthropic API"
-category = "AI model provider"
-description = "Commercial terms governing Claude API use."
-policy_url = "https://www.anthropic.com/legal/commercial-terms"
-
-[[providers]]
-id = "anthropic-privacy"
-name = "Anthropic privacy policy"
-category = "AI model provider"
-description = "Anthropic's privacy policy for its products and services."
-policy_url = "https://www.anthropic.com/legal/privacy"
-
-[[providers]]
-id = "openai"
-name = "OpenAI"
-category = "AI model provider"
-description = "OpenAI's privacy policy."
-policy_url = "https://openai.com/policies/row-privacy-policy/"
-
-[[providers]]
-id = "google"
-name = "Google"
-category = "AI and productivity"
-description = "Google's privacy policy, covering Gemini and Workspace consumer services."
-policy_url = "https://policies.google.com/privacy"
-
-[[providers]]
-id = "slack"
-name = "Slack"
-category = "Messaging"
-description = "Slack's privacy policy."
-policy_url = "https://slack.com/intl/en-in/trust/privacy/privacy-policy"
-
-[[providers]]
-id = "atlassian"
-name = "Atlassian"
-category = "Jira and Confluence"
-description = "Atlassian's privacy policy."
-policy_url = "https://www.atlassian.com/legal/privacy-policy"
-
-[[providers]]
-id = "dropbox"
-name = "Dropbox"
-category = "File storage"
-description = "Dropbox's privacy policy."
-policy_url = "https://www.dropbox.com/privacy"
-
-[[providers]]
-id = "figma"
-name = "Figma"
-category = "Design"
-description = "Figma's privacy policy."
-policy_url = "https://www.figma.com/legal/privacy/"
-
-[[providers]]
-id = "linear"
-name = "Linear"
-category = "Issue tracking"
-description = "Linear's privacy policy."
-policy_url = "https://linear.app/privacy"
-
-[[providers]]
-id = "vercel"
-name = "Vercel"
-category = "Hosting"
-description = "Vercel's privacy notice."
-policy_url = "https://vercel.com/legal/privacy-notice"
+# Providers are added from the dashboard (Production -> Add a website): an administrator enters
+# the address of a provider's published terms, and Privora reads it from that host only.
+# Providers listed here instead are fixed by configuration and can carry workflows, e.g.:
+#
+# [[providers]]
+# id = "anthropic"
+# name = "Anthropic API"
+# category = "AI model provider"
+# policy_url = "https://www.anthropic.com/legal/commercial-terms"

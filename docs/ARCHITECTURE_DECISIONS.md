@@ -50,3 +50,10 @@ The user explicitly approved these four decisions in the project conversation.
 - Provision Analyzer B as an independent monitored service with a separate loopback HTTPS policy. Reuse the controlled receiver code with its identity pinned by the gateway at process launch. Persist receiver identity for new receipts and leave older receipts intact.
 - Use an additive Live queue migration for lane, destination, and starting revision. An authenticated admin launch uses a session-scoped token to submit all three configured lanes atomically through MCP. The single worker interleaves whole files and skips a held lane while the other lanes remain eligible.
 - Aggregate incident evidence by observed change, persisted lane, and identified receiver receipt. Report waiting holds separately from explicit gateway denials. Count post-observation deliveries only when receipts confirm them.
+
+## Providers added from the dashboard · Approved 2026-11-30
+
+- Requested by the product owner: Production starts with no providers, and an administrator adds any provider by entering the address of its published terms in the dashboard. The registry file can still define providers; those carry workflows and cannot be removed from the dashboard.
+- An added provider is an ordinary `services` row with a `live_sources` URL; no schema change. Removing one sets `services.enabled = false`, which stops monitoring and keeps its versions, changes and reviews. Adding the same address again resumes that history.
+- Fetch boundary: a dashboard-added provider is fetched from its own host only (HTTPS, port 443, no credentials, no IP literal or localhost), with the existing public-IP pinning, robots.txt check, size limit and off-host redirect refusal. The registry's `LIVE_POLICY_HOSTS` allowlist is not widened. Adding is an authenticated admin mutation, available only in a `production` workspace, and capped at 60 providers.
+- Added providers have no workflows, so no work is sent to them until a workflow is configured. Their versions still need a reviewer's approval; nothing is approved automatically in Production.
