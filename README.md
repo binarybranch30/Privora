@@ -178,6 +178,19 @@ $env:PRIVORA_LIVE_CONFIG = ".env.production"; uv run python -m privora.live_setu
 | `frontend/` | Next.js dashboard |
 | `migrations/`, `scripts/`, `tests/`, `docs/` | Schema, tooling, tests, design decisions |
 
-The stack is Python, FastAPI, the official MCP Python SDK, SQLAlchemy, Alembic, PostgreSQL, HTTPX, Beautiful Soup, Next.js, React, TypeScript, Lucide, Docker Compose and pytest.
+## Libraries, services and tools used
+
+Everything below is publicly available. Versions are pinned in `pyproject.toml` / `uv.lock` and `frontend/package.json` / `package-lock.json`.
+
+| Area | Used |
+| --- | --- |
+| Backend (Python 3.12) | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) (Streamable HTTP and stdio), FastAPI, Uvicorn, Pydantic, SQLAlchemy, Alembic, psycopg, HTTPX, Beautiful Soup, python-dotenv |
+| Tests | pytest, pytest-asyncio |
+| Dashboard | Next.js, React, TypeScript, Lucide icons, Geist font, Tailwind CSS (build tooling; styles are hand-written CSS), ESLint |
+| Infrastructure | Docker Compose, PostgreSQL 17 (official image), uv, OpenSSL (local certificate) |
+| External data | Providers' public terms pages, fetched live; optional import of history from [Open Terms Archive](https://opentermsarchive.org) |
+| AI tools | Claude Code was used as a coding assistant during development. Claude Code is also the example MCP agent in Production. No language model takes part in Privora's decisions. |
+
+The architecture, decision logic and integration are our own; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 **License:** No license file is included.
