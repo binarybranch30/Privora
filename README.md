@@ -145,6 +145,17 @@ $env:PRIVORA_LIVE_CONFIG = ".env.production"; uv run python -m privora.live_setu
 - **Data already sent can't be recalled.** Deliveries made under an earlier version are listed as review candidates.
 - **Local trust model.** This is a hackathon prototype. Receivers write receipts to the instance's own database, and the instances assume loopback with one worker each. It has not been hardened for production deployment.
 
+## Documentation
+
+| Read | For |
+| --- | --- |
+| [ONBOARDING.md](ONBOARDING.md) | New team members: setup, ownership, git workflow |
+| [docs/DEMO_RUNBOOK.md](docs/DEMO_RUNBOOK.md) | Presenting the demo, and what to do when something breaks |
+| [docs/JUDGE_QA.md](docs/JUDGE_QA.md) | MCP basics, our tools, edge cases and limits |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md), [docs/API_CONTRACTS.md](docs/API_CONTRACTS.md) | How it works |
+| [docs/VERIFICATION.md](docs/VERIFICATION.md) | What has been tested and run, with results |
+| [docs/ARCHITECTURE_DECISIONS.md](docs/ARCHITECTURE_DECISIONS.md) | Approved design decisions, oldest first |
+
 ## Repository
 
 | Path | Responsibility |

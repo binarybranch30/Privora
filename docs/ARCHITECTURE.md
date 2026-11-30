@@ -1,42 +1,42 @@
 # Architecture
 
-```mermaid
-flowchart LR
-    P[HTTPS policy source] --> M[Policy monitor]
-    M --> D[(PostgreSQL)]
-    A[Agent] -->|MCP Streamable HTTP| G[Privora gateway]
-    U[Dashboard] -->|FastAPI| API[Live API]
-    API --> D
-    G -->|MCP stdio, read-only| S[GitHub MCP source]
-    G -->|Read current rules and write decisions| D
-    G -->|MCP stdio after ALLOW| E[Analyzer]
-    E -->|Write request receipt| D
+Privora is an MCP gateway between AI agents and the services they send documents to. It reads each service's published terms, turns them into claims, and decides every transfer against the organization's rule before any document leaves.
+
+```
+AI agent (own bearer token) ──MCP Streamable HTTP──▶ Privora instance (one per workspace)
+                                                       │  registry (TOML) → rule, actors, documents, workflows
+                                                       │  monitor: fetch terms → claims → version → approval
+                                                       │  engine: claims + rule → decision + trace
+                                                       │  task queue: QUEUED → RUNNING → DELIVERED / WAITING_POLICY / BLOCKED
+                                                       ├──MCP stdio──▶ document source (vault, or GitHub MCP)
+                                                       └──MCP stdio──▶ receiving service → writes its own receipt
+Provider's website ◀──hardened HTTPS fetch── monitor / discovery
+Next.js dashboard ──/api/ws/<workspace>/*──▶ that workspace's instance
 ```
 
-One FastAPI process (`live_api.py`) hosts the dashboard API, the policy scheduler, the optional protected queue and the official SDK gateway. Downstream servers use distinct SDK stdio sessions and stay separate from the public MCP surface. The original Demo backend was retired on 2026-11-29; environments are now isolated by running separate Live instances.
+## One instance per workspace
 
-Monitoring normalizes text, hashes it, diffs against the latest stored version, and stores version, clause evidence and status in one transaction. Any changed snapshot requires review. The deterministic engine checks resource and organization metadata, destination state, exact policy version approval, and the verified training condition. The analyzer owns its receipt records.
+The same code runs once per workspace (`production`, `sandbox`). Each instance has its own PostgreSQL database and role (`privora_<workspace>`), admin secret, MCP secret and agent tokens, written by `scripts/provision_workspace.py` to the git-ignored `.env.<workspace>` and `secrets/`. Nothing about approvals or audit is shared between workspaces.
 
-| Module | Responsibility |
-| --- | --- |
-| `db.py`, `live_models.py` | Storage models |
-| `live_fetch.py` | Allowlisted, SSRF-safe HTTPS policy retrieval |
-| `monitor.py`, `live_policy.py` | Normalization, versioning, diffs and clause evidence |
-| `engine.py` | Deterministic decisions |
-| `live_gateway.py` | MCP gateway, workflow evaluation and transfer orchestration |
-| `live_queue.py` | Protected queue and rehearsal lanes |
-| `live_impact.py`, `impact.py` | Blast radius |
-| `mcp_common.py` | Shared MCP client helpers |
-| `downstream.py` | Private analyzer receiver |
+`privora/registry.py` loads `workspaces/<workspace>.toml` (rule, actors, documents, workflows, providers, sources) and syncs it into the database at startup. Rule versions are immutable. In Production, providers can also be added from the dashboard (below).
 
-## Phase 2
+## Reading terms
 
-Phase 2 introduced the Live instance with its own loopback endpoint and PostgreSQL database. The Live gateway exposes a bounded analyze_document operation. Live configuration is loaded directly from its own settings file. The direct adapter stores authoritative observations for enforcement and the archive importer writes historical records to a separate table. A scheduler and manual refresh share one observation path.
+- `privora/live_fetch.py` fetches a page under every safety check: HTTPS on port 443, hosts limited to an allowlist (redirects re-checked), public IP addresses only (resolved once and pinned), robots.txt respected, 4 MB cap, no content encoding. `fetch_page` returns the raw page; `page_text` turns HTML into the text the reader sees.
+- `privora/claims.py` is a deterministic reader. It finds sentences about four topics (AI training, retention, third-party sharing, human access), and turns each into a claim with the exact sentence as evidence. Wording it can't read with confidence becomes an unclear claim. The worst claim per topic wins; the meaning of a version is fingerprinted as `claims_digest`.
+- `privora/policy_state.py` records each distinct text as a version. A version whose meaning equals the last approved one carries that approval forward. In the Sandbox (`auto_authorize = true`) a version that meets every requirement is approved automatically; in Production a reviewer approves each version with written evidence.
+- `privora/discovery.py` (Production, Add a website) finds a provider's data terms from its homepage: links, legal and trust hubs, sitemaps and conventional paths within the company's own domain. Candidates rank by kind of document, then by what the reader finds. Privora tracks a page on its own only when it is sure; otherwise the administrator picks.
 
-A confidential Live request resolves to registered GitHub resource metadata. The gateway checks the current source policy and the approved local analyzer profile under the transfer lock, then uses private stdio to call GitHub MCP and the analyzer. The Live audit joins the transfer decision with resource and policy provenance.
+## Deciding and delivering
 
-## Phase 3
+- `privora/engine.py` `evaluate_transfer` checks destination, source, classification, the public rule, freshness of the terms, approval, and each requirement, recording a step for each. Public work is decided before freshness, so it never waits on terms. Confidential work needs current terms that are approved and meet the rule.
+- `privora/tasks.py` holds the durable queue. An agent submits `(workflow, document, client_task_id)`; the task is idempotent per actor. The worker evaluates and, only after ALLOW, reads the document through the source MCP server and delivers it to the receiving service over MCP stdio. A task the rule doesn't allow waits as `WAITING_POLICY` and is re-evaluated after every read of the terms and every review; it resumes on its own. A task found `RUNNING` without a receipt after a restart becomes `INTERRUPTED` and is never resent.
+- `privora/downstream.py` and `privora/processors.py` are the receiving services. Each writes its own receipt (request ID as primary key, byte count, input hash, result), and the dashboard shows deliveries only from receipts.
 
-The fictional monitored analyzer is a separate service and account scope attached to the same local analyzer transport. Phase 3 stores workflow bindings between registered resources, organization rules, and destinations. The migration backfills the existing local-analyzer binding for each registered resource and leaves prior audit rows intact. New audits carry workflow, decision origin and observed policy-change provenance.
+## Dashboard and tools
 
-The Live refresh stores the version, evidence, status, and transition in one transaction. The gateway and impact view use the same deterministic workflow evaluator. The blast radius evaluates configured paths on demand and looks for prior audit records at the superseded version. Historical candidate counts are independent of later resolution of the current review.
+- `privora/app.py` serves the dashboard API (admin cookie per workspace; mutations also need `X-Privora-Live: 1`) and the MCP endpoint at `/mcp/` (bearer token per actor).
+- `frontend/` is the Next.js dashboard. It proxies `/api/ws/<workspace>/*` to each instance. The gateway animation is driven by persisted task events (`/api/events`), not timers.
+- `policy_site/` is the independent Policy Sandbox website whose terms judges edit.
+- `privora/workload.py` plays the Sandbox's eight employees as an ordinary MCP client.
+- `start.cmd` / `scripts/start.ps1` set up and start the whole local stack.

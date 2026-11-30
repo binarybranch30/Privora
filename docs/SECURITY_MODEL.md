@@ -1,23 +1,38 @@
 # Security model
 
-The protected client can use only the HTTP gateway's analyze_document tool. The gateway retrieves classification over private MCP stdio and fetches the body only after authorization. The downstream analyzer has no HTTP listener and records request IDs and timestamps. The gateway audit stores classification, version, policy decision, reason and delivery status.
+## What Privora controls
 
-Confidential data requires an enabled destination, approval for its current version and, under the default organization rule, verified no-training terms. Changed snapshots conservatively invalidate approval. Clause extraction provides evidence and cannot approve or override the rule. Administrator review uses a locally configured token and requires version-specific evidence. The verification checkbox is a human attestation of the applicable terms or account setting.
+Privora decides transfers that go through its gateway. An agent that calls a provider directly, a person who pastes a document into a chat, or another tool is outside that boundary. Data already delivered can't be recalled; deliveries made under an earlier version of the terms are listed for review.
 
-Run this MVP on loopback with a single worker. Treat OS access, the database and local operators as trusted. Stdio isolation controls remote tool visibility. It offers no isolation from an actor with access to the local database or process account. The simulator and reset routes require demo mode. Keep demo mode off when using real configuration. Only configure public policy URLs controlled by an administrator. The optional extraction endpoint receives policy excerpts.
+## Trusted and untrusted inputs
 
-Policy change and transfer are ordered by the in-process lock and, on PostgreSQL, a service row lock. A transfer already accepted before an observation commits can finish. A downstream timeout may leave delivery unknown. Analyzer delivery and gateway audit have separate database transactions. The MVP has no production identity, tenant isolation, delivery reconciliation or configurable routing to additional analyzers.
+| Input | Trust |
+| --- | --- |
+| Registry file (`workspaces/*.toml`): rule, documents, classifications, workflows, destinations | Trusted configuration, changed through the repository |
+| MCP client arguments | Untrusted. An agent sends only IDs (`workflow_id`, `resource_id`, `client_task_id`); classification, document location and destination come from the registry. A workflow belongs to one actor; another actor's token can't use it. |
+| Provider terms | Untrusted text. Read by a deterministic reader; every claim carries its exact sentence. |
+| Receiver receipts | Written by the receiving service into the instance's own database |
 
-## Live boundary
+## Authorization
 
-Live requires a database marker. The Demo instance refuses a Live database. Scoped database roles can only connect to their own database. Keep the migration account and host OS trusted. The dashboard uses a short-lived, HTTP-only, same-site cookie for Live routes and a custom mutation header. A distinct bearer credential protects the Live MCP endpoint. This setup assumes loopback and one worker per instance.
+- Deterministic. A decision is rule evaluation over extracted claims with a stored, step-by-step trace. No language model takes part. Unclear or missing wording never counts as meeting the rule.
+- Approvals are per provider and tied to one exact version. A changed meaning needs a new approval; the same meaning carries the old approval forward.
+- Production approves nothing automatically: published terms may not describe an organization's own agreement, so a reviewer approves with written evidence, shown as an attestation in every trace.
+- Fail closed for privacy, degrade gracefully for work: when terms can't be read or are stale, confidential work waits (`POLICY_UNAVAILABLE`); public work continues. Waiting work is kept and resumes; nothing fails over to another provider.
 
-The HTTP fetcher restricts HTTPS hosts, pins the connection to a validated public IP while preserving TLS hostname verification, and rechecks redirected destinations. It respects robots.txt and bounds fetch time and decoded content. Failed or stale observations block confidential transfers. Historical imports and model interpretations cannot grant access. Human reviews verify account applicability and no-training conditions for the exact policy version.
+## Fetching the web
 
-Only the designated GitHub repository, registered text path and commit SHA can enter the connector flow. The connector validates the exact returned resource URI and rejects links or unsupported results. Protected body text goes to the approved local analyzer process. Operator trust extends to the official connector binary, GitHub credentials, resource classifications and evidence, and the configured local analyzer. Audit and model extraction do not receive repository bodies. This is a local MVP security boundary.
+Every request goes through `live_fetch.fetch_page`: HTTPS on port 443 only, no credentials in URLs, host allowlist enforced on every redirect, DNS resolved once and only public addresses accepted (then pinned with SNI), robots.txt respected, 4 MB cap.
 
-## Phase 3 boundaries
+- Registry providers are limited to `LIVE_POLICY_HOSTS`, derived from the registry by provisioning.
+- A provider added from the dashboard is limited to its own registrable domain and subdomains. Discovery is limited to the domain entered plus the domain its homepage lands on. Shared hosting suffixes (`vercel.app`, `github.io`, `co.uk` and similar) are never treated as one company. A robots.txt redirect may be followed to another domain to read the robots file only.
+- Adding providers is an authenticated admin mutation, only in a `production` workspace, capped at 60.
+- The loopback fixture exception (`https://127.0.0.1/p/<slug>/privacy`, own CA) exists only for Sandbox providers marked `fixture = true`.
 
-The fictional monitored analyzer is available only when explicitly configured. Normal Live HTTPS requests still enforce a public address, TLS verification, exact hostname allowlists, and redirect validation. The optional fixture trust exception applies to one operator-configured HTTPS 127.0.0.1 port and /privacy path, with the supplied development certificate and no redirects. Keep the fixture private key outside the project and avoid reusing its trust configuration elsewhere.
+## Isolation and secrets
 
-The gateway resolves resource classification and the workflow before retrieving any body. A scoped observed drift event suspends confidential permission and leaves public workflows eligible under the organization rule. A separate administrator hold retains its existing behavior. Model output cannot authorize transfers or mark a change cosmetic. The monitored fixture uses deterministic extraction. Historical review candidates are earlier deliveries for review under applicable terms, with no finding of unauthorized disclosure.
+Each workspace is a separate instance with its own database, role, admin secret, MCP secret and agent tokens. Agent tokens are stored only as SHA-256 hashes. Secrets live in git-ignored `.env.<workspace>` and `secrets/`. The dashboard's automatic local sign-in works only on loopback with `NEXT_PUBLIC_PRIVORA_LOCAL_SESSION=1`; keep it off anywhere shared.
+
+## Known limits
+
+This is a hackathon prototype: one worker per instance, loopback deployment, receivers that write into the instance's own database. Pages that need JavaScript to render, or whose robots.txt refuses automated reading, can't be monitored. Terms split across several pages are read one page at a time.

@@ -26,4 +26,4 @@ npm.cmd --prefix frontend run lint
 npm.cmd --prefix frontend run build
 ```
 
-Keep fixtures synthetic, and keep secrets in the ignored `.env.live`.
+Keep fixtures synthetic, and keep secrets in the ignored `.env.<workspace>` files and `secrets/`. Record what was actually run in `docs/VERIFICATION.md`.
