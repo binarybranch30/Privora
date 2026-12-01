@@ -1,44 +1,72 @@
 # Demo runbook
 
-About six minutes. Two parts: real providers in Production, then live enforcement in the Sandbox.
+About six minutes. Two parts: real providers in Production, then live enforcement in the Sandbox. Every step below was clicked through on 1 December 2026 against this branch (a copy of the stack on ports 3140–3143). The labels are the dashboard's own.
 
 ## Before you present (10 minutes before)
 
-1. Close memory-heavy apps. Start Docker Desktop.
-2. `git pull`, then `.\start.cmd` (Windows) or `./start.sh` (macOS). Wait for "Privora is running." Note the Policy Sandbox passcode it prints.
+1. Close memory-heavy apps. Start Docker Desktop, or on a Mac without Docker, start Homebrew PostgreSQL and use `--no-docker` (below).
+2. `git pull`, then `.\start.cmd` (Windows) or `./start.sh` (macOS); without Docker, `./start.sh --no-docker`. Wait for "Privora is running." Note the Policy Sandbox passcode it prints. Re-running the launcher over a running stack restarts it in about 15 seconds; it never stops another copy of Privora.
 3. Connect Claude Code once: run the `claude mcp add ...` command the launcher printed, in any terminal. Check with `claude mcp list`.
-4. Open http://127.0.0.1:3000 (Production) and, in a second tab, https://127.0.0.1:8450 (accept the certificate warning, sign in with the passcode).
+4. Open http://127.0.0.1:3000 (Production) and, in a second tab, the Policy Sandbox site (https://127.0.0.1:8450, or the public site; accept the local certificate warning, sign in with the passcode).
 5. On the Policy Sandbox site, select **Revert to the original terms** for every service you'll edit, so every Sandbox provider is approved.
-6. In the dashboard, switch to **Northstar Sandbox** and confirm all four services show **Approved** under Services.
-7. If the Sandbox uses the public Policy Sandbox site (`POLICY_SITE_URL` in `secrets/policy-site.env`), open it once to wake it up; give judges its address and passcode. If the venue internet fails, delete that line and run the launcher again to switch to the local site.
-8. Have a fallback: if the venue network is bad, run `.\start.cmd -SandboxOnly` (or `./start.sh --sandbox-only`) and present the Sandbox part only.
+6. In the dashboard, switch to **Northstar Sandbox** in the sidebar's workspace menu and confirm the overview says **4 of 4 watched** under *Services approved*.
+7. If the Sandbox uses the public Policy Sandbox site (`POLICY_SITE_URL` in `secrets/policy-site.env`): check the **Keep the Policy Sandbox site awake** workflow ran green in the last 10 minutes (GitHub → Actions), or open the site once yourself to wake it. Give judges its address and passcode. Know the fallback below.
+8. If the venue network is bad, run `.\start.cmd -SandboxOnly` (or `./start.sh --sandbox-only`) and present the Sandbox part only.
 
 ## Part 1: Production (real terms, about 2 minutes)
 
-1. Production opens first. Point at the board: real providers, each reading taken from the provider's own website, with the exact sentence behind it.
-2. Select **Add a website**, type `mistral.ai`, and select **Find and track its terms**. Privora looks through the site and tracks its Data Processing Addendum, saying why it chose it.
-3. Type `zoom.us`. Privora isn't sure which page is the policy, so it tracks nothing and asks. Say: "It never guesses which document governs your data."
-4. Open one provider in **Services**: the readings, the sentence for each, and "Review and approve" for a reviewer with an enterprise agreement. Production approves a version automatically only if its published terms meet every requirement; none of these real pages does, because each leaves at least one topic unstated.
-5. A real agent: in Claude Code, ask *"Use the privora tools to send the order service code and the public HTTP client example for code review, then tell me what happened to each."* The public file is delivered and reviewed; the confidential one waits, because Anthropic's published terms state no retention commitment.
-6. In the dashboard open **Services → Anthropic API → Review and approve**, and write the evidence (for example *"Our enterprise agreement limits retention to 30 days and excludes our data from training."*). The held file is delivered: ask Claude Code for its status and it reports the findings (a hard-coded key and a SQL injection). Say plainly that until an API key is configured, Privora's local stand-in does the review.
+1. Production opens first. Point at the board: each provider's readings were taken from its own website, each with the exact sentence behind it (**Show the sentence** on the service page).
+2. Select **Add a website**, type `mistral.ai`, and select **Find and track its terms**. Privora looks through the site and tracks its data processing addendum (`legal.mistral.ai/terms/data-processing-addendum`), saying why it chose it.
+3. Type `zoom.us`. Privora isn't sure which page governs your data, so it tracks nothing and asks you to pick (it found a trust page and AI data terms). Say: "It never guesses which document governs your data."
+4. Open **Services → Anthropic API**: the readings (*never used for training*; retention, sharing and human review *not stated*), and **Review and approve** for a reviewer with an enterprise agreement. Production approves a version automatically only if its published terms meet every requirement; Anthropic's public commercial terms don't state a retention period, so it **Needs review**.
+5. On the same page, **Blast radius**: what this service has received, by terms version, and *Could be sent next* (the three confidential documents registered for Claude Code's workflows). Say: "This tells you your exposure before anything changes. It can't recall anything."
+6. A real agent: in Claude Code, ask *"Use the privora tools to check whether the order service code and the public HTTP client example can go for code review, then send them and tell me what happened to each."* `check_transfer` answers `WOULD_WAIT` (reason `MISSING_RETENTION`) for the confidential file and `WOULD_SEND` for the public one; after `submit_task` the public file is delivered and reviewed, and the confidential one waits.
+7. **Review and approve** with evidence (for example *"Our enterprise agreement limits retention to 30 days and excludes our data from training."*). The held file is delivered; ask Claude Code for its status and it reports the findings. Say plainly that until an API key is configured, Privora's local stand-in does the review, and every task says who handled it.
 
-Afterwards, remove anything you added during the demo (Services → Remove) if you want the board back to the checked list.
+Afterwards, remove anything you added during the demo (Services → the provider → Remove) if you want the board back to the checked list.
 
 ## Part 2: Sandbox (live enforcement, about 4 minutes)
 
-1. Switch to **Northstar Sandbox** and select **Start Privora**. Eight employees start sending real documents through the gateway; every dot is a real request.
+1. Switch to **Northstar Sandbox** and select **Start Privora** ("Starts the team's everyday work. Enforcement is always on."). Eight employees start sending real documents through the gateway; every card on the gate scene is a recorded request. The button becomes **Pause the organization**.
 2. On the Policy Sandbox site, open **FinanceParse → Edit**, add *"We retain customer content for 365 days."* (or let a judge type their own), and publish.
-3. Within a few seconds Priya's confidential invoices park at the gate in amber. Public work and every other service keep flowing.
-4. Open **Policy changes**: the sentence before and after, the rule it breaks, who is affected, and the decision trace. **Review queue** shows the held work, nothing lost.
-5. On the site, select **Revert to the original terms**. The meaning matches the approved version, so the approval carries forward and the held invoices are delivered.
+3. Within a few seconds Priya's confidential invoices are held at the gate. Public work and every other service keep flowing.
+4. Open **Policy changes**: "FinanceParse keeps your content for 365 days. The previous version said it keeps your content for 30 days", the sentence before and after, what happened to the work (held for FinanceParse, delivered to other services meanwhile), and **How Privora decided**, step by step. Below it, **Blast radius**: what FinanceParse received under the old terms, with an **Exposure list (CSV)**. **Review queue** lists every held request: nothing is lost.
+5. On the site, select **Revert to the original terms**. The meaning matches the approved version, so the approval carries forward (`POLICY_APPROVAL_CARRIED_FORWARD`) and the held invoices are delivered within seconds.
 6. If a judge writes something vague (*"We may keep some information for an extended period"*), Privora holds it as **unclear** rather than guessing. That is the designed outcome.
+7. Optional, 30 seconds: **Privacy Autopilot** (sidebar). Load a sample, scan, and show what would be redacted or blocked. Say that it is a **preview**: the page says "Preview: not enforcing live traffic". Running it in the delivery path is phase 2, not approved.
+
+## Fallback: the public Policy Sandbox site is down or asleep (30 seconds)
+
+Symptoms: the public site doesn't load on a judge's phone, or the dashboard's service shows a failed read. Privora keeps deciding on the last terms it read for 5 minutes in the Sandbox, so nothing breaks at once.
+
+1. On the laptop, in the Privora folder, switch the Sandbox back to the local site and open it to the hotspot (about 10 seconds with `--sandbox-only`; checked on 1 December):
+
+   ```bash
+   sed -i '' 's/^POLICY_SITE_URL=/#POLICY_SITE_URL=/' secrets/policy-site.env    # macOS; keeps the URL for later
+   PRIVORA_POLICY_SITE_LAN=1 ./start.sh --no-browser --sandbox-only
+   ```
+
+   Windows: open `secrets\policy-site.env`, put `#` before `POLICY_SITE_URL=`, then `$env:PRIVORA_POLICY_SITE_LAN = '1'; .\start.cmd -NoBrowser -SandboxOnly`.
+2. Turn on the phone hotspot (or use the venue Wi-Fi) with the laptop on it. The launcher prints **On this network** with `https://<laptop address>:8450`. Give judges that address and the local passcode it printed. Their browsers warn about the certificate (it is made for 127.0.0.1); they continue past it. If macOS asks whether Python may accept incoming connections, allow it.
+3. The Sandbox reads the local site again within one check (4 seconds); the services stay approved because the local site serves the same baseline terms. Edits judges made on the public site are not on the local one.
+4. Afterwards, remove the `#` and re-run the launcher without `PRIVORA_POLICY_SITE_LAN` to go back to the public site and close the local site to the network.
+
+No hotspot either: present from the laptop alone with the local site at https://127.0.0.1:8450.
 
 ## If something goes wrong
 
 | Symptom | Fix |
 | --- | --- |
-| "Not connected" in the sidebar | Run `.\start.cmd` again; it restarts everything in about 20 seconds |
-| A port is in use | Close the app it names, or run `.\stop.cmd` then `.\start.cmd` |
+| "Not connected" in the sidebar | Run the launcher again; it restarts everything in about 15 seconds |
+| A port is in use | The launcher names the program and the folder it was started from. Close it, or `./stop.sh` / `.\stop.cmd` then start again. Another copy of Privora is never stopped for you |
+| "Another ./start.sh is still starting Privora" | A launch is already running from this folder; wait for it |
+| Docker isn't installed or won't start (macOS) | Start Homebrew PostgreSQL and run `./start.sh --no-docker` (default admin URL `postgresql://$USER@127.0.0.1:5432/postgres`; set `PRIVORA_DATABASE_ADMIN_URL` otherwise). This creates fresh databases there; the Docker database's history isn't copied |
 | Production providers say "Can't read" | The venue network is blocking them; continue with the Sandbox |
+| The public policy site is slow or down | The fallback above |
 | Work stays held after a revert | Check the service's text on the site really matches the original; select Revert again |
-| Anything else | `logs\<component>.log` names the error |
+| HTTP 429 "Too many sessions" | Each instance keeps 32 sign-ins for 8 hours; restart with the launcher |
+| Anything else | `logs/<component>.log` names the error |
+
+## In progress on other branches (not on this branch yet)
+
+Other agents are building these in parallel on their own branches (see `docs/AGENT_BACKLOG.md`); until they are merged, don't demo them: a **Reset the Sandbox** button (D2), per-judge sessions on the policy site (D3), a `/qr` page and edits that survive a restart on Render (D1, Sandbox side), four more fictional services and VoiceForge (S1, I8), a monitor health banner (O2), Playwright end-to-end tests (D4), and the integrations (signed webhooks, n8n, email, ElevenLabs voice: I1–I12).

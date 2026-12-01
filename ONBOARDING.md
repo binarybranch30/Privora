@@ -15,6 +15,8 @@ cd Privora
 
 The dashboard opens at http://127.0.0.1:3000. Stop with `.\stop.cmd` or `./stop.sh`. To use less memory: `.\start.cmd -SandboxOnly` or `./start.sh --sandbox-only`. Run the start command again after every `git pull`.
 
+No Docker? Install PostgreSQL (`brew install postgresql@17 && brew services start postgresql@17` on a Mac), then `./start.sh --no-docker` (or `.\start.cmd -NoDocker` with `PRIVORA_DATABASE_ADMIN_URL` set). To run a second copy next to the first, move its ports with `PRIVORA_DASHBOARD_PORT`, `PRIVORA_SANDBOX_PORT`, `PRIVORA_PRODUCTION_PORT` and `PRIVORA_POLICY_SITE_PORT`; the scripts only ever stop their own copy. Details at the top of `start.sh`.
+
 Do the first run at home: it downloads the database image and all dependencies, and the event rules forbid heavy downloads on the venue network.
 
 ## 2. See it work (20 minutes)
@@ -47,6 +49,7 @@ npm.cmd --prefix frontend run lint
 npm.cmd --prefix frontend run build
 ```
 
+- Install the commit hooks once (`python3 tools/whackiest/whackiest.py install`); messages follow `<prefix>: <description>`. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 - Never commit `.env.*` or `secrets/`. If you use a coding agent, it follows [`AGENTS.md`](AGENTS.md).
 - In the last hours before presenting: fixes only, no new features.
 
