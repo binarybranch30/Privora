@@ -36,7 +36,7 @@ The same code runs as one instance per workspace. Each instance has its own Post
 
 | Workspace | What it is | Registry |
 | --- | --- | --- |
-| **Production** | Real providers' published terms. It starts empty: select **Add a website** and enter any provider's website, and Privora finds its data terms; or pick one of the checked suggestions (Anthropic, OpenAI, Google Vertex AI, Azure OpenAI, Notion, Slack and more). GitHub is the document source. A version whose published terms clearly meet every requirement is approved automatically; anything else, including terms that don't state one of the four topics, waits for a reviewer, who approves it against the organisation's own agreement. The rule can be changed from the dashboard; each change is a new rule version. | [`workspaces/production.toml`](workspaces/production.toml) |
+| **Production** | Real providers' published terms. It starts empty: select **Add a service** and enter any provider's website, and Privora finds its data terms; or pick one of the checked suggestions (Anthropic, OpenAI, Google Vertex AI, Azure OpenAI, Notion, Slack and more). GitHub is the document source. A version whose published terms clearly meet every requirement is approved automatically; anything else, including terms that don't state one of the four topics, waits for a reviewer, who approves it against the organisation's own agreement. The rule can be changed from the dashboard; each change is a new rule version. | [`workspaces/production.toml`](workspaces/production.toml) |
 | **Northstar Sandbox** | A fictional company: 8 employees continuously sending real documents to 4 fictional services (CodePilot, FinanceParse, SupportFlow, DocMind). Their terms are published on the independent **Policy Sandbox** site, which anyone with the passcode can edit. | [`workspaces/sandbox.toml`](workspaces/sandbox.toml) |
 
 *The providers in the Sandbox are controlled; the enforcement is not simulated.* Privora discovers a judge's edit the same way it would discover a real provider's update: by fetching the public page.
@@ -44,7 +44,7 @@ The same code runs as one instance per workspace. Each instance has its own Post
 ## Watch real providers
 
 1. Open the dashboard. It starts in **Production**.
-2. Select **Add a website** and enter the provider's website, for example `openai.com`.
+2. Open **Services**, select **Add a service** and enter the provider's website, for example `openai.com`.
 3. Privora looks through the site (its links, legal and trust pages, and sitemap) for the document that governs your content: data processing, business, API or AI-data terms rank above consumer privacy policies. When it's sure, it tracks that page and says why it chose it. When it isn't, it tracks nothing and shows what it found so you can pick the page or paste its address.
 4. It shows what the terms say about AI training, retention, sharing and human access, each with the sentence it came from. Pages it can't read are named with the reason, for example a robots.txt refusal or a page that needs JavaScript.
 5. Open the provider in **Services** to see the full text, the quotes, its version history, and to review and approve it with evidence or remove it.
@@ -53,10 +53,10 @@ The suggested pages were checked by hand against what the reader extracts. Their
 
 ## Try the sandbox
 
-1. Open the dashboard and switch to **Northstar Sandbox** in the sidebar. Press **Start Privora** to begin the team's everyday work. Enforcement is always on; the button only starts the workload.
+1. Open the dashboard and switch to **Northstar Sandbox** in the sidebar. Press **Start the team** to begin the employees' everyday work; the **Test Privora yourself** panel on Home walks through the rest. Enforcement is always on; the button only starts the workload.
 2. Open the **Policy Sandbox** site, choose a service, select **Edit**, and change its terms in your own words. For example: *"We may use customer content to train our AI models"* or *"We retain customer content for 365 days."* Then publish.
 3. Within seconds Privora reads the new version. That service's confidential requests park at the gate in amber. Everything else keeps flowing.
-4. Open **Policy changes** for the clause before and after, the rule it breaks, who is affected, and the decision trace. **Review queue** lists the held work.
+4. Open **Policy changes** for the clause before and after, the rule it breaks, who is affected, and the decision trace. Approve the version with evidence or cancel the held requests from the same page; **Requests** lists every decision.
 5. Select **Revert to the original terms** on the site. The approval carries forward and the held work is delivered.
 
 Wording Privora can't read with confidence, such as *"We may keep some information for an extended period"*, is held as **unclear** rather than guessed at. That is a designed outcome.
