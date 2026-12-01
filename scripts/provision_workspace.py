@@ -38,7 +38,7 @@ def main():
     parser.add_argument("--registry", help="Defaults to workspaces/<workspace>.toml")
     parser.add_argument("--container", default="privora-db-1")
     parser.add_argument("--superuser", default="privora")
-    parser.add_argument("--port", type=int, default=55439)
+    parser.add_argument("--port", type=int, default=25439)
     parser.add_argument("--hosts", default="", help="Comma-separated HTTPS hosts this workspace may fetch policies from "
                                                     "(default: every non-fixture policy URL in the registry)")
     parser.add_argument("--fixture-ca", default="", help="Certificate for loopback fixture policy sources")
