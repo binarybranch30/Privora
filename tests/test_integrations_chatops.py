@@ -143,7 +143,7 @@ async def test_slack_posts_a_change_with_three_buttons_and_none_approves(stack):
     app = build(slack_webhook="https://hooks.slack.com/services/T000/B000/XXXX", transport=httpx.MockTransport(slack))
     async with app.router.lifespan_context(app), signed_in(app) as http:
         change_id = await held_change(app, policies)
-        hub = app.state.integrations
+        hub = app.state.outbound
         hub.handle(event("policy.changed", change_id=change_id))
         hub.handle(event("policy.changed", change_id=change_id, event_id="evt-2"))
         await hub.settle()
@@ -188,7 +188,7 @@ async def test_slack_clicks_are_verified_recorded_and_never_approve(stack, tmp_p
             assert (await post(approval, signed(approval))).json()["recorded"] == "APPROVAL_REQUESTED"
             opened = click("privora_open", change_id, action_ts="1700000002.0003", response_url="https://evil.example/x")
             assert (await post(opened, signed(opened))).json()["recorded"] == "OPENED"
-            await app.state.integrations.settle()
+            await app.state.outbound.settle()
 
             for bad in (click("privora_approve", change_id), click("privora_keep_held", 999),
                         click("privora_keep_held", change_id, workspace="production"), click("privora_keep_held", change_id, user="not a user"),

@@ -97,7 +97,7 @@ async def test_decision_logs_reach_a_file_and_an_otlp_collector(stack, tmp_path)
     try:
         app = build(decision_log=str(log), otlp_endpoint=collector.url)
         async with app.router.lifespan_context(app), signed_in(app) as http:
-            exporter = app.state.integrations.decisions
+            exporter = app.state.outbound.decisions
             exporter.start()                                          # OTLP starts from now; the file from its cursor
             await held_change(app, policies)
             collector.fail = 1
@@ -126,7 +126,7 @@ async def test_decision_logs_reach_a_file_and_an_otlp_collector(stack, tmp_path)
 
         # A restart resumes the file after its last line: nothing written twice.
         again = build(decision_log=str(log))
-        resumed = DecisionLog(again.state.integrations.ctx)
+        resumed = DecisionLog(again.state.outbound.ctx)
         resumed.start()
         await resumed.export_once()
         assert len(log.read_text().splitlines()) == len(lines)
@@ -135,7 +135,10 @@ async def test_decision_logs_reach_a_file_and_an_otlp_collector(stack, tmp_path)
 
 
 def test_event_shim_falls_back_to_a_local_registry(monkeypatch):
-    monkeypatch.setitem(sys.modules, "privora.events", None)         # the hub isn't merged on this branch
+    # Simulate a checkout without the hub. The real module is put back afterwards rather than re-imported,
+    # since importing privora.events twice would declare its database model twice.
+    original = sys.modules.get("privora.events")
+    monkeypatch.setitem(sys.modules, "privora.events", None)
     module = importlib.reload(importlib.import_module("privora.integrations._events"))
     try:
         assert module.HUB is False
@@ -153,8 +156,12 @@ def test_event_shim_falls_back_to_a_local_registry(monkeypatch):
         module.publish({"id": "2", "type": "test"})
         assert len(got) == 1
     finally:
-        monkeypatch.delitem(sys.modules, "privora.events")
+        if original is not None:
+            sys.modules["privora.events"] = original
+        else:
+            monkeypatch.delitem(sys.modules, "privora.events")
         importlib.reload(module)
+        assert module.HUB is (original is not None)
 
 
 def test_settings_come_from_the_workspace_env_file(monkeypatch, tmp_path):

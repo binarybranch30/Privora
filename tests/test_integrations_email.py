@@ -37,7 +37,7 @@ async def test_every_email_kind_reaches_the_sink_and_carries_no_document_text(st
         app = build(**mail_settings(sink))
         async with app.router.lifespan_context(app), signed_in(app) as http:
             change_id = await held_change(app, policies)
-            hub = app.state.integrations
+            hub = app.state.outbound
 
             # The policy change event sends the review request and the blast-radius notices on its own, once.
             hub.handle(event("policy.changed", change_id=change_id))
@@ -115,7 +115,7 @@ async def test_email_off_failures_and_credentials(stack, monkeypatch):
         change_id = await held_change(app, policies)
         response = await http.post("/api/integrations/email/test")
         assert response.status_code == 502 and response.json()["detail"].startswith("Sending failed")
-        hub = app.state.integrations
+        hub = app.state.outbound
         hub.handle(event("policy.changed", change_id=change_id))
         await hub.settle()
         assert all(item["status"] == "FAILED" for item in hub.email.status()["recent"])

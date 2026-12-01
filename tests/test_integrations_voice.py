@@ -59,7 +59,7 @@ async def test_policy_change_is_spoken_once_and_cached(stack):
         assert all(item.status_code == 200 for item in results) and len(api.requests) == 2
 
         # Hub events other than policy changes get their own clip; a policy.changed event is not announced twice.
-        hub = app.state.integrations
+        hub = app.state.outbound
         hub.handle(event("approval.withdrawn", event_id="evt-9", service_id="coder"))
         hub.handle(event("policy.changed", change_id=change_id, event_id="evt-10"))
         hub.handle(event("test", event_id="evt-11", workspace="production"))       # another workspace: ignored

@@ -131,7 +131,7 @@ def register(app, *, settings, registry, db_factory, admin, mutation, schedule=T
     """Add the integration routes and background work to one workspace instance."""
     ctx = Context(load_settings(settings), registry, db_factory, Endpoints(app))
     hub = Integrations(ctx, schedule=schedule)
-    app.state.integrations = hub
+    app.state.outbound = hub  # A's Integrations object owns app.state.integrations
 
     original = app.router.lifespan_context
 

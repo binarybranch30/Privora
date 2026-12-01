@@ -48,7 +48,7 @@ def stack(tmp_path, monkeypatch):
         write_canary_documents(tmp_path / "vault")
         app = create_app(settings, registry, fetch=fetch, schedule=False)
         if transport is not None:
-            app.state.integrations.set_transport(transport)
+            app.state.outbound.set_transport(transport)
         return app
 
     return build, policies, sessions(url)
