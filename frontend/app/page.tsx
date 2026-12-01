@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, ChevronRight, GitCompareArrows, Inbox, ListChecks, Scale, Search, Waypoints } from "lucide-react";
+import { Building2, ChevronRight, GitCompareArrows, Inbox, ListChecks, Moon, Scale, Search, Sun, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityView } from "@/components/activity";
 import { ChangesView } from "@/components/changes";
@@ -14,6 +14,7 @@ import { ChangeBanner, Toaster } from "@/components/toasts";
 import { api, ApiError, LOCAL_SESSION, openLocalSession, WORKSPACES, type Overview } from "@/lib/api";
 import { href, usePoll, useRoute } from "@/lib/hooks";
 import { setCalm, useCalm } from "@/lib/motion";
+import { setTheme, useTheme } from "@/lib/theme";
 
 const NAV = [
   { id: "overview", label: "Overview", icon: Waypoints },
@@ -23,6 +24,7 @@ const NAV = [
   { id: "activity", label: "Activity", icon: ListChecks },
   { id: "rules", label: "Rules", icon: Scale },
 ];
+const ORDER = NAV.map(item => item.id);
 
 function Mark() {
   // The gate: two posts and a request passing between them.
@@ -50,7 +52,7 @@ function Ambient() {
   }, []);
   return <div className="ambient" aria-hidden="true">
     <div className="blob b1" /><div className="blob b2" /><div className="blob b3" />
-    <div className="grid" /><div ref={alarm} className="alarm" /><div className="grain" />
+    <div className="sheen" /><div className="grid" /><div ref={alarm} className="alarm" /><div className="veil" /><div className="grain" />
   </div>;
 }
 
@@ -74,7 +76,8 @@ function useSpotlight() {
 }
 
 export default function App() {
-  const route = useRoute(WORKSPACES[0]?.id ?? "sandbox");
+  const route = useRoute(WORKSPACES[0]?.id ?? "sandbox", ORDER);
+  const theme = useTheme();
   const workspace = route.workspace;
   const calm = useCalm();
   const [opened, setOpened] = useState<{ workspace: string; id: string }>();
@@ -155,11 +158,17 @@ export default function App() {
       <div className="topbar">
         <div className="crumbs"><span>{label}</span><ChevronRight size={14} aria-hidden="true" /><b>{section.label}</b></div>
         <div className="topbar-actions">
+          <button className="icon-btn theme-toggle" aria-label={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}
+            title={theme === "dark" ? "Light theme" : "Dark theme"}
+            onClick={event => setTheme(theme === "dark" ? "light" : "dark", { x: event.clientX, y: event.clientY })}>
+            <Sun size={17} className="sun" aria-hidden="true" /><Moon size={17} className="moon" aria-hidden="true" />
+          </button>
           <button className="search-trigger" onClick={() => setPalette(true)} aria-label="Open the command menu">
             <Search size={15} aria-hidden="true" /><span className="label">Jump to a service, section or action</span><span className="kbd">⌘K</span>
           </button>
         </div>
       </div>
+      <div className="view-host">
       {auth === "needed" ? <SignIn workspace={workspace} label={label} done={() => void overview.refresh()} />
         : !overview.data ? <div className="view" style={{ paddingTop: "10vh" }}>
           {overview.error ? <div className="message error" role="alert" style={{ maxWidth: 560 }}>
@@ -167,13 +176,14 @@ export default function App() {
             : <p className="faint" style={{ display: "flex", gap: 10, alignItems: "center" }}><span className="pulse-dot" />Connecting to {label}…</p>}
         </div>
         : <View key={workspace + route.view} view={route.view} id={route.id} workspace={workspace} overview={overview.data} refresh={() => void overview.refresh()} openTask={openTask} />}
+      </div>
     </main>
     {overview.data && <>
       <Toaster workspace={workspace} overview={overview.data} openTask={openTask} />
       <ChangeBanner workspace={workspace} overview={overview.data} />
     </>}
     {task && <TaskDrawer workspace={workspace} taskId={task} close={closeTask} />}
-    {palette && <CommandPalette workspace={workspace} overview={overview.data} nav={NAV} calm={calm} close={closePalette} />}
+    {palette && <CommandPalette workspace={workspace} overview={overview.data} nav={NAV} calm={calm} theme={theme} close={closePalette} />}
   </div>;
 }
 

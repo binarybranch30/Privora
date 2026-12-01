@@ -1,16 +1,17 @@
 "use client";
 
-import { Building2, CornerDownLeft, Download, Layers, Search, Sparkles, type LucideIcon } from "lucide-react";
+import { Building2, CornerDownLeft, Download, Layers, Moon, Search, Sparkles, Sun, type LucideIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { WORKSPACES, type Overview } from "@/lib/api";
 import { href, useDialog } from "@/lib/hooks";
 import { setCalm } from "@/lib/motion";
+import { setTheme, type Theme } from "@/lib/theme";
 
 type Item = { id: string; group: string; label: string; hint?: string; icon: LucideIcon; run: () => void };
 
 /** ⌘K: jump anywhere — sections, services, workspaces — and a few safe, read-only actions. */
-export function CommandPalette({ workspace, overview, nav, calm, close }: {
-  workspace: string; overview?: Overview; nav: { id: string; label: string; icon: LucideIcon }[]; calm: boolean; close: () => void;
+export function CommandPalette({ workspace, overview, nav, calm, theme, close }: {
+  workspace: string; overview?: Overview; nav: { id: string; label: string; icon: LucideIcon }[]; calm: boolean; theme: Theme; close: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -30,9 +31,11 @@ export function CommandPalette({ workspace, overview, nav, calm, close }: {
         link.download = "";
         link.click();
       } },
+      { id: "theme", group: "Actions", label: theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme",
+        icon: theme === "dark" ? Sun : Moon, run: () => setTheme(theme === "dark" ? "light" : "dark") },
       { id: "motion", group: "Actions", label: calm ? "Turn full motion on" : "Calm the motion down", icon: Sparkles, run: () => setCalm(!calm) },
     ];
-  }, [nav, overview?.providers, workspace, calm]);
+  }, [nav, overview?.providers, workspace, calm, theme]);
 
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = items.filter(item => words.every(word => (item.label + " " + item.group).toLowerCase().includes(word)));

@@ -43,7 +43,9 @@ const TO_TRAY = 1000 / SPEED;
 const BLOCK = 1300 / SPEED;      // shake + crack
 const FALL = 1200 / SPEED;
 const RELEASE = 1400 / SPEED;    // tray → door
+const CLEAR = 500;               // an allowed card needs this long to clear the doorway
 const MAX_CARDS = 18;
+const SPACING = 900;             // two cards from the same person leave at least this far apart
 
 type Point = { x: number; y: number };
 type Outcome = "allow" | "hold" | "block";
@@ -52,10 +54,12 @@ type Journey = {
   from: "person" | "tray"; born: number;
   outcome?: Outcome; outcomeAt?: number; why?: string;
   delivered?: number; arrivedAt?: number; done?: boolean; flashed?: boolean; received?: boolean;
+  verdictAt?: number; shownAt?: number; cutAt?: number;
 };
 
 const easeInOut = (t: number) => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+const easeSine = (t: number) => -(Math.cos(Math.PI * t) - 1) / 2;
 const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
 
 function cubic(p0: Point, p1: Point, p2: Point, p3: Point, t: number): Point {
@@ -118,6 +122,8 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
   const trays = useRef(new Map<string, SVGGElement>());
   const flashes = useRef(new Map<SVGGElement, { attr: string; value: string; until: number }>());
   const queued = useRef(new Set<string>());
+  const doorFreeAt = useRef<Record<string, number>>({});
+  const lastLeft = useRef<Record<string, number>>({});
   const [alarm, setAlarm] = useState(0);
   const [rows, setRows] = useState<Row[]>([]);
 
@@ -137,6 +143,11 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
     const title = titles.current[event.resource_id] ?? pretty(event.resource_id);
     const journey: Journey = { task: event.task_id, actor: event.actor_id, provider: event.provider_id, title: shorten(title, 24),
       confidential: event.classification === "CONFIDENTIAL", width: cardWidth(shorten(title, 24)), from, born: performance.now() };
+    if (from === "person") {
+      // Space out cards from the same person so they never travel stacked on top of each other.
+      journey.born = Math.max(journey.born, (lastLeft.current[event.actor_id] ?? 0) + SPACING);
+      lastLeft.current[event.actor_id] = journey.born;
+    }
     journeys.current.set(event.task_id, journey);
     if (from === "person") flash(people.current.get(event.actor_id), "1", 1400, "data-sending");
     sync();
@@ -207,12 +218,21 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
       for (const [node, state] of flashes.current) {
         if (now > state.until) { node.removeAttribute(state.attr); flashes.current.delete(node); }
       }
-      // Cards waiting at the same door line up behind whichever card is at the door.
-      const waiting: Record<string, number> = {};
+      // One card in a doorway at a time: verdicts are shown in arrival order, per door.
+      const undecided = new Set<string>();
       for (const journey of journeys.current.values()) {
-        if (journey.done || !atDoor(journey, now)) continue;
-        waiting[journey.provider] = (waiting[journey.provider] ?? -1) + 1;
+        if (journey.done || journey.verdictAt !== undefined) continue;
+        if (!journey.outcome || undecided.has(journey.provider)) { undecided.add(journey.provider); continue; }
+        const arrived = journey.born + (journey.from === "person" ? TRAVEL : RELEASE);
+        journey.verdictAt = Math.max(arrived + CHECK_MIN, journey.outcomeAt ?? 0, doorFreeAt.current[journey.provider] ?? 0);
+        doorFreeAt.current[journey.provider] = journey.verdictAt + doorTime(journey.outcome);
       }
+      // At a service only the newest delivered card lingers; older ones fold into the service.
+      const newest: Record<string, number> = {};
+      for (const journey of journeys.current.values()) {
+        if (journey.shownAt !== undefined) newest[journey.provider] = Math.max(newest[journey.provider] ?? 0, journey.shownAt);
+      }
+      const waiting: Record<string, number> = {};
       let changed = false;
       for (const journey of journeys.current.values()) {
         const view = nodes.current.get(journey.task);
@@ -226,17 +246,23 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
         const age = now - journey.born;
         let point: Point, phase = "travel", caption = "", scale = 1, rotate = 0, opacity = 1;
 
-        if (age < travel) {
-          const t = easeInOut(age / travel);
+        if (age < 0) {
+          // Not its turn to leave yet: wait out of sight beside the person.
+          point = { x: ACTOR_X + 26 + half, y: ay }; opacity = 0; scale = .3;
+        } else if (age < travel) {
+          // Head for the place in line this card will take, not a doorway someone else is standing in.
+          const ahead = Math.min((waiting[journey.provider] ?? -1) + 1, 3);
+          const spot: Point = { x: check.x - ahead * 26, y: check.y - ahead * 34 };
+          const t = easeSine(age / travel);
           point = journey.from === "person"
-            ? cubic({ x: ACTOR_X + 26 + half, y: ay }, { x: ACTOR_X + 200 + half, y: ay }, { x: check.x - 190, y: py }, check, t)
-            : lerp(tray, check, t);
+            ? cubic({ x: ACTOR_X + 26 + half, y: ay }, { x: ACTOR_X + 200 + half, y: ay }, { x: spot.x - 190, y: spot.y }, spot, t)
+            : lerp(tray, spot, t);
           scale = journey.from === "tray" ? .5 + .5 * t : Math.min(1, .3 + age / 400);
           if (journey.from === "tray") caption = "Back from the holding tray";
           phase = journey.from === "tray" ? "sending" : "travel";
         } else {
           const arrived = journey.born + travel;
-          const verdictAt = journey.outcome ? Math.max(arrived + CHECK_MIN, journey.outcomeAt ?? 0) : Infinity;
+          const verdictAt = journey.verdictAt ?? Infinity;
           if (now < verdictAt) {
             const slot = (waiting[journey.provider] = (waiting[journey.provider] ?? -1) + 1);
             const shown = Math.min(slot, 3);
@@ -246,12 +272,13 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
             if (now - arrived > WAIT_MAX) { journey.done = true; changed = true; }
           } else {
             const since = now - verdictAt;
+            if (journey.outcome && since < doorTime(journey.outcome)) waiting[journey.provider] = (waiting[journey.provider] ?? -1) + 1;
             if (journey.outcome === "allow") {
               if (!journey.flashed) { journey.flashed = true; flash(doors.current.get(journey.provider), "open", ALLOW + 700); }
               if (since < ALLOW) {
                 point = check; phase = "allow"; caption = `Allowed · ${shorten(journey.why || "terms meet the rule", 34)}`;
               } else if (since < ALLOW + ONWARD) {
-                point = lerp(check, service, easeInOut((since - ALLOW) / ONWARD)); phase = "onward";
+                point = lerp(check, service, easeOut((since - ALLOW) / ONWARD)); phase = "onward";
               } else {
                 journey.arrivedAt ??= now;
                 const waited = now - journey.arrivedAt;
@@ -260,12 +287,14 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
                   if (waited > SEND_MAX) opacity = clamp01(1 - (waited - SEND_MAX) / 600);
                   if (waited > SEND_MAX + 600) { journey.done = true; changed = true; }
                 } else {
-                  const shown = now - Math.max(journey.delivered, journey.arrivedAt);
+                  journey.shownAt ??= Math.max(journey.delivered, journey.arrivedAt);
                   if (!journey.received) { journey.received = true; flash(services.current.get(journey.provider), "receive", 1100); }
                   phase = "arrived"; caption = "Delivered · receipt recorded";
-                  if (shown < ARRIVED) point = service;
+                  if ((newest[journey.provider] ?? 0) > journey.shownAt) journey.cutAt ??= now;
+                  const absorbFrom = Math.min(journey.shownAt + ARRIVED, journey.cutAt ?? Infinity);
+                  if (now < absorbFrom) point = service;
                   else {
-                    const t = easeOut(clamp01((shown - ARRIVED) / ABSORB));
+                    const t = easeOut(clamp01((now - absorbFrom) / ABSORB));
                     point = lerp(service, { x: SVC_X + 24, y: py }, t); scale = 1 - .7 * t; opacity = 1 - t;
                     if (t >= 1) { journey.done = true; changed = true; }
                   }
@@ -338,7 +367,7 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
         <span><i style={{ background: "var(--block)" }} /><b><Rolling value={(counts.BLOCKED ?? 0) + (counts.EXPIRED ?? 0)} /></b>stopped</span>
       </div>
       <div className="key" aria-label="What the cards mean">
-        <span><b style={{ borderColor: "var(--brand)", background: "var(--surface-solid)" }} />on its way</span>
+        <span><b style={{ borderColor: "var(--transit)", background: "var(--surface-solid)" }} />on its way</span>
         <span><b style={{ borderColor: "var(--allow)", background: "var(--allow-soft)" }} />allowed</span>
         <span><b style={{ borderColor: "var(--hold)", background: "var(--hold-soft)" }} />held</span>
         <span><b style={{ borderColor: "var(--block)", background: "var(--block-soft)" }} />stopped</span>
@@ -379,7 +408,7 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
         const count = provider.tasks.WAITING_POLICY ?? 0;
         const shown = Math.min(count, 8);
         return <g key={"tray" + provider.id} ref={node => { if (node) trays.current.set(provider.id, node); else trays.current.delete(provider.id); }}
-          className="tray-group" opacity={count ? 1 : .55}>
+          className="tray-group" opacity={count ? 1 : .35}>
           <rect className="tray" x={GATE_X - 196} y={py + 24} width={176} height={34} rx={9} />
           <text className="tray-label" x={GATE_X - 186} y={py + 45}>{count ? `${count} held` : "tray empty"}</text>
           {Array.from({ length: shown }, (_, i) => <path key={i} className="tray-doc" style={{ animationDelay: `${i * 60}ms` }}
@@ -445,12 +474,12 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
             <rect className="lock" x={-4.5} y={-1} width={9} height={7} rx={1.5} />
           </g>}
           <path className="crack" d={`M ${-half * .2} -14 l 5 9 l -6 6 l 7 13`} />
-          <g className="stamp allow" transform={`translate(${half - 2} -14)`}><circle r={9} fill="var(--allow-deep)" />
-            <path d="M -4 0 l 3 3 l 5 -6" fill="none" stroke="#fff" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /></g>
-          <g className="stamp hold" transform={`translate(${half - 2} -14)`}><circle r={9} fill="var(--hold-deep)" />
-            <path d="M -2.5 -4 v 8 M 2.5 -4 v 8" stroke="#fff" strokeWidth={2} strokeLinecap="round" /></g>
-          <g className="stamp block" transform={`translate(${half - 2} -14)`}><circle r={9} fill="var(--block-deep)" />
-            <path d="M -3.5 -3.5 l 7 7 M 3.5 -3.5 l -7 7" stroke="#fff" strokeWidth={2} strokeLinecap="round" /></g>
+          <g className="stamp allow" transform={`translate(${half - 2} -14)`}><circle r={9} fill="var(--allow)" />
+            <path d="M -4 0 l 3 3 l 5 -6" fill="none" stroke="var(--on-state)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /></g>
+          <g className="stamp hold" transform={`translate(${half - 2} -14)`}><circle r={9} fill="var(--hold)" />
+            <path d="M -2.5 -4 v 8 M 2.5 -4 v 8" stroke="var(--on-state)" strokeWidth={2} strokeLinecap="round" /></g>
+          <g className="stamp block" transform={`translate(${half - 2} -14)`}><circle r={9} fill="var(--block)" />
+            <path d="M -3.5 -3.5 l 7 7 M 3.5 -3.5 l -7 7" stroke="var(--on-state)" strokeWidth={2} strokeLinecap="round" /></g>
           <g transform="translate(0 -34)">
             <rect className="caption-bg" x={-60} y={-11} width={120} height={22} rx={11} />
             <text className="caption" x={0} y={4} textAnchor="middle" />
@@ -463,13 +492,9 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
   </section>;
 }
 
-/** True while a card stands in its service's doorway showing a verdict. */
-function atDoor(journey: Journey, now: number) {
-  const arrived = journey.born + (journey.from === "person" ? TRAVEL : RELEASE);
-  if (!journey.outcome || now < arrived) return false;
-  const since = now - Math.max(arrived + CHECK_MIN, journey.outcomeAt ?? 0);
-  if (since < 0) return false;
-  return since < (journey.outcome === "allow" ? ALLOW : journey.outcome === "hold" ? HOLD : BLOCK);
+/** How long a verdict occupies the doorway before the next card may step up. */
+function doorTime(outcome: Outcome) {
+  return outcome === "allow" ? ALLOW + CLEAR : outcome === "hold" ? HOLD : BLOCK;
 }
 
 // ------------------------------------------------------------ the live board

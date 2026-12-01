@@ -1,7 +1,7 @@
 "use client";
 
 import { ExternalLink, RefreshCw, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Provider, type ServiceDetail } from "@/lib/api";
 import { ago, reason, valueText } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
@@ -121,12 +121,52 @@ function RemoveProvider({ workspace, id, name }: { workspace: string; id: string
   </span>;
 }
 
+/** A rule verdict whose glyph draws itself in: tick, cross, question mark or dash. */
+function Verdict({ check, delay }: { check: string | null | undefined; delay: number }) {
+  const kind = check === "PASS" ? "allow" : check === "FAIL" ? "block" : check === "AMBIGUOUS" || check === "MISSING" ? "hold" : "neutral";
+  const label = check === "PASS" ? "Meets rule" : check === "FAIL" ? "Breaks rule" : check === "AMBIGUOUS" ? "Unclear" : check === "MISSING" ? "Not stated" : "—";
+  const glyph = check === "PASS" ? "M4 8.5 l3 3 l6 -7" : check === "FAIL" ? "M4.5 4.5 l7 7 M11.5 4.5 l-7 7"
+    : check === "AMBIGUOUS" ? "M5.5 6 a2.5 2.5 0 1 1 3.6 2.2 c-.8 .4 -1.1 .9 -1.1 1.8 M8 12.6 v.1" : "M4.5 8 h7";
+  return <span className={"verdict " + kind} style={{ ["--d" as string]: `${delay}ms` }}>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" /><path d={glyph} pathLength={1} /></svg>{label}
+  </span>;
+}
+
+/** The approval state as a seal: a shield that draws itself with a tick, or pulses amber when it needs review. */
+function Seal({ approved }: { approved: boolean }) {
+  return <svg className={"seal " + (approved ? "approved" : "review")} viewBox="0 0 40 40" aria-hidden="true">
+    <circle className="halo" cx="20" cy="20" r="18" />
+    <path className="shield" pathLength={1} d="M20 5 l12 4.5 v9.5 c0 8 -5.2 13.6 -12 16 c-6.8 -2.4 -12 -8 -12 -16 v-9.5 z" />
+    {approved ? <path className="mark" pathLength={1} d="M14.5 20.5 l4 4 l7.5 -8.5" />
+      : <path className="mark" pathLength={1} d="M20 13.5 v8 M20 26 v.4" />}
+  </svg>;
+}
+
 function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
   const { data, error, refresh } = usePoll(signal => api<ServiceDetail>(workspace, `services/${id}`, { signal }), 4000, workspace + id);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [showTerms, setShowTerms] = useState(false);
   const now = useNow();
+  // Light up a topic when a newly read version changes what it says.
+  const readings = useRef<Record<string, string>>({});
+  const [changed, setChanged] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!data) return;
+    const moved: string[] = [];
+    for (const dim of data.dimensions) {
+      const key = `${dim.status}:${dim.value}:${dim.check}`;
+      const before = readings.current[dim.dimension];
+      if (before !== undefined && before !== key) moved.push(dim.dimension);
+      readings.current[dim.dimension] = key;
+    }
+    if (!moved.length) return;
+    const stamp = Date.now();
+    const show = window.setTimeout(() => setChanged(map => ({ ...map, ...Object.fromEntries(moved.map(item => [item, stamp])) })), 0);
+    const hide = window.setTimeout(() => setChanged(map => Object.fromEntries(Object.entries(map).filter(([, value]) => value !== stamp))), 3200);
+    return () => { window.clearTimeout(show); window.clearTimeout(hide); };
+  }, [data]);
+  const [noteKind, setNoteKind] = useState<"ok" | "new" | "bad">("ok");
   if (!data) return <div className="panel panel-pad">{error ? <p className="message error">{error.message}</p> : <p className="faint">Loading…</p>}</div>;
 
   async function fetchNow() {
@@ -134,11 +174,12 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
     try {
       const result = await api<{ status: string; changed: boolean }>(workspace, `services/${id}/refresh`, { body: {} });
       setNote(result.status !== "OK" ? `Couldn’t read the terms: ${fetchProblem(result.status)}.` : result.changed ? "A new version was found." : "No change since the last read.");
+      setNoteKind(result.status !== "OK" ? "bad" : result.changed ? "new" : "ok");
       refresh();
-    } catch (failure) { setNote((failure as Error).message); } finally { setBusy(false); }
+    } catch (failure) { setNote((failure as Error).message); setNoteKind("bad"); } finally { setBusy(false); }
   }
 
-  return <div className="panel panel-pad" style={{ display: "grid", gap: 26 }}>
+  return <div className="panel panel-pad service-panel" style={{ display: "grid", gap: 26 }}>
     <div style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
       <div style={{ display: "grid", gap: 6 }}>
         <h2 style={{ fontSize: 22 }}>{data.name}</h2>
@@ -146,24 +187,33 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
         {data.policy_url && <a href={data.policy_url} target="_blank" rel="noreferrer" className="mono" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
           {data.policy_url.replace(/^https:\/\//, "")} <ExternalLink size={12} aria-hidden="true" /></a>}
       </div>
-      {data.policy_url && <div style={{ display: "grid", gap: 6, justifyItems: "end" }}>
-        <button className="btn" onClick={() => void fetchNow()} disabled={busy}><RefreshCw size={14} aria-hidden="true" className={busy ? "spin" : ""} />{busy ? "Reading…" : "Read terms now"}</button>
+      {data.policy_url && <div style={{ display: "grid", gap: 6, justifyItems: "end", alignContent: "start" }}>
+        <button className={"btn read-btn" + (busy ? " reading" : "")} onClick={() => void fetchNow()} disabled={busy}>
+          <RefreshCw size={14} aria-hidden="true" className={busy ? "spin" : ""} />{busy ? "Reading the terms…" : "Read terms now"}</button>
         {data.fetch_status !== "OK" && <span className="faint" style={{ fontSize: 12, maxWidth: 280, textAlign: "right" }}>{data.fetch_status === "PENDING"
           ? "Not read yet" : `Last attempt failed: ${fetchProblem(data.fetch_status)}`}</span>}
         {data.added && <RemoveProvider workspace={workspace} id={data.id} name={data.name} />}
       </div>}
     </div>
-    {note && <p className="message" role="status">{note}</p>}
+    {note && <p key={note + noteKind} className={"message read-note " + noteKind} role="status">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" />
+        <path pathLength={1} d={noteKind === "bad" ? "M4.5 4.5 l7 7 M11.5 4.5 l-7 7" : noteKind === "new" ? "M8 4 v5 M8 11.5 v.1" : "M4 8.5 l3 3 l6 -7"} /></svg>
+      {note}</p>}
 
-    {data.kind === "PROVIDER" && <div style={{ display: "grid", gap: 4 }}>
-      <span style={{ fontSize: 15 }}>Terms version {data.current_version ?? "—"} is <strong>{data.status === "APPROVED" ? "approved" : "not approved"}</strong></span>
-      <span className="muted">{data.status === "APPROVED" ? ORIGIN[data.approval_origin ?? ""] ?? "approved" : reason(data.reason)}</span>
+    {data.kind === "PROVIDER" && <div key={`${data.current_version}:${data.status}`} className={"approval " + (data.status === "APPROVED" ? "approved" : "review")}>
+      <Seal approved={data.status === "APPROVED"} />
+      <div style={{ display: "grid", gap: 3 }}>
+        <span style={{ fontSize: 16 }}>Terms version {data.current_version ?? "—"} is <strong>{data.status === "APPROVED" ? "approved" : "not approved"}</strong></span>
+        <span className="muted">{data.status === "APPROVED" ? ORIGIN[data.approval_origin ?? ""] ?? "approved" : reason(data.reason)}</span>
+      </div>
     </div>}
 
     {data.dimensions.length > 0 && <section>
       <h3 style={{ marginBottom: 6 }}>What the terms say about your data</h3>
-      <div className="dims">{data.dimensions.map(dim => <div className="dim" key={dim.dimension}>
-        <span className="muted">{dim.label}</span>
+      <div className="dims reading">{data.dimensions.map((dim, index) => <div key={dim.dimension}
+        className={"dim " + (dim.check === "PASS" ? "allow" : dim.check === "FAIL" ? "block" : "hold") + (changed[dim.dimension] ? " changed" : "")}
+        style={{ ["--d" as string]: `${index * 140}ms` }}>
+        <span className="muted dim-label">{dim.label}{changed[dim.dimension] && <span className="changed-tag">Changed</span>}</span>
         <div>
           <span style={{ fontSize: 15 }}>{dim.status === "AMBIGUOUS" ? "Unclear wording" : valueText(dim.dimension, dim.value)}</span>
           {dim.status === "AMBIGUOUS" && dim.value && <span className="faint" style={{ display: "block", fontSize: 12 }}>Elsewhere it says: {valueText(dim.dimension, dim.value)}</span>}
@@ -173,13 +223,14 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
             {dim.ambiguous.slice(0, 2).map(quote => <blockquote key={quote}>Unclear: “{quote}”</blockquote>)}
           </details>}
         </div>
-        <Pill status={dim.check ?? dim.status} label={dim.check === "PASS" ? "Meets rule" : dim.check === "FAIL" ? "Breaks rule" : dim.check === "AMBIGUOUS" ? "Unclear" : dim.check === "MISSING" ? "Not stated" : "—"} />
+        <Verdict check={dim.check ?? dim.status} delay={index * 140 + 420} />
       </div>)}</div>
     </section>}
 
     {data.changes.length > 0 && <section>
       <h3 style={{ marginBottom: 10 }}>History</h3>
-      <div className="timeline">{data.changes.map(change => <a key={change.id} className="tl" href={href(workspace, "changes", change.id)} style={{ textDecoration: "none", color: "inherit" }}>
+      <div className="timeline history">{data.changes.map((change, index) => <a key={change.id} className="tl" href={href(workspace, "changes", change.id)}
+        style={{ textDecoration: "none", color: "inherit", ["--d" as string]: `${index * 90}ms` }}>
         <span className="faint">{ago(change.observed_at, now)}</span>
         <i className={change.enforcement === "APPROVED" ? "allow" : "hold"} />
         <span>Version {change.version}{change.previous_version ? "" : " first read"}
