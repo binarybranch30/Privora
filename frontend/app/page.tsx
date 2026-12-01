@@ -134,6 +134,11 @@ export default function App() {
   const section = NAV.find(item => item.id === route.view) ?? NAV[0];
 
   return <div className="shell">
+    <a className="skip-link" href="#main" onClick={event => {
+      // Hash routes own location.hash, so move focus without navigating.
+      event.preventDefault();
+      document.getElementById("main")?.focus();
+    }}>Skip to content</a>
     <Ambient />
     <aside className="rail">
       <div className="brand"><Mark /><span className="word">Privora</span></div>
@@ -162,7 +167,7 @@ export default function App() {
       </div>
     </aside>
 
-    <main className="main" id="main">
+    <main className="main" id="main" tabIndex={-1}>
       <div className="topbar">
         <div className="crumbs"><span>{label}</span><ChevronRight size={14} aria-hidden="true" /><b><TypeText key={workspace + section.id} text={section.label} speed={55} /></b></div>
         <div className="topbar-actions">

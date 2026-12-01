@@ -58,7 +58,7 @@ export function OverviewView({ workspace, overview, refresh, openTask }: {
           {running ? <Pause size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
           {busy ? "Working…" : running ? "Pause the organization" : "Start Privora"}
         </button>
-        <span className="faint" style={{ fontSize: 12 }}>{running
+        <span className="faint" style={{ fontSize: 14 }}>{running
           ? `The team is working · started ${ago(overview.workload.started_at, now)}`
           : "Starts the team’s everyday work. Enforcement is always on."}</span>
       </div>}
@@ -79,7 +79,7 @@ export function OverviewView({ workspace, overview, refresh, openTask }: {
     {change && <a className={"panel panel-pad change-card spot" + (change.held > 0 ? " held" : "")} href={href(workspace, "changes", change.id)}
       style={{ display: "flex", gap: 18, alignItems: "center", justifyContent: "space-between", marginTop: 20, textDecoration: "none", color: "inherit" }}>
       <div style={{ display: "grid", gap: 6 }}>
-        <span className="faint" style={{ fontSize: 12, textTransform: "uppercase", letterSpacing: ".08em" }}>Latest policy change · {ago(change.observed_at, now)}</span>
+        <span className="faint" style={{ fontSize: 14, textTransform: "uppercase", letterSpacing: ".06em" }}>Latest policy change · {ago(change.observed_at, now)}</span>
         <span style={{ fontSize: 18, letterSpacing: "-.01em" }}>
           <strong>{change.service}</strong> {change.dimensions[0]
             ? <strong className={change.enforcement === "APPROVED" ? "allow-ink" : ""} style={change.enforcement === "APPROVED" ? undefined : { color: "var(--hold-deep)" }}>

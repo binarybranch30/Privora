@@ -17,7 +17,7 @@
   --line-strong: #cfcabb;
   --ink: #1e2533;
   --ink-2: #4a5466;
-  --ink-3: #737c8e;
+  --ink-3: #5f6779;          /* 4.5:1 or better on every light surface it sits on */
   --brand: #4d6990;          /* slate blue */
   --brand-deep: #3a5276;
   --brand-soft: #e2e8f1;
@@ -84,7 +84,7 @@
   --line-strong: #303b35;
   --ink: #e8eee9;
   --ink-2: #a8b5ad;
-  --ink-3: #78867e;
+  --ink-3: #8a978f;          /* 4.5:1 or better on every dark surface it sits on */
   --brand: #3ddc97;          /* Privora green */
   --brand-deep: #86efc0;     /* readable green text on dark */
   --brand-soft: rgb(61 220 151 / 12%);
@@ -1244,3 +1244,26 @@ a.tl:hover { background: var(--surface-2); }
 code { font-family: var(--mono); font-size: .92em; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); }
 @media (max-width: 1000px) { .int-tokens { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) { .monitor-kpis { grid-template-columns: minmax(0, 1fr); } .int-secret { flex-wrap: wrap; } }
+
+/* ------------------------------------------------------ accessibility and legibility (backlog U1, U2) */
+/* Skip link: first thing a keyboard reaches; hidden until focused. */
+.skip-link { position: fixed; left: 12px; top: 10px; z-index: 60; padding: 10px 16px; border-radius: 10px; background: var(--surface-solid);
+  color: var(--ink); border: 1px solid var(--line-strong); box-shadow: var(--shadow-lg); font-weight: 600; text-decoration: none; transform: translateY(-160%); }
+.skip-link:focus, .skip-link:focus-visible { transform: none; }
+.main:focus { outline: none; }
+.main:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+/* The command menu's search box has no outline of its own; its row shows the focus. */
+.palette-input:focus-within { box-shadow: inset 0 -2px 0 var(--brand); }
+/* Visible focus on every control, including ones that set their own outline elsewhere. */
+.btn:focus-visible, .icon-btn:focus-visible, .search-trigger:focus-visible, .nav a:focus-visible, .list-item:focus-visible,
+.pcard:focus-visible, .change-card:focus-visible, .motion-toggle:focus-visible, .switcher select:focus-visible, .palette-item:focus-visible {
+  outline: 2px solid var(--brand); outline-offset: 2px; }
+/* Figures stay at least 14 px, so the overview reads from the back of a room on a 1280×720 projector. */
+.kpi .sub, .crumbs, .legend, .pulse-split, .board-cols header .count, .table { font-size: 14px; }
+.table th { font-size: 12px; }
+.board-row .doc, .terminal .table { font-size: 14px; }
+.nav .badge { color: var(--hold-ink); }
+@media (max-width: 760px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .rail > *, .topbar > * { min-width: 0; }
+}
