@@ -234,12 +234,12 @@ class TaskQueue:
         self.wake.set()
         return view
 
-    def cancel(self, task_id):
+    def cancel(self, task_id, reason="CANCELLED_BY_REVIEWER"):
         with self.db_factory.begin() as db:
             task = db.get(Task, task_id)
             if not task or task.status not in ("QUEUED", "WAITING_POLICY"):
                 raise TaskError("Only queued or waiting tasks can be cancelled")
-            self._move(db, task, "CANCELLED", reason="CANCELLED_BY_REVIEWER")
+            self._move(db, task, "CANCELLED", reason=reason)
 
     # ---------------------------------------------------------- processing
     def _move(self, db, task, status, *, decision=None, ctx=None, reason=None, trace=None, event=None):
