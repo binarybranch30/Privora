@@ -31,7 +31,7 @@ from starlette.responses import JSONResponse
 
 from . import sanitize as autopilot
 from .alerts import HoldAlerts
-from .claims import DIMENSIONS, LABELS, describe
+from .claims import DIMENSIONS, EXTENDED_DIMENSIONS, LABELS, describe, enforced
 from .db import Change, Receipt, Rule, Service, Version, now, sessions
 from .engine import requirement_steps
 from .live_config import LiveSettings
@@ -43,6 +43,8 @@ from .mcp_common import locked_service
 from .models import Actor, PolicyClaim, RuleVersion, Task, TaskEvent, Workflow, WorkloadSession
 from .policy_state import (apply_rule_change, approve_current, current_requirements, record_observation, revoke_current,
                            version_row, version_states)
+from .reading_assist import LABEL as READING_LABEL
+from .reading_assist import ReadingSuggestions
 from .registry import ConfidentialRequirements, load_registry, sync_registry, token_hash
 from .tasks import TaskError, TaskQueue, active_session, aware, delivery_view, evaluate, status_counts, task_view
 
@@ -100,6 +102,11 @@ class RuleInput(BaseModel):
     retention_max_days: Annotated[int, Field(ge=0, le=3650)]
     sharing: list[str] = Field(min_length=1)
     human_review: list[str] = Field(min_length=1)
+    # Extended topics (proposed, awaiting approval): only accepted when workspace.extended_dimensions is on.
+    residency: list[str] | None = None
+    secondary_use: list[str] | None = None
+    deletion: list[str] | None = None
+    opt_out: list[str] | None = None
     public_allowed: bool = True
     summary: Annotated[str, Field(max_length=500)] = ""
     reason: Annotated[str, Field(min_length=10, max_length=2000)]
@@ -220,7 +227,7 @@ def state_json(state):
 
 
 def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=github_text, schedule=True, discover=discover_terms,
-               alert_transport=None):
+               alert_transport=None, suggestion_client=None):
     db_factory = sessions(settings.database_url)
     lock = asyncio.Lock()
     browser_sessions = {}
@@ -491,6 +498,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         states = version_states(db, current)
         requirement = current_requirements(db, db.get(Rule, registry.rule.id))
         checks = {step.check: step.result for step in requirement_steps(states, requirement.requirements["CONFIDENTIAL"])} if states else {}
+        extended = enforced(requirement.requirements["CONFIDENTIAL"]) if requirement else ()
         counts = dict(db.execute(select(Task.status, func.count()).where(Task.provider_id == service.id).group_by(Task.status)).all())
         return {
             "id": service.id, "name": service.name, "kind": service.kind,
@@ -501,6 +509,9 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             "status": service.status, "reason": service.reason, "approval_origin": service.approval_origin,
             "current_version": service.current_version, "approved_version": service.approved_version,
             "dimensions": [state_json(states[name]) | {"check": checks.get(name)} for name in DIMENSIONS] if states else [],
+            # Readings of the extended topics. `enforced` is false unless the current rule version sets a requirement.
+            "extended_dimensions": [state_json(states[name]) | {"check": checks.get(name), "enforced": name in extended}
+                                    for name in EXTENDED_DIMENSIONS] if states else [],
             "tasks": counts,
         }
 
@@ -653,16 +664,19 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                  "claims_digest": version.claims_digest, "authorized_by": version.authorized_by,
                                  "source": version.source})
             current = version_row(db, service_id, service.current_version)
-            claims = [{"dimension": c.dimension, "value": c.value, "status": c.status, "quote": c.quote,
+            stored = [{"dimension": c.dimension, "value": c.value, "status": c.status, "quote": c.quote,
                        "text": describe(c.dimension, c.value) if c.value else "unclear wording"}
                       for c in db.scalars(select(PolicyClaim).where(PolicyClaim.version_id == current.id))] if current else []
+            claims = [item for item in stored if item["dimension"] in DIMENSIONS]
+            extended_claims = [item for item in stored if item["dimension"] in EXTENDED_DIMENSIONS]
             changes = [change_brief(db, c) for c in db.scalars(select(Change).where(Change.service_id == service_id).order_by(Change.id.desc()).limit(50))]
             reviews = [{"version": r.version, "action": "REVOKED" if r.applicability == "REVOKED" else "APPROVED",
                         "text": r.agreement, "at": r.reviewed_at}
                        for r in db.scalars(select(LiveReview).where(LiveReview.service_id == service_id)
                                            .order_by(LiveReview.id.desc()).limit(50))]
             return jsonable_encoder(provider_summary(db, service, config) | {
-                "versions": versions, "content": current.content if current else None, "claims": claims, "changes": changes,
+                "versions": versions, "content": current.content if current else None, "claims": claims,
+                "extended_claims": extended_claims, "changes": changes,
                 "reviews": reviews,
                 "workflows": [w.model_dump() for w in registry.workflows if w.provider == service_id],
             })
@@ -726,7 +740,16 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                             "classification": classification},
                                "actor": {"id": actor_id, "name": actor.display_name if actor else actor_id},
                                "count": count, "first_held": first, "last_held": last})
+            # Work this change held that moved to a pre-approved alternative (workspace.reroute), newest first.
+            rerouted = []
+            for event in db.scalars(select(TaskEvent).where(TaskEvent.policy_change_id == change_id, TaskEvent.status == "REROUTED")
+                                    .order_by(TaskEvent.id.desc()).limit(50)):
+                step = (event.trace or [{}])[0]
+                moved = db.get(Task, event.task_id)
+                rerouted.append({"task": task_view(db, moved, registry, with_receipt=False) if moved else None, "at": event.at,
+                                 "from": step.get("from"), "to": step.get("to"), "held_reason": step.get("held_reason")})
             return jsonable_encoder(change_brief(db, change) | {
+                "rerouted": rerouted,
                 "passages": change.passages, "rule": change.rule,
                 "content": version.content if version else "", "previous_content": previous.content if previous else "",
                 "workflows": affected, "after_observation": dict(after), "delivered_elsewhere": elsewhere,
@@ -807,6 +830,17 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 item["held"] += count
                 person = people.get(actor_id)
                 item["agents"].append(person.name if person else actor_id)
+            # Work moved by rerouting (workspace.reroute): away from this service's workflows, or into this service.
+            primary = select(Workflow.id).where(Workflow.provider_id == service_id)
+            rerouted = {
+                "away": dict(db.execute(select(Task.status, func.count()).where(Task.workflow_id.in_(primary),
+                                        Task.provider_id != service_id).group_by(Task.status)).all()),
+                "in": dict(db.execute(select(Task.status, func.count()).join(Workflow, Workflow.id == Task.workflow_id)
+                                      .where(Task.provider_id == service_id, Workflow.provider_id != service_id)
+                                      .group_by(Task.status)).all()),
+                "alternatives": [{"workflow": w.id, "alternatives": w.alternatives} for w in registry.workflows
+                                 if w.provider == service_id and w.alternatives],
+            }
             workflows = [w for w in registry.workflows if w.provider == service_id]
             registered = {}
             for workflow in workflows:
@@ -817,7 +851,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             return jsonable_encoder({
                 "service": {"id": service.id, "name": service.name},
                 "current_version": service.current_version, "approved_version": service.approved_version,
-                "versions": result,
+                "versions": result, "rerouted": rerouted,
                 "held": {"tasks": sum(item["held"] for item in held.values()),
                          "documents": sorted(held.values(), key=lambda item: -item["held"])},
                 "registered": {"workflows": len(workflows),
@@ -862,6 +896,48 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     async def sanitize_sessions(limit: int = 50):
         return jsonable_encoder(list(autopilot_sessions)[:max(1, min(limit, 200))])
 
+    # ------------------------------------- reading suggestions (proposed, awaiting approval)
+    suggestions = ReadingSuggestions(enabled=registry.workspace.reading_suggestions, api_key=settings.anthropic_api_key,
+                                     **({"client_factory": suggestion_client} if suggestion_client else {}))
+
+    def suggestion_view(record, service, available, why):
+        return {"available": available, "reason": why, "label": READING_LABEL, "version": service.current_version,
+                "status": record["status"] if record else None, "model": record["model"] if record else None,
+                "generated_at": record["generated_at"] if record else None,
+                "suggestions": record["suggestions"] if record else [], "discarded": len(record["discarded"]) if record else 0}
+
+    @app.get("/api/services/{service_id}/suggestions", dependencies=[Depends(admin)])
+    async def reading_suggestions(service_id: str):
+        """Model suggestions for the current version's unclear wording. Shown to reviewers only; never decides."""
+        with db_factory() as db:
+            service = db.get(Service, service_id)
+            if service is None or service_id not in catalogue(db):
+                raise HTTPException(404, "Service not found")
+            available, why = suggestions.availability()
+            return jsonable_encoder(suggestion_view(suggestions.get(service_id, service.current_version), service, available, why))
+
+    @app.post("/api/services/{service_id}/suggestions", dependencies=[Depends(mutation)])
+    async def suggest_readings(service_id: str):
+        """Ask Claude for suggested readings of the current version's unclear topics. Sends the provider's public
+        terms (and nothing else) to the Anthropic API. The result is stored in memory and changes nothing."""
+        with db_factory() as db:
+            service = db.get(Service, service_id)
+            if service is None or service_id not in catalogue(db):
+                raise HTTPException(404, "Service not found")
+            current = version_row(db, service_id, service.current_version)
+            if current is None:
+                raise HTTPException(409, "These terms haven't been read yet")
+            states = version_states(db, current)
+            text, number = current.content, current.number
+        if not any(state.status == "AMBIGUOUS" for state in states.values()):
+            raise HTTPException(409, "Nothing in the current version is unclear")
+        available, why = suggestions.availability()
+        if not available:
+            raise HTTPException(503, why)
+        record = await asyncio.to_thread(suggestions.generate, service_id, number, text, states)
+        with db_factory() as db:
+            return jsonable_encoder(suggestion_view(record, db.get(Service, service_id), True, ""))
+
     @app.get("/api/rules", dependencies=[Depends(admin)])
     async def rules():
         with db_factory() as db:
@@ -878,11 +954,16 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         Approvals are brought in line at once and held work is re-checked against the new version."""
         try:
             confidential = ConfidentialRequirements(training=body.training, retention_max_days=body.retention_max_days,
-                                                    sharing=body.sharing, human_review=body.human_review)
+                                                    sharing=body.sharing, human_review=body.human_review,
+                                                    residency=body.residency, secondary_use=body.secondary_use,
+                                                    deletion=body.deletion, opt_out=body.opt_out)
         except ValueError as problem:
             raise HTTPException(422, str(problem)) from None
+        if confidential.extended() and not registry.workspace.extended_dimensions:
+            raise HTTPException(422, f"Requirements on {', '.join(confidential.extended())} are not enabled in this workspace "
+                                     "(workspace.extended_dimensions, proposed and awaiting approval)")
         requirements = {"CONFIDENTIAL": {name: sorted(set(value)) if isinstance(value, list) else value
-                                         for name, value in confidential.model_dump().items()},
+                                         for name, value in confidential.as_requirements().items()},
                         "PUBLIC": {"allow": body.public_allowed}}
         async with lock:
             with db_factory.begin() as db:

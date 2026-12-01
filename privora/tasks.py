@@ -35,6 +35,8 @@ DELIVERY_SECONDS = 30
 # A real API receiver may take up to its own 30 s timeout, then fall back locally; leave room for both.
 REMOTE_DELIVERY_SECONDS = 75
 PING_SECONDS = 5
+# A held task moves to another provider at most this many times (only with workspace.reroute on).
+MAX_REROUTES = 3
 PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE")
 
 
@@ -99,6 +101,32 @@ def evaluate(db, registry, *, provider_id, resource):
     change_id = latest_change_id(db, provider) if decision.decision == "REVIEW_REQUIRED" else None
     return decision, {"policy_version": provider.current_version if provider else None,
                       "rule_version": requirement.version if requirement else None, "change_id": change_id}
+
+
+def alternative_for(db, registry, *, workflow_id, current_provider, resource, cache=None):
+    """The first provider configured for this workflow, other than the current one, that the engine allows now.
+
+    Candidates come only from the registry: the workflow's own provider, then its `alternatives` in order. Each is
+    decided by the same evaluate() as any transfer, so an unlisted, unapproved, stale or disabled provider never
+    qualifies. Returns (provider_id, decision, ctx) or None. Read-only."""
+    if not registry.workspace.reroute or resource is None or resource.classification != "CONFIDENTIAL":
+        return None
+    config = registry.workflow(workflow_id)
+    if config is None or not config.alternatives:
+        return None
+    for candidate in (config.provider, *config.alternatives):
+        if candidate == current_provider or registry.provider(candidate) is None:
+            continue
+        key = (candidate, resource.service_id, resource.classification)
+        if cache is not None and key in cache:
+            decision, ctx = cache[key]
+        else:
+            decision, ctx = evaluate(db, registry, provider_id=candidate, resource=resource)
+            if cache is not None:
+                cache[key] = (decision, ctx)
+        if decision.decision == "ALLOW":
+            return candidate, decision, ctx
+    return None
 
 
 class StdioPool:
@@ -195,6 +223,8 @@ class TaskQueue:
             workflow, resource = self._registered(db, actor_id, workflow_id, resource_id)
             decision, ctx = evaluate(db, self.registry, provider_id=workflow.provider_id, resource=resource)
             provider = db.get(Service, workflow.provider_id)
+            alternative = (alternative_for(db, self.registry, workflow_id=workflow.id, current_provider=workflow.provider_id,
+                                           resource=resource) if decision.decision == "REVIEW_REQUIRED" else None)
             return {
                 "workflow": workflow.id,
                 "resource": {"id": resource.id, "title": resource.title, "classification": resource.classification},
@@ -204,6 +234,9 @@ class TaskQueue:
                 "reason": decision.reason,
                 "policy_version": ctx["policy_version"], "rule_version": ctx["rule_version"],
                 "trace": decision.trace_dicts(),
+                # With rerouting on: the pre-approved alternative a held task would move to now, if any.
+                "would_reroute_to": ({"id": alternative[0], "name": getattr(db.get(Service, alternative[0]), "name", alternative[0])}
+                                     if alternative else None),
                 "advisory": "Nothing was sent and no task was created. submit_task makes the real decision when "
                             "the task is processed; the provider's terms, an approval or the rule can change in between.",
             }
@@ -258,6 +291,40 @@ class TaskQueue:
                          policy_change_id=task.policy_change_id, policy_version=task.policy_version,
                          rule_version=task.rule_version, trace=trace))
 
+    def _reroute(self, db, task, resource, cache=None):
+        """Move a held task to a pre-approved alternative the rule allows now. Returns True when moved.
+
+        Only a task that is waiting and has no receipt moves: work that reached a receiver, or whose delivery
+        outcome is uncertain, never does. The move rewrites this one task row in the caller's transaction, so a
+        restart can't repeat or duplicate it. The REROUTED event names both providers and why."""
+        if task.status != "WAITING_POLICY" or db.get(Receipt, task.id) is not None:
+            return False
+        moves = db.scalar(select(func.count()).select_from(TaskEvent).where(TaskEvent.task_id == task.id,
+                                                                            TaskEvent.status == "REROUTED"))
+        if moves >= MAX_REROUTES:
+            return False
+        found = alternative_for(db, self.registry, workflow_id=task.workflow_id, current_provider=task.provider_id,
+                                resource=resource, cache=cache)
+        if found is None:
+            return False
+        target, decision, ctx = found
+        origin, held_reason, change_id = task.provider_id, task.reason, task.policy_change_id
+        names = {key: (db.get(Service, key).name if db.get(Service, key) else key) for key in (origin, target)}
+        step = {"check": "reroute", "label": "Rerouted to a pre-approved alternative", "result": "INFO",
+                "expected": "an alternative listed for this workflow that the rule allows now",
+                "observed": f"{names[origin]} → {names[target]}: {names[origin]} is held ({held_reason})",
+                "quotes": [], "from": origin, "to": target, "held_reason": held_reason}
+        task.provider_id = target
+        task.status, task.updated_at = "QUEUED", now()
+        task.decision, task.reason = decision.decision, "REROUTED"
+        task.policy_version, task.rule_version = ctx["policy_version"], ctx["rule_version"]
+        # The change that held the task stays on it until the alternative's own decision replaces it.
+        db.add(TaskEvent(task_id=task.id, status="REROUTED", decision=decision.decision, reason="REROUTED",
+                         policy_change_id=change_id, policy_version=ctx["policy_version"],
+                         rule_version=ctx["rule_version"], trace=[step] + decision.trace_dicts()))
+        LOG.info("Task %s rerouted from %s to %s (%s)", task.id, origin, target, held_reason)
+        return True
+
     def _next_queued(self, db):
         providers = list(db.scalars(select(Task.provider_id).where(Task.status == "QUEUED").distinct().order_by(Task.provider_id)))
         if not providers:
@@ -301,6 +368,7 @@ class TaskQueue:
                     return True
                 if decision.decision == "REVIEW_REQUIRED":
                     self._move(db, task, "WAITING_POLICY", decision=decision, ctx=ctx)
+                    self._reroute(db, task, resource)
                     return True
                 task.attempts += 1
                 self._move(db, task, "RUNNING", decision=decision, ctx=ctx, event="ADMITTED")
@@ -395,6 +463,8 @@ class TaskQueue:
                     resumed += 1
                 elif decision.decision == "BLOCK":
                     self._move(db, task, "BLOCKED", decision=decision, ctx=ctx)
+                elif self._reroute(db, task, resource, cache=cache):
+                    resumed += 1
                 elif decision.reason != task.reason or ctx["policy_version"] != task.policy_version:
                     self._move(db, task, "WAITING_POLICY", decision=decision, ctx=ctx)
         if resumed:
@@ -481,6 +551,9 @@ def task_view(db, task, registry, *, with_receipt=True):
         "attempts": task.attempts, "created_at": task.created_at, "updated_at": task.updated_at,
         "expires_at": task.expires_at, "delivered_at": task.delivered_at,
         "delivery": delivery_view(registry, task, provider, stored),
+        # Set when the task was moved to a pre-approved alternative: the provider its workflow normally uses.
+        "rerouted_from": ({"id": workflow.provider_id, "name": getattr(db.get(Service, workflow.provider_id), "name", workflow.provider_id)}
+                          if workflow is not None and workflow.provider_id != task.provider_id else None),
         "receipt": {"received_at": receipt.received_at, "byte_count": receipt.byte_count, "processor": receipt.processor,
                     "receiver": receipt.receiver, "result": receipt.result} if receipt else None,
     }

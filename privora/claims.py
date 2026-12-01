@@ -1,6 +1,6 @@
 """Deterministic extraction of data-use claims from privacy-policy text.
 
-Each policy sentence that talks about one of four data-use topics is turned into a
+Each policy sentence that talks about one of the data-use topics is turned into a
 claim with the exact sentence as its evidence. A sentence that is clearly about a
 topic but cannot be read with confidence becomes an AMBIGUOUS claim instead of being
 guessed at. Nothing here grants access: the engine compares the claims with the
@@ -13,13 +13,22 @@ import re
 import unicodedata
 from dataclasses import asdict, dataclass
 
+# The four original topics. Their readings, labels and fingerprint never change with the extended ones.
 DIMENSIONS = ("training", "retention", "sharing", "human_review")
+# Extended topics (proposed, awaiting approval): always read and shown, but only enforced, and only part of a
+# version's meaning (claims_digest), when the current rule version lists a requirement for them.
+EXTENDED_DIMENSIONS = ("residency", "secondary_use", "deletion", "opt_out")
+ALL_DIMENSIONS = DIMENSIONS + EXTENDED_DIMENSIONS
 
 LABELS = {
     "training": "AI training",
     "retention": "Data retention",
     "sharing": "Third-party sharing",
     "human_review": "Human review",
+    "residency": "Data residency",
+    "secondary_use": "Other uses of content",
+    "deletion": "Deletion on request",
+    "opt_out": "Opt-out scope",
 }
 
 # Worst-case ordering. Higher means more permissive for the provider.
@@ -27,6 +36,18 @@ SEVERITY = {
     "training": {"PROHIBITED": 0, "OPT_IN": 1, "OPT_OUT": 2, "PERMITTED": 3},
     "sharing": {"NONE": 0, "SERVICE_PROVIDERS_ONLY": 1, "PARTNERS": 2, "SALE": 3},
     "human_review": {"NONE": 0, "ABUSE_ONLY": 1, "PERMITTED": 2},
+    "secondary_use": {"NONE": 0, "WITH_CONSENT": 1, "AGGREGATED": 2, "PERMITTED": 3, "ADVERTISING": 4},
+    "deletion": {"VERIFIED": 0, "UNVERIFIED": 1, "NOT_COMMITTED": 2},
+    "opt_out": {"ACCOUNT": 0, "PER_USER": 1, "NONE": 2},
+}
+# Commitments add up rather than compete: a policy that lets admins delete from a console and also confirms
+# deletion in writing offers confirmed deletion. An explicit refusal still wins over any commitment.
+PRECEDENCE = {"deletion": ("NOT_COMMITTED", "VERIFIED", "UNVERIFIED"), "opt_out": ("NONE", "ACCOUNT", "PER_USER")}
+# Residency values are sets of these, joined with commas ("EU,US"). GLOBAL means no stated limit.
+REGIONS = {
+    "EU": "the EU/EEA", "UK": "the United Kingdom", "CH": "Switzerland", "EUROPE": "Europe", "US": "the United States",
+    "CA": "Canada", "AU": "Australia", "IN": "India", "JP": "Japan", "SG": "Singapore", "BR": "Brazil", "KR": "South Korea",
+    "CUSTOMER_SELECTED": "the region the customer selects", "GLOBAL": "any country",
 }
 
 
@@ -577,7 +598,275 @@ def _human_review(clause, _sentence):
     return "PERMITTED"
 
 
+# --- Extended topics -------------------------------------------------------
+# Each reader below follows the same contract as the four above: a value only when the sentence says it,
+# "AMBIGUOUS" when it is clearly about the topic but can't be read with confidence, None when it isn't about it.
+
+# Residency. Acronyms are matched case-sensitively ("US" is a country, "us" is a pronoun).
+REGION_PATTERNS = (
+    ("EU", r"(?i:european union|european economic area)|\bEU\b|\bEEA\b|\bE\.U\.|\bEU/EEA\b"
+           r"|(?i:\b(?:germany|france|ireland|the netherlands|netherlands|belgium|spain|italy|sweden|finland|denmark|austria|"
+           r"poland|portugal|luxembourg)\b)"),
+    ("UK", r"(?i:united kingdom|great britain)|\bUK\b|\bU\.K\.|(?i:\bengland\b)"),
+    ("CH", r"(?i:\bswitzerland\b)"),
+    ("EUROPE", r"(?i:\beurope\b)(?!\s*(?:an\b))"),
+    ("US", r"(?i:united states(?: of america)?)|\bU\.S\.(?:A\.)?|\bUSA\b|\bUS\b"),
+    ("CA", r"(?i:\bcanada\b)"),
+    ("AU", r"(?i:\baustralia\b)"),
+    ("IN", r"(?i:\bindia\b)"),
+    ("JP", r"(?i:\bjapan\b)"),
+    ("SG", r"(?i:\bsingapore\b)"),
+    ("BR", r"(?i:\bbrazil\b)"),
+    ("KR", r"(?i:\b(?:south )?korea\b)"),
+)
+REGION_RES = tuple((code, re.compile(pattern)) for code, pattern in REGION_PATTERNS)
+# Data being somewhere: a passive ("is stored in"), an actor storing it ("we host"), or data staying or leaving.
+RESIDENCY_ACT = re.compile(
+    r"\b(?:is|are|be|been|being|was|were)\s+(?:\w+\s+){0,3}?(?:stored|hosted|processed|located|kept|held|housed|transferred|"
+    r"maintained|replicated|backed up|moved|sent|transmitted)\b"
+    r"|\b(?:we|they|it)\s+(?:\w+\s+){0,3}?(?:store|host|process|keep|house|transfer|maintain|replicate|move|transmit)\b"
+    r"|\b(?:stores|hosts|processes|keeps|houses|transfers|maintains|replicates)\b(?=[^.;]{0,40}\b(?:in|within|to|outside)\b)"
+    r"|\b(?:resides?|remains?|stays?|leaves?|leave)\b(?=[^.;]{0,60}\b(?:in|within|inside|outside|the|your|that|this)\b)",
+    I,
+)
+# A company's seat, address or governing law is not where data is kept.
+RESIDENCY_EXCLUDED = re.compile(r"\b(?:registered|incorporated|headquartered|governed by|courts? of|laws? of|by post|write to|"
+                                r"office|offices|mailing address)\b", I)
+UNBOUNDED_REGION = re.compile(
+    r"\b(?:other|any|various|multiple|several|different)\s+(?:countries|country|jurisdictions?|locations?|regions?)\b"
+    r"|\b(?:countries|jurisdictions|locations|regions) other than\b"
+    r"|\b(?:outside|beyond) (?:of )?(?:your|the|its|their) (?:own )?(?:country|jurisdiction|region|home country)\b"
+    r"|\baround the world\b|\bworldwide\b|\bglobally\b|\banywhere\b|\binternational(?:ly)?\b|\bacross borders\b|\bcross-border\b"
+    r"|\bwherever\b",
+    I,
+)
+SELECTED_REGION = re.compile(
+    r"\b(?:selected|chosen|nominated|designated|preferred)\s+(?:hosting |data |processing |storage )?(?:region|location|country|data cent(?:re|er))\b"
+    r"|\b(?:region|location|country|data cent(?:re|er))s?\s+(?:that\s+|which\s+)?(?:you|the customer|customers|your (?:organi[sz]ation|administrator|admin))\s+"
+    r"(?:\w+\s+)?(?:select|selects|selected|choose|chooses|chose|chosen|pick|picks|specif\w+|nominat\w+|configur\w+)\b"
+    r"|\b(?:you|customers?|the customer|administrators?|admins?)\s+(?:\w+\s+){0,2}?(?:choose|select|pick|decide)\s+(?:a |the |your |which |where\b)",
+    I,
+)
+ANAPHORIC_REGION = re.compile(r"\b(?:that|this|the same|its|their)\s+(?:hosting |data |processing )?(?:region|location|country)\b|\bthere\b", I)
+REGION_QUALIFIER = re.compile(
+    r"\b(?:primarily|mainly|mostly|generally|typically|usually|predominantly|principally|normally|for the most part|"
+    r"such as|for example|e\.g\.|including|among others|may also|might also|could also|where possible|whenever possible)\b",
+    I,
+)
+CONFINED = re.compile(r"\b(?:outside|out of|leave|leaves|beyond|away from)\b", I)
+
+
+def _regions(text):
+    return {code for code, pattern in REGION_RES if pattern.search(text)}
+
+
+def _selected_context(recent):
+    return any(SELECTED_REGION.search(previous) for previous in recent[-2:])
+
+
+def _residency(clause, sentence, recent=()):
+    if not (RESIDENCY_ACT.search(clause) and DATA_NOUN.search(sentence)) or RESIDENCY_EXCLUDED.search(clause):
+        return None
+    if NON_CONTENT.search(clause) and not CONTENT.search(clause.replace(NON_CONTENT.search(clause).group(0), "")) \
+            and not re.search(r"\bdata cent(?:re|er)s?\b", clause, I):
+        return None
+    # "countries other than yours" names places; "other than" after anything else is an exception.
+    exception = re.search(r"\b(?:except|unless|save for)\b|(?<!countries )(?<!country )(?<!jurisdictions )(?<!locations )(?<!regions )"
+                          r"\bother than\b", clause, I)
+    body, tail = (clause[:exception.start()], clause[exception.end():]) if exception else (clause, "")
+    regions = _regions(body)
+    selected = bool(SELECTED_REGION.search(body)) or bool(ANAPHORIC_REGION.search(body) and _selected_context(recent))
+    unbounded = bool(UNBOUNDED_REGION.search(body))
+    if not (regions or selected or unbounded or ANAPHORIC_REGION.search(body)):
+        return None   # Storage without a place ("stored securely") says nothing about residency.
+    if HEDGED_NEGATION.search(clause) or REGION_QUALIFIER.search(clause):
+        return "AMBIGUOUS"
+    negated = bool(NEGATION.search(body))
+    if negated:
+        # "never leaves the EU", "not transferred outside the selected region": confined to what is named.
+        if not CONFINED.search(body):
+            return None   # "We do not store data in the US" rules a place out but doesn't say where it is.
+        if unbounded and not (regions or selected):
+            return "AMBIGUOUS"   # "never leaves your country": which country isn't named.
+        found = set(regions) | ({"CUSTOMER_SELECTED"} if selected else set())
+    else:
+        if selected:
+            found = {"CUSTOMER_SELECTED"}   # The regions listed alongside are the options, not where data goes.
+        elif unbounded:
+            found = {"GLOBAL"}
+        elif regions:
+            found = set(regions)
+        else:
+            return "AMBIGUOUS"   # "in that region" with nothing before it saying which.
+    if exception:
+        # "... except to subprocessors that operate within that region" keeps the limit; anything else undoes it.
+        if re.search(r"\bwithin (?:that|the same|the selected|the chosen|this|your) (?:region|location|country)\b", tail, I):
+            pass
+        elif UNBOUNDED_REGION.search(tail):
+            found = {"GLOBAL"}
+        elif _regions(tail):
+            found |= _regions(tail)
+        else:
+            return "AMBIGUOUS"
+    return "GLOBAL" if "GLOBAL" in found else ",".join(sorted(found))
+
+
+# Secondary use: what the provider does with customer content beyond providing the service. Training is its own topic.
+USE_VERB = re.compile(r"(?<!own )(?<!the )(?<!fair )(?<!acceptable )\b(?:use[sd]?|using|process(?:es|ed)?|analy[sz](?:e|es|ed|ing)|"
+                      r"min(?:e|es|ed|ing)|exploit\w*|leverag\w*|moneti[sz]\w*|repurpos\w*)\b", I)
+OTHER_SUBJECT = re.compile(r"\b(?:them|they|subprocessors?|sub-processors?|service providers?|vendors?|partners?|affiliates?|"
+                           r"advertisers?|third[- ]part(?:y|ies))\b", I)
+ADVERTISING_PURPOSE = re.compile(r"\b(?:advertis\w*|ads|marketing|market (?:products|our|to)|profil\w*|targeted|personali[sz]ed (?:ads|offers)|"
+                                 r"promot\w*|sell\w* to)\b", I)
+IMPROVEMENT_PURPOSE = re.compile(r"\b(?:improv\w*|develop\w*|research\w*|analytics|statistic\w*|benchmark\w*|new (?:products|features|services)|"
+                                 r"insights?|enhanc\w*|evaluat\w*|innovat\w*)\b", I)
+SERVICE_PURPOSE = re.compile(r"\b(?:provid\w*|deliver\w*|perform\w*|operat\w*|run(?:ning)? (?:the|our|your)|maintain\w*|support\w*|"
+                             r"the work|your instructions|on your behalf|as instructed|services? (?:you|ordered|requested)|"
+                             r"functions? (?:a user|you|users?) requests?|respond\w* to (?:you|your))\b", I)
+AGGREGATE = re.compile(r"\b(?:aggregat\w*|de-?identified|anonymi[sz]\w*|pseudonymi[sz]\w*|statistical)\b", I)
+CONSENT = re.compile(r"\b(?:with|without) (?:your |the customer's |customer's |their )?(?:prior |express |explicit |written )?"
+                     r"(?:consent|permission|authori[sz]ation|agreement)\b|\bopt[- ]?in\b"
+                     r"|\b(?:explicit(?:ly)?|expressly|first) (?:consents?|agrees?|opts? in)\b|\bagrees? (?:in writing )?to (?:such|this|that) use\b", I)
+# "only to provide", "solely for", "for the sole purpose of"; not "only in the region you select" or "only through a bastion".
+EXCLUSIVE = re.compile(r"\b(?:only|solely|exclusively|strictly)\s+(?:to|for|in order to|as needed to|as necessary to)\b|\bsole purpose\b", I)
+ANY_OTHER_PURPOSE = re.compile(r"\b(?:any|no|other|unrelated|additional|secondary)\s+(?:other\s+)?(?:purposes?|reasons?|uses?)\b"
+                               r"|\bpurposes? (?:unrelated|other than)\b", I)
+
+
+def _secondary_use(clause, sentence, _recent=()):
+    use = USE_VERB.search(clause)
+    if not use or not CONTENT.search(clause):
+        return None
+    if OTHER_SUBJECT.search(clause[:use.start()]):
+        return None   # What subprocessors or partners may do is read as sharing, not as the provider's own use.
+    if TRAINING_TOPIC.search(clause) or TRAINING_SETTING.search(clause):
+        return None   # Training is read by its own topic.
+    if NON_CONTENT.search(clause) and not CONTENT.search(clause.replace(NON_CONTENT.search(clause).group(0), "")):
+        return None
+    purpose = clause[use.end():]
+    negated = bool(NEGATION.search(clause))
+    if negated and HEDGED_NEGATION.search(clause):
+        return "AMBIGUOUS"
+    if negated:
+        exception = re.search(r"\b(?:except|unless|other than|apart from|beyond)\b", clause, I)
+        if exception:
+            tail = clause[exception.end():]
+            if CONSENT.search(tail):
+                return "WITH_CONSENT"
+            if ADVERTISING_PURPOSE.search(tail):
+                return "ADVERTISING"
+            if IMPROVEMENT_PURPOSE.search(tail):
+                return "AGGREGATED" if AGGREGATE.search(tail) else "PERMITTED"
+            if SERVICE_PURPOSE.search(tail):
+                return "NONE"
+            return "AMBIGUOUS"
+        if CONSENT.search(clause):
+            return "WITH_CONSENT"   # "We won't use it for anything else without your consent."
+        if ANY_OTHER_PURPOSE.search(purpose):
+            return "NONE"
+        return None   # "We do not use your content for advertising" rules one use out and says nothing about the rest.
+    if CONSENT.search(clause):
+        return "WITH_CONSENT"
+    if EXCLUSIVE.search(purpose) or (EXCLUSIVE.search(clause) and re.search(r"\b(?:only|solely|exclusively)\b", clause[:use.start()], I)):
+        if ADVERTISING_PURPOSE.search(purpose):
+            return "ADVERTISING"
+        if IMPROVEMENT_PURPOSE.search(purpose):
+            return "AGGREGATED" if AGGREGATE.search(purpose) else "PERMITTED"
+        if SERVICE_PURPOSE.search(purpose):
+            return "NONE"
+        return "AMBIGUOUS"
+    if ADVERTISING_PURPOSE.search(purpose):
+        return "ADVERTISING"
+    if IMPROVEMENT_PURPOSE.search(purpose):
+        return "AGGREGATED" if AGGREGATE.search(clause) else "PERMITTED"
+    return None   # Using content to provide the service, without "only", is not a commitment either way.
+
+
+# Deletion on request: whether the customer can have content deleted, and whether the provider confirms it.
+DELETE_VERB = re.compile(r"\b(?:delet\w*|eras(?:e|es|ed|ing|ure)|remov(?:e|es|ed|ing|al)|purg\w*|destroy\w*|destruction|wip(?:e|es|ed|ing))\b", I)
+DELETE_TRIGGER = re.compile(
+    r"\b(?:on|upon|at) (?:your |the customer's |customer's |our |written |a |any )?(?:written )?(?:request|instruction)s?\b"
+    r"|\brequests? (?:to|for|that)\b|\b(?:deletion|erasure|removal) requests?\b|\bask(?:s|ed)? (?:us|you) to\b|\binstruct\w*\b"
+    r"|\bterminat\w*\b|\bclos(?:e|es|ing|ure)\b|\bcancel\w*\b|\bat any time\b|\bwhen you (?:delete|remove|close)\b"
+    r"|\b(?:you|customers?|users?|admins?|administrators?|owners?)(?: \w+)? (?:can|may|are able to|is able to)\b",
+    I,
+)
+DELETION_CONFIRMED = re.compile(r"\bcertif\w*|\bconfirm\w* (?:\w+ ){0,3}?(?:completion|deletion|erasure|removal|destruction|in writing|"
+                                r"when|once|that|it)\b|\bwritten confirmation\b|\bproof of (?:deletion|erasure|destruction)\b"
+                                r"|\battest\w* (?:to )?(?:the )?(?:deletion|erasure|destruction)\b", I)
+DELETION_REFUSED = re.compile(r"\b(?:not|never|cannot|can't|unable to|no way to|no obligation to)\b(?:\s+\w+){0,3}?\s+"
+                              r"(?:delet|eras|remov|purg|destroy)\w*", I)
+LEGAL_HOLD = re.compile(r"\b(?:law|legal|legally|regulat\w*|comply|compliance|court|statutory|tax)\b", I)
+
+
+def _deletion(clause, sentence, recent=()):
+    deletes = DELETE_VERB.search(clause)
+    # "... and we will confirm when it is done" right after a sentence about deleting content.
+    context = (deletes and DATA_NOUN.search(sentence)) or any(
+        DELETE_VERB.search(previous) and DATA_NOUN.search(previous) for previous in recent[-3:])
+    if DELETION_CONFIRMED.search(clause) and context and not NEGATION.search(clause):
+        return "VERIFIED"
+    if not deletes or not DATA_NOUN.search(sentence):
+        return None
+    if NON_CONTENT.search(clause) and not CONTENT.search(clause.replace(NON_CONTENT.search(clause).group(0), "")):
+        return None
+    if HEDGED_NEGATION.search(clause):
+        return "AMBIGUOUS"
+    if DELETION_REFUSED.search(clause):
+        return "NOT_COMMITTED"
+    if not DELETE_TRIGGER.search(clause):
+        return None   # Deletion at the end of a retention period is read as retention.
+    exception = re.search(r"\b(?:except|unless|other than|save)\b", clause, I)
+    if exception and not LEGAL_HOLD.search(clause[exception.end():]):
+        return "AMBIGUOUS"
+    return "UNVERIFIED"
+
+
+# Opt-out scope: whether turning off a use of content applies to the whole account or one person, chat or device.
+OPT_OUT_CUE = re.compile(r"\bopt(?:s|ed|ing)?[- ]?out\b|\bturn(?:s|ed|ing)? (?:it |this |that )?off\b|\bswitch(?:es|ed|ing)? (?:it |this )?off\b"
+                         r"|\bdisabl\w*|\bobject(?:s|ed|ing)? to\b|\bwithdraw\w* (?:your )?consent\b", I)
+OPT_OUT_SUBJECT = re.compile(r"\bmodel (?:improvement|training)\b|\bimprov\w* (?:our |the )?(?:ai |models?|algorithms?)"
+                             r"|\buse of (?:your |customer )?(?:content|data|conversations|prompts|inputs)\b"
+                             r"|\b(?:content|data|conversations|prompts|inputs) (?:being |to be )?(?:used|use)\b|\bdata (?:sharing|use)\b"
+                             r"|\bhuman review\b|\bsecondary use\b", I)
+OPT_OUT_ACCOUNT = re.compile(
+    r"\b(?:for|across|throughout|on behalf of)\s+(?:your |the |an |their |all )?(?:entire |whole |all of (?:your |the )?)?"
+    r"(?:organi[sz]ation|workspace|tenant|company|account|team|enterprise|domain)\b"
+    r"|\b(?:organi[sz]ation|workspace|account|tenant|org|company)[- ](?:wide|level)\b|\ball (?:users|members|seats|employees)\b"
+    r"|\b(?:admins?|administrators?|owners?)\b[^.;]{0,30}\b(?:can|may|are able to)\b",
+    I,
+)
+OPT_OUT_PER_USER = re.compile(
+    r"\beach (?:user|member|individual|person|conversation|chat|device|browser|session)\b|\bindividual(?:ly| users?| basis| conversations?)\b"
+    r"|\bper[- ](?:user|conversation|chat|device|browser|session)\b|\bon a per\b|\bfor (?:that|this|a single|one) (?:conversation|chat|user|device)\b",
+    I,
+)
+NO_OPT_OUT = re.compile(r"\b(?:cannot|can't|can not|unable to|not (?:possible|able) to|no (?:way|option|ability|means) to)\s+(?:\w+\s+)?opt[- ]?out\b"
+                        r"|\bopt[- ]?out (?:is |option is )?not (?:available|possible|offered|supported)\b|\bno opt[- ]?out\b", I)
+
+
+def _opt_out(clause, sentence, _recent=()):
+    def about_content(text):
+        return bool(OPT_OUT_SUBJECT.search(text) or TRAINING_TOPIC.search(text) or TRAINING_SETTING.search(text))
+    if not (OPT_OUT_CUE.search(clause) and about_content(sentence)):
+        return None
+    if re.search(r"\b(?:analytics|telemetry|marketing|newsletters?|cookies?|notifications?|promotional)\b", clause, I) \
+            and not about_content(clause):
+        return None
+    if NO_OPT_OUT.search(clause):
+        return "NONE"
+    if HEDGED_NEGATION.search(clause):
+        return "AMBIGUOUS"
+    if OPT_OUT_ACCOUNT.search(clause):
+        return "ACCOUNT"
+    if OPT_OUT_PER_USER.search(clause):
+        return "PER_USER"
+    return "AMBIGUOUS"   # An opt-out whose reach isn't stated: per account, per person or per chat?
+
+
 READERS = {"training": _training, "retention": _retention, "sharing": _sharing, "human_review": _human_review}
+# Extended readers also see the sentences just before, for "that region" and "we will confirm when it is done".
+EXTENDED_READERS = {"residency": _residency, "secondary_use": _secondary_use, "deletion": _deletion, "opt_out": _opt_out}
 
 
 def _unreadable_script(line):
@@ -594,23 +883,28 @@ def extract_claims(text):
     for line in text.splitlines():
         line = line.strip()
         if line and _unreadable_script(line):
-            claims.extend(Claim(dimension, None, line, "AMBIGUOUS") for dimension in DIMENSIONS)
+            claims.extend(Claim(dimension, None, line, "AMBIGUOUS") for dimension in ALL_DIMENSIONS)
+    recent = []
     for sentence in sentences(text):
         found = {}
         plain_sentence = sentence.translate(PLAIN)
         for clause in _clauses(plain_sentence):
-            for dimension, read in READERS.items():
-                value = read(clause, plain_sentence)
+            readings = [(dimension, read(clause, plain_sentence)) for dimension, read in READERS.items()]
+            readings += [(dimension, read(clause, plain_sentence, recent)) for dimension, read in EXTENDED_READERS.items()]
+            for dimension, value in readings:
                 if value is None or value == "NEUTRAL":
                     continue
                 previous = found.get(dimension)
-                if previous is None or previous == "AMBIGUOUS" or (value != "AMBIGUOUS" and worse(dimension, value, previous)):
+                if previous is None or previous == "AMBIGUOUS":
                     found[dimension] = value
+                elif value != "AMBIGUOUS":
+                    found[dimension] = combine(dimension, previous, value)
         for dimension, value in found.items():
             if value == "AMBIGUOUS":
                 claims.append(Claim(dimension, None, sentence, "AMBIGUOUS"))
             else:
                 claims.append(Claim(dimension, value, sentence, "RESOLVED"))
+        recent = (recent + [plain_sentence])[-3:]
     return claims
 
 
@@ -624,30 +918,91 @@ def worse(dimension, left, right):
     return rank(dimension, left) > rank(dimension, right)
 
 
+def combine(dimension, left, right):
+    """The reading of two statements on one topic taken together."""
+    if left is None:
+        return right
+    if right is None:
+        return left
+    if dimension == "residency":
+        # Every place named is a place the data may be; "anywhere" covers them all.
+        places = set(left.split(",")) | set(right.split(","))
+        return "GLOBAL" if "GLOBAL" in places else ",".join(sorted(places))
+    if dimension in PRECEDENCE:
+        order = PRECEDENCE[dimension]
+        return left if order.index(left) <= order.index(right) else right
+    return right if worse(dimension, right, left) else left
+
+
+def _contributes(dimension, claim_value, value):
+    if dimension == "residency":
+        return value != "GLOBAL" or "GLOBAL" in claim_value.split(",")
+    return claim_value == value
+
+
 def summarize(claims):
-    """Reduce claims to one worst-case state per dimension."""
+    """Reduce claims to one state per dimension: the worst case, or for commitments, what they add up to."""
     states = {}
-    for dimension in DIMENSIONS:
+    for dimension in ALL_DIMENSIONS:
         resolved = [claim for claim in claims if claim.dimension == dimension and claim.status == "RESOLVED"]
         ambiguous = tuple(claim.quote for claim in claims if claim.dimension == dimension and claim.status == "AMBIGUOUS")
         value = None
         for claim in resolved:
-            if value is None or worse(dimension, claim.value, value):
-                value = claim.value
-        quotes = tuple(dict.fromkeys(claim.quote for claim in resolved if claim.value == value))
+            value = combine(dimension, value, claim.value)
+        quotes = tuple(dict.fromkeys(claim.quote for claim in resolved if _contributes(dimension, claim.value, value)))
         ambiguous = tuple(dict.fromkeys(ambiguous))
         status = "AMBIGUOUS" if ambiguous else "RESOLVED" if resolved else "MISSING"
         states[dimension] = DimensionState(dimension, status, value, quotes, ambiguous)
     return states
 
 
-def claims_digest(states):
-    """Fingerprint of what the policy means, independent of its wording."""
+def enforced(confidential):
+    """Extended topics the rule's confidential requirements name. Only these are enforced or part of the meaning."""
+    return tuple(name for name in EXTENDED_DIMENSIONS if (confidential or {}).get(name) is not None)
+
+
+def claims_digest(states, include=()):
+    """Fingerprint of what the policy means, independent of its wording.
+
+    Covers the four original topics, plus the extended topics in `include` (those the current rule enforces).
+    Without extended requirements the fingerprint is exactly what it was before they existed."""
     # Which sentences are unclear is part of the meaning: an approval of one unclear sentence must not cover another.
     # States without unclear wording keep exactly the fingerprint they had before.
     canonical = {name: [state.status, state.value] + ([sorted(state.ambiguous)] if state.ambiguous else [])
-                 for name, state in sorted(states.items())}
+                 for name, state in sorted(states.items()) if name in DIMENSIONS or name in include}
     return hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
+
+
+def digest_variants(states):
+    """The fingerprint of these states under every choice of enforced extended topics (16 at most).
+
+    A reviewer's withdrawal sticks to a meaning even when the rule's extended requirements changed since."""
+    variants = set()
+    for mask in range(1 << len(EXTENDED_DIMENSIONS)):
+        include = tuple(name for index, name in enumerate(EXTENDED_DIMENSIONS) if mask >> index & 1)
+        variants.add(claims_digest(states, include))
+    return variants
+
+
+def satisfies(dimension, value, requirement):
+    """Whether one resolved reading meets the rule's requirement for its topic."""
+    if dimension == "retention":
+        return rank(dimension, value) <= float(requirement)
+    if dimension == "residency":
+        return set(value.split(",")) <= set(requirement)
+    return value in requirement
+
+
+EXTENDED_TEXT = {
+    "secondary_use": {"NONE": "used only to provide the service", "WITH_CONSENT": "other uses only with consent",
+                      "AGGREGATED": "only aggregated or de-identified data used for other purposes",
+                      "PERMITTED": "may be used for other purposes, such as product improvement",
+                      "ADVERTISING": "may be used for advertising or marketing"},
+    "deletion": {"VERIFIED": "deleted on request, with confirmation", "UNVERIFIED": "deleted on request, without confirmation",
+                 "NOT_COMMITTED": "no commitment to delete"},
+    "opt_out": {"ACCOUNT": "opt-out covers the whole account", "PER_USER": "opt-out per user, chat or device",
+                "NONE": "no opt-out offered"},
+}
 
 
 def describe(dimension, value):
@@ -655,6 +1010,13 @@ def describe(dimension, value):
         return "not stated"
     if dimension == "retention":
         return "kept indefinitely" if value == "INDEFINITE" else "not retained" if value == "0" else f"up to {value} days"
+    if dimension == "residency":
+        if value == "GLOBAL":
+            return "may be stored or processed in any country"
+        places = [REGIONS.get(code, code) for code in value.split(",")]
+        return "stored and processed only in " + (" or ".join(places) if len(places) <= 2 else ", ".join(places[:-1]) + " or " + places[-1])
+    if dimension in EXTENDED_TEXT:
+        return EXTENDED_TEXT[dimension].get(value, value)
     return {
         "PROHIBITED": "never used for training", "OPT_IN": "only with opt-in consent", "OPT_OUT": "used unless you opt out",
         "PERMITTED": "may be used for training", "NONE": "not shared" if dimension == "sharing" else "no human access",

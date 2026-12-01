@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import os
 import re
 import socket
 import ssl
@@ -9,6 +10,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 from bs4 import BeautifulSoup, NavigableString
 
+from . import public_suffix
 from .monitor import LIMIT, USER_AGENT, normalize
 
 
@@ -43,8 +45,30 @@ SHARED_SUFFIXES = {
 }
 
 
+# Multi-tenant hosts the Public Suffix List doesn't list (as of the vendored copy); used with the list.
+EXTRA_SHARED_SUFFIXES = {
+    "amazonaws.com", "atlassian.net", "glitch.me", "neocities.org", "run.app", "sharepoint.com", "squarespace.com",
+    "statuspage.io", "substack.com", "tumblr.com", "wordpress.com",
+}
+
+
+def use_suffix_list():
+    """E1 (proposed, awaiting approval): PRIVORA_PUBLIC_SUFFIX_LIST=1 decides shared hosts from the vendored Public
+    Suffix List plus EXTRA_SHARED_SUFFIXES instead of the hand-made SHARED_SUFFIXES. Off by default."""
+    return os.environ.get("PRIVORA_PUBLIC_SUFFIX_LIST", "").strip() == "1"
+
+
+def shared_suffix(name):
+    """Whether a name is itself shared by unrelated owners (co.uk, github.io), so it is never one company's scope."""
+    if not use_suffix_list():
+        return name in SHARED_SUFFIXES
+    return name in EXTRA_SHARED_SUFFIXES or public_suffix.vendored().is_suffix(name)
+
+
 def registrable_domain(host):
     """The company-level domain of a host: docs.cloud.google.com -> google.com, www.bbc.co.uk -> bbc.co.uk."""
+    if use_suffix_list():
+        return _registrable_from_list(host)
     labels = host.lower().rstrip(".").split(".")
     if len(labels) < 2:
         raise FetchError("URL_NOT_ALLOWLISTED")
@@ -61,6 +85,26 @@ def registrable_domain(host):
     return ".".join(labels[-keep:])
 
 
+def _registrable_from_list(host):
+    labels = host.lower().rstrip(".").split(".")
+    if len(labels) < 2 or not all(labels):
+        raise FetchError("URL_NOT_ALLOWLISTED")
+    suffixes = public_suffix.vendored()
+    # A hosting company's own site (github.io, www.wordpress.com) is a site of its own; SiteScope then limits it to
+    # that exact host. A registry suffix (co.uk) belongs to nobody.
+    bare = ".".join(labels[1:]) if labels[0] == "www" else ".".join(labels)
+    if bare in EXTRA_SHARED_SUFFIXES or ("." in bare and suffixes.section(bare) == "PRIVATE"):
+        return bare
+    suffix, _ = suffixes.suffix(".".join(labels))
+    size = suffix.count(".") + 1
+    for extra in EXTRA_SHARED_SUFFIXES:     # bucket.substack.com: the supplement can only lengthen the suffix
+        if ".".join(labels).endswith("." + extra):
+            size = max(size, extra.count(".") + 1)
+    if len(labels) < size + 1:
+        raise FetchError("URL_NOT_ALLOWLISTED")
+    return ".".join(labels[-(size + 1):])
+
+
 class SiteScope:
     """Allow a registrable domain and its subdomains, e.g. openai.com and developers.openai.com."""
 
@@ -71,7 +115,7 @@ class SiteScope:
     def __contains__(self, host):
         host = str(host).lower()
         # A shared hosting domain covers only itself: its subdomains belong to other customers.
-        return any(host in (domain, "www." + domain) if domain in SHARED_SUFFIXES
+        return any(host in (domain, "www." + domain) if shared_suffix(domain)
                    else host == domain or host.endswith("." + domain) for domain in self.domains)
 
     def __repr__(self):

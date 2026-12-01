@@ -13,14 +13,18 @@ def reinterpret(db):
     """Recompute claims for stored versions after the reader improves. The text itself is unchanged."""
     from sqlalchemy import delete, select
 
-    from .claims import claims_digest, extract_claims, summarize
-    from .db import Version
-    from .models import PolicyClaim
+    from .claims import claims_digest, enforced, extract_claims, summarize
+    from .db import Rule, Version
+    from .models import PolicyClaim, RuleVersion
 
+    # The fingerprint covers the extended topics the current rule enforces, as record_observation does.
+    rule = db.scalar(select(Rule).limit(1))
+    current = db.get(RuleVersion, (rule.id, rule.current_version)) if rule and rule.current_version else None
+    include = enforced(current.requirements.get("CONFIDENTIAL")) if current else ()
     total = differs = 0
     for version in db.scalars(select(Version)):
         claims = extract_claims(version.content)
-        digest = claims_digest(summarize(claims))
+        digest = claims_digest(summarize(claims), include)
         total += 1
         if digest != version.claims_digest:
             differs += 1

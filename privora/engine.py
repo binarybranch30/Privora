@@ -1,7 +1,7 @@
 from dataclasses import asdict, dataclass, field
 from typing import Literal
 
-from .claims import DIMENSIONS, LABELS, describe, rank
+from .claims import ALL_DIMENSIONS, LABELS, REGIONS, describe, satisfies
 
 
 @dataclass(frozen=True)
@@ -46,7 +46,12 @@ def evaluate(classification, service, rule):
 FAIL_REASON = {
     "training": "TRAINING_ALLOWED", "retention": "RETENTION_EXCEEDS_LIMIT",
     "sharing": "SHARING_EXCEEDS_LIMIT", "human_review": "HUMAN_REVIEW_ALLOWED",
+    "residency": "RESIDENCY_OUTSIDE_ALLOWED_REGIONS", "secondary_use": "SECONDARY_USE_ALLOWED",
+    "deletion": "DELETION_COMMITMENT_MISSING", "opt_out": "OPT_OUT_TOO_NARROW",
 }
+# Where each topic's requirement sits in a rule version's CONFIDENTIAL map. Extended topics are checked only when present.
+REQUIREMENT_KEYS = {"training": "training", "retention": "retention_max_days", "sharing": "sharing", "human_review": "human_review",
+                    "residency": "residency", "secondary_use": "secondary_use", "deletion": "deletion", "opt_out": "opt_out"}
 
 
 @dataclass(frozen=True)
@@ -72,6 +77,8 @@ class TransferDecision:
 def expected_text(dimension, requirement):
     if dimension == "retention":
         return f"at most {requirement} days"
+    if dimension == "residency":
+        return "only in " + ", ".join(REGIONS.get(code, code) for code in requirement)
     return " or ".join(describe(dimension, value) for value in requirement)
 
 
@@ -82,9 +89,7 @@ def check_dimension(dimension, state, requirement):
     observed = describe(dimension, state.value) if state else "not stated"
     quotes = tuple(state.quotes) if state else ()
     if state and state.value is not None:
-        allowed = (rank(dimension, state.value) <= float(requirement) if dimension == "retention"
-                   else state.value in requirement)
-        if not allowed:
+        if not satisfies(dimension, state.value, requirement):
             return Step(dimension, label, "FAIL", expected, observed, quotes)
     if state and state.status == "AMBIGUOUS":
         return Step(dimension, label, "AMBIGUOUS", expected, "unclear wording", tuple(state.ambiguous))
@@ -94,9 +99,8 @@ def check_dimension(dimension, state, requirement):
 
 
 def requirement_steps(states, confidential):
-    keys = {"training": "training", "retention": "retention_max_days", "sharing": "sharing", "human_review": "human_review"}
-    return [check_dimension(name, states.get(name), confidential[keys[name]])
-            for name in DIMENSIONS if keys[name] in confidential]
+    return [check_dimension(name, states.get(name), confidential[REQUIREMENT_KEYS[name]])
+            for name in ALL_DIMENSIONS if confidential.get(REQUIREMENT_KEYS[name]) is not None]
 
 
 def requirements_met(states, confidential):

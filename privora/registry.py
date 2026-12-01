@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 
+from .claims import EXTENDED_DIMENSIONS, REGIONS
 from .db import Rule, Service
 from .processors import PROCESSORS as _PROCESSOR_FUNCTIONS
 from .live_models import LiveIdentity, LiveResource, LiveSource
@@ -25,6 +26,11 @@ DIMENSION_VALUES = {
     "training": {"PROHIBITED", "OPT_IN", "OPT_OUT", "PERMITTED"},
     "sharing": {"NONE", "SERVICE_PROVIDERS_ONLY", "PARTNERS", "SALE"},
     "human_review": {"NONE", "ABUSE_ONLY", "PERMITTED"},
+    # Extended topics (proposed, awaiting approval; off unless workspace.extended_dimensions = true).
+    "residency": set(REGIONS),
+    "secondary_use": {"NONE", "WITH_CONSENT", "AGGREGATED", "PERMITTED", "ADVERTISING"},
+    "deletion": {"VERIFIED", "UNVERIFIED", "NOT_COMMITTED"},
+    "opt_out": {"ACCOUNT", "PER_USER", "NONE"},
 }
 # Every processor the receiving services offer (privora/processors.py is the single list).
 PROCESSORS = frozenset(_PROCESSOR_FUNCTIONS)
@@ -40,6 +46,15 @@ class WorkspaceInfo(BaseModel):
     check_seconds: int = Field(900, ge=2, le=86_400)
     stale_seconds: int = Field(3600, ge=30, le=604_800)
     task_ttl_minutes: int = Field(240, ge=1, le=10_080)
+    # Proposed, awaiting approval: allow rule versions to set requirements on residency, secondary use,
+    # deletion and opt-out scope. Off by default; with it off such a rule is refused and nothing changes.
+    extended_dimensions: bool = False
+    # Proposed, awaiting approval: move held confidential work to a workflow's pre-approved alternative
+    # provider when the rule allows that provider now. Off by default: held work only waits.
+    reroute: bool = False
+    # Proposed, awaiting approval: let a reviewer ask Claude for a suggested reading of unclear wording. Needs
+    # ANTHROPIC_API_KEY and the anthropic package too. Suggestions are shown only; no decision reads them.
+    reading_suggestions: bool = False
 
 
 class ConfidentialRequirements(BaseModel):
@@ -47,14 +62,32 @@ class ConfidentialRequirements(BaseModel):
     retention_max_days: int = Field(ge=0)
     sharing: list[str]
     human_review: list[str]
+    # Extended topics: absent means not enforced. A list names the readings that meet the rule.
+    residency: list[str] | None = None
+    secondary_use: list[str] | None = None
+    deletion: list[str] | None = None
+    opt_out: list[str] | None = None
 
     @model_validator(mode="after")
     def known_values(self):
-        for name in ("training", "sharing", "human_review"):
-            unknown = set(getattr(self, name)) - DIMENSION_VALUES[name]
+        for name in ("training", "sharing", "human_review", *EXTENDED_DIMENSIONS):
+            values = getattr(self, name)
+            if values is None:
+                continue
+            if not values:
+                raise ValueError(f"{name} needs at least one accepted value, or leave it out to not enforce it")
+            unknown = set(values) - DIMENSION_VALUES[name]
             if unknown:
                 raise ValueError(f"Unknown {name} values: {sorted(unknown)}")
         return self
+
+    def extended(self):
+        return [name for name in EXTENDED_DIMENSIONS if getattr(self, name) is not None]
+
+    def as_requirements(self):
+        """The CONFIDENTIAL map stored in a rule version. Topics that aren't enforced are left out, so a rule
+        without extended requirements is stored exactly as before they existed."""
+        return self.model_dump(exclude_none=True)
 
 
 class RuleConfig(BaseModel):
@@ -65,7 +98,7 @@ class RuleConfig(BaseModel):
     public_allowed: bool = True
 
     def requirements(self):
-        return {"CONFIDENTIAL": self.confidential.model_dump(), "PUBLIC": {"allow": self.public_allowed}}
+        return {"CONFIDENTIAL": self.confidential.as_requirements(), "PUBLIC": {"allow": self.public_allowed}}
 
 
 class SourceConfig(BaseModel):
@@ -123,6 +156,10 @@ class WorkflowConfig(BaseModel):
     operation: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     processor: str
     resources: list[str] = Field(min_length=1)
+    # Other providers, in order of preference, that may take this workflow's held confidential work
+    # (used only with workspace.reroute = true). Listing one here is the approval; each is still checked
+    # by the engine at the time, exactly like the workflow's own provider.
+    alternatives: list[str] = Field(default=[], max_length=5)
 
 
 class Registry(BaseModel):
@@ -136,6 +173,9 @@ class Registry(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
+        if self.rule.confidential.extended() and not self.workspace.extended_dimensions:
+            raise ValueError(f"The rule sets requirements on {', '.join(self.rule.confidential.extended())}, which need "
+                             "workspace.extended_dimensions = true (proposed, awaiting approval)")
         ids = [item.id for group in (self.sources, self.providers) for item in group]
         if len(ids) != len(set(ids)):
             raise ValueError("Source and provider IDs must be unique")
@@ -154,10 +194,21 @@ class Registry(BaseModel):
             missing = [item for item in workflow.resources if item not in resources]
             if missing:
                 raise ValueError(f"Workflow {workflow.id} references unknown resources {missing}")
+            if len(set(workflow.alternatives)) != len(workflow.alternatives) or workflow.provider in workflow.alternatives:
+                raise ValueError(f"Workflow {workflow.id} lists an alternative twice, or its own provider")
+            for alternative in workflow.alternatives:
+                if alternative not in providers:
+                    raise ValueError(f"Workflow {workflow.id} lists unknown alternative provider {alternative}")
+                if workflow.processor not in providers[alternative].processors:
+                    raise ValueError(f"Alternative provider {alternative} does not offer {workflow.processor} "
+                                     f"for workflow {workflow.id}")
         return self
 
     def provider(self, provider_id):
         return next((item for item in self.providers if item.id == provider_id), None)
+
+    def workflow(self, workflow_id):
+        return next((item for item in self.workflows if item.id == workflow_id), None)
 
     def source(self, source_id):
         return next((item for item in self.sources if item.id == source_id), None)
