@@ -14,6 +14,7 @@ PASSCODE = "judge-passcode-for-tests"
 def site(tmp_path, monkeypatch):
     monkeypatch.setenv("POLICY_SITE_DB", str(tmp_path / "site.db"))
     monkeypatch.setenv("POLICY_SITE_PASSCODE", PASSCODE)
+    monkeypatch.setenv("POLICY_SITE_JUDGE_SESSIONS", "0")  # the plain editor; judge sessions: test_policy_site_ops.py
     module = importlib.reload(importlib.import_module("policy_site.app"))
     module.init()
     return module

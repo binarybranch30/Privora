@@ -176,6 +176,12 @@ def main(argv=None):
         "LIVE_ACTOR_TOKENS": f"secrets/{workspace}-actors.env",
         "LIVE_POLICY_HOSTS": hosts,
         "LIVE_POLICY_FIXTURE_CA": args.fixture_ca or existing.get("LIVE_POLICY_FIXTURE_CA", ""),
+        # Approved 2026-12-02 (docs/ARCHITECTURE_DECISIONS.md). On for every workspace; set a line to "off" to opt out.
+        "LIVE_EVENT_HUB": existing.get("LIVE_EVENT_HUB") or "on",
+        "LIVE_AUTOMATION_TOKENS": existing.get("LIVE_AUTOMATION_TOKENS") or "on",
+        "LIVE_NOTICES": existing.get("LIVE_NOTICES") or "on",
+        # Lets an ElevenLabs agent call the read-only "Ask Privora" tools; give the agent this value as its header.
+        "LIVE_VOICE_AGENT_TOKEN": existing.get("LIVE_VOICE_AGENT_TOKEN") or secrets.token_urlsafe(32),
     }
     for key, value in existing.items():
         values.setdefault(key, value or "")

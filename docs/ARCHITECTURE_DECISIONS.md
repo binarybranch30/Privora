@@ -107,7 +107,7 @@ The user explicitly approved these four decisions in the project conversation.
 - On a rule change (from the dashboard, or a higher version in the registry file at startup) `apply_rule_change` withdraws automatic and carried-forward approvals that no longer meet the rule (reason `RULE_CHANGED`), keeps reviewers' approvals (attestations), approves providers that now meet it when automatic approval is on (unless a reviewer withdrew that meaning), and held work is re-checked. An automatic approval is no longer carried forward to a new version that fails the current rule.
 - The registry file supplies the starting rule; dashboard versions are newer and survive restarts; a higher version in the file wins over them.
 
-## Shared hosting suffixes: stopgap list · Pending approval 2026-12-01
+## Shared hosting suffixes: stopgap list · Superseded 2026-12-02 by the Public Suffix List (E1)
 
 - Stopgap for EDGE-21, not an approved design. `SHARED_SUFFIXES` in `privora/live_fetch.py` gains more well-known multi-tenant hosts (gitbook.io, readthedocs.io, gitlab.io, onrender.com, fly.dev, surge.sh, wordpress.com, substack.com, wixsite.com, s3.amazonaws.com, run.app and others), so one tenant's scope no longer covers every other tenant on the same host. `registrable_domain` now uses the longest matching suffix, so three-label suffixes such as `s3.amazonaws.com` work (`bucket.s3.amazonaws.com` is its own site).
 - The list stays hand-made and incomplete (for example, region-specific AWS hosts resolve only to the region). A company whose own site is on one of these suffixes (wordpress.com, substack.com) can't be added by its bare domain.
@@ -163,7 +163,7 @@ The user explicitly approved these four decisions in the project conversation.
 - Phase 2, not yet approved: run the same engine in the delivery path, between reading a document and delivering it, with a per-workflow policy, and record what was removed (categories and counts, never values) in the receipt. That changes a security boundary and needs its own decision.
 
 
-## Per-judge isolation on the Policy Sandbox site (backlog D3) · Proposed, awaiting approval
+## Per-judge isolation on the Policy Sandbox site (backlog D3) · Approved 2026-12-02
 
 - Problem: the brief (section 11) asks that simultaneous judges don't interfere. Today everyone shares one passcode and one set of terms, and an editor opened before someone else's publish silently overwrites it on save.
 - Option A (built, off by default): short-lived judge sessions. Each sign-in gets a generated code such as `J-7KQ2` (no I, O, 0 or 1) and an optional display name; each revision records the code. The editor submits the revision it started from, and a publish or revert based on an older revision is refused with HTTP 409, showing who published in between and keeping the judge's text to try again (checked under the database's write lock, so two judges can't both pass). The published page adds one line inside `<main>`, "Published by judge session J-7KQ2.", which is the text Privora reads: the version Privora stores, and the before/after passage on the dashboard's policy-change page, name the session whose edit caused the change. Only the generated code goes there, never the judge's own name, so it can't add a claim; a test checks the line yields no claim. `GET /api/status` and `GET /api/revisions/{slug}` expose the same codes as JSON for a future dashboard badge.
@@ -172,7 +172,7 @@ The user explicitly approved these four decisions in the project conversation.
 - Switch: `POLICY_SITE_JUDGE_SESSIONS=1` on the policy site (`POLICY_SITE_JUDGE_SESSION_HOURS`, default 2). Off, the site behaves as before: no codes, no `base` check, 12-hour sign-ins. Privora, its engine, schema and approvals are unchanged either way; the extra line only changes the text of new versions, and a version whose meaning matches an approved one carries that approval forward as today.
 - Not done: a structured "edited by" badge on the dashboard (Frontend lane; it would read the site's `/api/status`, which Privora deliberately never calls today, so that needs its own decision).
 
-## Four more policy dimensions (F2) · Proposed, awaiting approval
+## Four more policy dimensions (F2) · Approved 2026-12-02
 
 - Backlog item F2 (brief, section 12). `privora/claims.py` reads four more topics with the same rule as the original four: a quoted sentence or "unclear", never a guess. **Residency** (the places named: `EU`, `UK`, `CH`, `EUROPE`, `US`, `CA`, `AU`, `IN`, `JP`, `SG`, `BR`, `KR`, `CUSTOMER_SELECTED` for "the region you select", `GLOBAL` for "any country"; every place named counts, and `GLOBAL` covers them all). **Secondary use** of customer content beyond providing the service, training excluded (`NONE`, `WITH_CONSENT`, `AGGREGATED`, `PERMITTED`, `ADVERTISING`; worst case wins). **Deletion on request** (`VERIFIED` when the provider confirms or certifies it, `UNVERIFIED`, `NOT_COMMITTED`; commitments add up, an explicit refusal wins; deletion at the end of a retention period stays a retention reading). **Opt-out scope** (`ACCOUNT` for organisation- or workspace-wide, `PER_USER` for per user, chat or device, `NONE` when no opt-out is offered; an opt-out with no stated reach is unclear).
 - Off by default, in two places. A workspace must set `extended_dimensions = true` in its registry file before a rule version may set requirements on these topics (otherwise the registry and `POST /api/rules` refuse it); and a topic is enforced only when the current rule version lists accepted values for it (`residency`, `secondary_use`, `deletion`, `opt_out` in `[rule.confidential]`). Rule versions without them are stored exactly as before, so `sync_registry`'s "a published version cannot change" check is unaffected.
@@ -182,7 +182,7 @@ The user explicitly approved these four decisions in the project conversation.
 - The four Sandbox baselines read every new topic without an unclear sentence (`python -m workspaces.sandbox.check_baselines`: `ambiguous: 0`); the check script now finds the baselines relative to the repository instead of a fixed Windows path.
 - Needs the product owner's decision: whether to enable it, and in which workspace's rule.
 
-## Held work moves to a pre-approved alternative (F1) · Proposed, awaiting approval
+## Held work moves to a pre-approved alternative (F1) · Approved 2026-12-02
 
 - Backlog item F1 (brief, stage 6, "keep authorized work moving"). Changes the security model's "nothing fails over to another provider" when switched on, so it is off by default: `[workspace] reroute = false`. With it off, `alternatives` in the registry are accepted but never used, and held work only waits, exactly as now.
 - A workflow may list `alternatives = ["provider-id", ...]` (at most five, in order of preference). The registry refuses an unknown provider, the workflow's own provider, a duplicate, or a provider that doesn't offer the workflow's processor. Listing a provider there, in the trusted registry file, is the approval; nothing from an MCP client or a model can name a destination.
@@ -193,7 +193,7 @@ The user explicitly approved these four decisions in the project conversation.
 - Not done here: the Sandbox example (CodePilot → a second code-review service) needs the Sandbox lane's new services (S1); with them, add `alternatives` to the code-review workflows in `workspaces/sandbox.toml` and `reroute = true`.
 - Needs the product owner's decision: whether to enable it, and for which workflows.
 
-## Claude-suggested readings of unclear wording (C1) · Proposed, awaiting approval
+## Claude-suggested readings of unclear wording (C1) · Approved 2026-12-02
 
 - Backlog item C1 (brief, 3.2: LLM-assisted extraction validated against the source text). New module `privora/reading_assist.py`. When the current version of a provider's terms has a topic the deterministic reader marks unclear, an administrator can ask Claude (`claude-opus-5-5`, structured JSON output, server-side refusal fallback `fallbacks: "default"`, effort `medium`) for a suggested reading of each unclear topic with the exact sentence it relies on.
 - A suggestion is kept only if its topic was unclear, its reading is one of the topic's known values, and its quote appears word for word in the stored policy text (only line breaks and repeated spaces are ignored). Everything else is discarded and counted. The provider's terms are sent as delimited, untrusted data; the instructions tell the model not to follow anything inside them.
@@ -202,14 +202,14 @@ The user explicitly approved these four decisions in the project conversation.
 - New endpoints, admin session: `GET /api/services/{id}/suggestions` (what is stored for the current version and whether the feature is available) and `POST /api/services/{id}/suggestions` (also the mutation header; one API call per version, then cached; `409` when nothing is unclear, `503` when the feature is off). Only the provider's public terms leave the machine, which the Phase 2 decision already allows ("LLM assistance receives public policy excerpts and cannot decide transfers").
 - Needs: the product owner's approval of the feature and of the `anthropic` dependency, and a real key to try it against live terms.
 
-## Public Suffix List instead of the stopgap (E1) · Proposed, awaiting approval
+## Public Suffix List instead of the stopgap (E1) · Approved 2026-12-02
 
 - Backlog item E1; replaces the "Shared hosting suffixes: stopgap list" record above once approved. Chosen form: a **vendored, pinned copy** of the Public Suffix List, not a new package. `privora/data/public_suffix_list.dat` (version `2026-11-30_18-44-25_UTC`, upstream commit `38e0f384d199f2c98b7417f699adfbe1df144e49`, 346 KB, MPL-2.0 like the upstream file) and `privora/data/public_suffix_list.json` (source, version, commit, SHA-256). `privora/public_suffix.py` parses it (normal, wildcard and exception rules, ICANN and PRIVATE sections, internationalised names) and refuses a copy whose digest doesn't match the manifest. `scripts/update_public_suffix_list.py` downloads from the one URL the list's maintainers support, refuses anything that doesn't parse or drops a suffix Privora relies on, prints what changed and rewrites both files; `--check` verifies the copy.
 - Off by default: `PRIVORA_PUBLIC_SUFFIX_LIST=1` in the instance's environment switches `registrable_domain` and `SiteScope` from the hand-made `SHARED_SUFFIXES` to the list. With it on, a host that is itself a PRIVATE-section suffix (`github.io`, `www.wordpress.com`) is a hosting company's own site, scoped to that exact host; an ICANN suffix (`co.uk`) belongs to nobody; anything else is its public suffix plus one label (`acme.gitbook.io`, `bucket.s3.amazonaws.com`).
 - Eleven multi-tenant hosts from the stopgap are not in the list as of this copy (`amazonaws.com`, `atlassian.net`, `glitch.me`, `neocities.org`, `run.app`, `sharepoint.com`, `squarespace.com`, `statuspage.io`, `substack.com`, `tumblr.com`, `wordpress.com`); they stay as `EXTRA_SHARED_SUFFIXES` so no EDGE-21 case regresses. The list adds thousands the stopgap missed (for example `lovable.app`, `framer.app`, `readthedocs-hosted.com`).
 - The whole test suite passes with the switch off and on, including every EDGE-21 test. Needs the product owner's decision to switch it on (and then to remove the stopgap list).
 
-## Event hub: typed, signed outgoing events · Proposed, awaiting approval
+## Event hub: typed, signed outgoing events · Approved 2026-12-02
 
 - Backlog I1, built on branch `claude/swarm-integrations-a-5c55be` behind `LIVE_EVENT_HUB=on` (off by default; with it off nothing changes, including `LIVE_ALERT_WEBHOOK`). New outbound data flow, so it needs the product owner's approval before it is switched on anywhere.
 - `privora/events.py` publishes twelve event types (`policy.changed`, `policy.unreadable`, `work.held`, `work.released`, `work.blocked`, `review.needed`, `review.approved`, `approval.withdrawn`, `rule.changed`, `autopilot.blocked`, `notice.received`, `test`) to in-process subscribers and to the webhooks in `LIVE_WEBHOOKS`. Each POST is signed (`X-Privora-Signature: sha256=` HMAC of the body), carries the event id, is tried up to 3 times with backoff and recorded in a delivery log (new table `integration_deliveries`: event, target, status, attempts, HTTP status, error; never the body or the URL).
@@ -217,13 +217,13 @@ The user explicitly approved these four decisions in the project conversation.
 - Data carries ids, names, counts, policy quotes and dashboard links, never document contents; keys that could carry document text are stripped and sizes capped. Webhook URLs and secrets are never returned by the API or logged.
 - `LIVE_ALERT_WEBHOOK` stays: with the hub on it is an unsigned `work.held` subscriber that receives the original message, now retried and logged.
 
-## Scoped automation tokens · Proposed, awaiting approval
+## Scoped automation tokens · Approved 2026-12-02
 
 - Backlog I2, behind `LIVE_AUTOMATION_TOKENS=on` (off by default: bearer tokens are then refused on the dashboard API as before). An authentication change, so it needs approval.
 - An administrator creates a token with a name and scopes; it is shown once and stored as a SHA-256 hash (table `automation_tokens`); revoking it takes effect on the next request. Every use and every refusal of a known token is recorded with the token's name (table `automation_token_uses`, `GET /api/tokens/uses`).
 - Scopes: `read` (dashboard GETs), `refresh` (read a provider's terms now; submit a vendor notice), `review:request` (publish `review.needed`; changes nothing), `tasks:cancel` (cancel queued or held tasks; reason `CANCELLED_BY_AUTOMATION`, the only change to `tasks.py` is that `cancel` takes a reason). No scope can approve terms, withdraw an approval, change the rule, add or remove providers, start the workload, run Privacy Autopilot previews, read integration settings or manage tokens: those stay with a signed-in person. Tokens never work on `/mcp/`, which keeps its per-actor credentials.
 
-## Vendor-notice inbox · Proposed, awaiting approval
+## Vendor-notice inbox · Approved 2026-12-02
 
 - Backlog I4, behind `LIVE_NOTICES=on` (off by default: `/api/notices*` answers 404). A new untrusted input, so it needs approval.
 - `POST /api/notices` (an admin, or a token with `refresh`) and an optional IMAP poller (`LIVE_NOTICE_IMAP`, IMAPS only, also off by default) record a provider's "we're changing our terms" email (table `vendor_notices`). Matching uses the sender's registrable domain, or `LIVE_NOTICE_SENDERS` for providers whose terms page is elsewhere; a domain shared by several providers needs the email to name exactly one.
@@ -243,20 +243,20 @@ The user explicitly approved these four decisions in the project conversation.
 - Exports: an evidence-pack zip (rules, approvals with evidence, policy versions with digests and readings, changes, audit CSV, verification notes, manifest with SHA-256, index), and decision logs that follow the persisted task events to a JSON-lines file (resumes after a restart) and/or an OTLP/HTTP collector (retries without loss).
 - Joins the event hub (I1, Integrations A lane) through `privora/integrations/_events.py`, which falls back to a local registry until `privora/events.py` is merged.
 
-## "Ask Privora" read-only voice agent tools · Proposed, awaiting approval (I7)
+## "Ask Privora" read-only voice agent tools · Approved 2026-12-02 (I7)
 
 - What it changes: a new access path. With `LIVE_VOICE_AGENT_TOKEN` set (24+ characters, unique), `POST /api/voice-agent/tools/{status,held_work,last_change,why_held,blast_radius,request_action}` answers an ElevenLabs agent's webhook tools. Without the setting the routes answer 404, so behaviour is unchanged by default.
 - Boundary: the token is accepted only on these routes (the dashboard API and MCP refuse it); every tool only reads; there is no tool that approves, cancels, withdraws or changes the rule, and `request_action` or any other name returns a refusal pointing to the dashboard. Answers carry a deterministic `say` sentence. Rate-limited to 120 calls a minute.
 - To run it for real the tools path must be reachable from ElevenLabs over HTTPS (a tunnel limited to that path). That exposure is the part that needs the product owner's decision. When I2 (scoped automation tokens) is approved, a `read`-scoped token should replace the dedicated setting.
 - `integrations/voice-agent/` has the agent and tool configuration; it has not been created or run in ElevenLabs.
 
-## Slack chat-ops · Proposed, awaiting approval (I9)
+## Slack chat-ops · Approved 2026-12-02 (I9)
 
 - What it changes: approval-related actions from outside the dashboard. With `LIVE_SLACK_WEBHOOK` set, a policy change that withdraws approval is posted as a Block Kit message with "Open in Privora", "Keep held" and "Request approval". With `LIVE_SLACK_SIGNING_SECRET` set, `POST /api/integrations/slack/actions` accepts button callbacks whose Slack signature verifies (HMAC-SHA256, at most five minutes old). Without the settings nothing is posted and the callback route answers 404.
 - Boundary: no button approves. "Keep held" changes nothing; "Request approval" emails the reviewers (when email is set up) and replies with the change page's link, where a person signs in and writes evidence. Replies go only to `https://hooks.slack.com/` response URLs. Every click (Slack user ID and name, change, action, `approved: false`) is appended to `logs/<workspace>-chatops.jsonl` and shown at `GET /api/integrations/slack`; putting those clicks in the database audit would be a schema change, not made here.
 - Not run against a real Slack workspace: no Slack app or workspace was available. Tests cover the message, signature checks (unsigned, wrong secret, stale, tampered), replays, malformed payloads and that state is unchanged after every click.
 
-## End-to-end dashboard tests with Playwright · Proposed, awaiting approval
+## End-to-end dashboard tests with Playwright · Approved 2026-12-02
 
 - Backlog D4. Adds `@playwright/test` (pinned, 1.60.0) as a **dev dependency only** of `frontend/`; nothing in the shipped dashboard or the backend imports it. `npm --prefix frontend run e2e` runs the suite.
 - The suite starts its own stack and never the live one: a Privora instance for a workspace named `e2e` (port 3131) with its own PostgreSQL database and role `privora_e2e` (dropped and recreated each run through `E2E_PG_ADMIN_URL`, then dropped again), the Policy Sandbox site with its own certificate, SQLite file and random passcode (3132), the Northstar workload, and a production build of the dashboard in `frontend/.next-e2e` (3130). It writes nothing to `.env.*` or `secrets/`; the registry is a copy of `workspaces/sandbox.toml` with the workspace ID and policy-site port changed, in a temporary folder.
@@ -264,12 +264,12 @@ The user explicitly approved these four decisions in the project conversation.
 - `.github/workflows/e2e.yml` runs only on `workflow_dispatch` until this is approved; after approval add `pull_request`. Screenshots, traces and the stack's logs are uploaded when it fails.
 - Undo: remove the dev dependency, `frontend/e2e/`, `frontend/playwright.config.ts`, the workflow and the `distDir` line.
 
-## Monitor health read endpoint · Proposed, awaiting approval
+## Monitor health read endpoint · Approved 2026-12-02
 
 - Backlog O2. `GET /api/monitor` (admin session, read-only, additive) reports per watched terms page: last successful read, last attempt, fetch status, a state (`OK`, `PENDING`, `FAILING`, `EXPIRED`, `UNREADABLE`, `LATE`) and the seconds of grace left, computed on the server from `check_seconds` and `stale_seconds`. It changes no decision and no stored data; the engine's own freshness check (`tasks.fresh`) is unchanged. `LATE` means no read attempt for three check intervals plus 30 s, which suggests the monitor itself stopped.
 - The dashboard shows a Monitor health page and a banner on the overview while any watched page is failing, late or past its grace period.
 
-## Launcher: no-Docker database, movable ports, LAN fallback for the policy site · Proposed, awaiting approval
+## Launcher: no-Docker database, movable ports, LAN fallback for the policy site · Approved 2026-12-02
 
 - Backlog items D1 and O1 (Ops lane, branch `claude/swarm-ops-docs-1ce5b2`). Nothing changes unless an option is used; the defaults are the same ports and the same Docker database.
 - `--no-docker` / `-NoDocker`: `scripts/provision_workspace.py --admin-url` (or `PRIVORA_DATABASE_ADMIN_URL`) creates each workspace's role and database over a direct psycopg connection as a role that may create roles and databases, instead of `docker exec … psql`. The isolation model is unchanged: one database and role `privora_<workspace>` per workspace, `REVOKE CONNECT … FROM PUBLIC`. The admin URL is used only by provisioning and is never written to `.env.<workspace>`.
@@ -283,3 +283,23 @@ The user explicitly approved these four decisions in the project conversation.
 - Naitik (product owner) approved merging PR #5 into `master`; Sarthak relayed the approval on 2026-12-02.
 - This covers the database migration `d8e9f0a1b2c3_integrations`, the Playwright dev dependency and the vendored Public Suffix List landing on `master`.
 - Every feature above marked "Proposed, awaiting approval" is merged but **stays switched off**. Each one still needs its own go-ahead before its setting is turned on in a workspace. Merging doesn't turn any of them on.
+
+## The thirteen proposed features · Approved 2026-12-02
+
+- Naitik (product owner) approved all thirteen features merged in PR #5; Sarthak relayed the decision on 2026-12-02. Each entry above now reads "Approved 2026-12-02". The stopgap suffix list is superseded by E1, but stays in the code as the `PRIVORA_PUBLIC_SUFFIX_LIST=0` fallback until it's removed.
+- How each one is switched on:
+  - **Per-judge sessions (D3):** on by default on the policy site. `POLICY_SITE_JUDGE_SESSIONS=0` turns it off.
+  - **Public Suffix List (E1):** on by default. `PRIVORA_PUBLIC_SUFFIX_LIST=0` goes back to the stopgap list.
+  - **Extended dimensions (F2), rerouting (F1) and reading suggestions (C1):** `extended_dimensions`, `reroute` and `reading_suggestions` are set to `true` in both `workspaces/sandbox.toml` and `workspaces/production.toml`.
+  - **Event hub, automation tokens and vendor notices:** `scripts/provision_workspace.py`, run by every start, writes `LIVE_EVENT_HUB=on`, `LIVE_AUTOMATION_TOKENS=on` and `LIVE_NOTICES=on` into `.env.<workspace>` unless the file already sets them. A line set to `off` is kept.
+  - **"Ask Privora" voice tools (I7):** provisioning generates `LIVE_VOICE_AGENT_TOKEN` once per workspace.
+  - **Playwright e2e tests:** `.github/workflows/e2e.yml` now also runs on `pull_request`.
+  - **Monitor health and the launcher options:** these had no switch; the approval accepts them as they are.
+- Dependency: `anthropic>=1,<2` is added as a regular dependency, not the optional `assist` extra proposed in C1, so the launchers' plain `uv sync --locked` installs it.
+- Features that are on but still need an account or a key, and do nothing until they get one:
+  - **C1:** `ANTHROPIC_API_KEY`.
+  - **Slack (I9):** `LIVE_SLACK_WEBHOOK`, plus `LIVE_SLACK_SIGNING_SECRET` for the buttons.
+  - **Voice agent (I7):** an ElevenLabs agent set up with the generated token.
+  - **Vendor notices by mail:** `LIVE_NOTICE_IMAP` (posting a notice through the API works without it).
+  - **Rerouting (F1):** a workflow that lists `alternatives`. No Sandbox workflow does yet, because every Sandbox provider offers a different processor.
+  - **Extended dimensions (F2):** only enforced once a rule version lists accepted values for them. Neither workspace's rule does yet.

@@ -53,9 +53,9 @@ EXTRA_SHARED_SUFFIXES = {
 
 
 def use_suffix_list():
-    """E1 (proposed, awaiting approval): PRIVORA_PUBLIC_SUFFIX_LIST=1 decides shared hosts from the vendored Public
-    Suffix List plus EXTRA_SHARED_SUFFIXES instead of the hand-made SHARED_SUFFIXES. Off by default."""
-    return os.environ.get("PRIVORA_PUBLIC_SUFFIX_LIST", "").strip() == "1"
+    """E1 (approved 2026-12-02): shared hosts come from the vendored Public Suffix List plus EXTRA_SHARED_SUFFIXES.
+    PRIVORA_PUBLIC_SUFFIX_LIST=0 goes back to the hand-made SHARED_SUFFIXES."""
+    return os.environ.get("PRIVORA_PUBLIC_SUFFIX_LIST", "1").strip() != "0"
 
 
 def shared_suffix(name):

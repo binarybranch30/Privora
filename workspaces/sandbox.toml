@@ -9,6 +9,12 @@ auto_authorize = true        # terms that meet every requirement are approved wi
 check_seconds = 4            # how often provider terms are fetched
 stale_seconds = 300
 task_ttl_minutes = 120
+# Approved 2026-12-02. Rule versions may require residency, secondary use, deletion and opt-out readings.
+extended_dimensions = true
+# Approved 2026-12-02. Held confidential work may move to a provider listed in its workflow's `alternatives`.
+reroute = true
+# Approved 2026-12-02. Unclear wording gets a Claude-suggested reading (needs ANTHROPIC_API_KEY); never a decision.
+reading_suggestions = true
 
 [rule]
 id = "northstar-data-policy"

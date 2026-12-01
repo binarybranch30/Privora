@@ -197,6 +197,7 @@ def site(tmp_path, monkeypatch):
     monkeypatch.setenv("POLICY_SITE_PASSCODE", PASSCODE)
     for name in ("POLICY_SITE_RESET_PASSCODE", "POLICY_SITE_JUDGE_SESSIONS", "POLICY_SITE_PUBLIC_URL"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("POLICY_SITE_JUDGE_SESSIONS", "0")  # the plain editor; judge sessions: test_policy_site_ops.py
     module = importlib.reload(importlib.import_module("policy_site.app"))
     module.init()
     return module

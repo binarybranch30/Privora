@@ -11,6 +11,12 @@ auto_authorize = true         # only when the published terms meet every require
 check_seconds = 900          # read every policy every 15 minutes
 stale_seconds = 7200         # confidential transfers need a successful read within 2 hours
 task_ttl_minutes = 1440
+# Approved 2026-12-02. Rule versions may require residency, secondary use, deletion and opt-out readings.
+extended_dimensions = true
+# Approved 2026-12-02. Held confidential work may move to a provider listed in its workflow's `alternatives`.
+reroute = true
+# Approved 2026-12-02. Unclear wording gets a Claude-suggested reading (needs ANTHROPIC_API_KEY); never a decision.
+reading_suggestions = true
 
 [rule]
 id = "privora-default"

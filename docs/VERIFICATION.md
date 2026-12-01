@@ -328,3 +328,16 @@ Branch `swarm/integration`: `fix/readme-generator` plus all six lanes (`claude/s
 - **Follow-up on the first CI run after the fix:** the hang was gone (1535 of 1536 passed in about 2m26s on both runs), but `test_integrations_clients.py::test_python_recipe_submits_and_is_held_when_the_terms_change` saw `RUNNING` where it expected `DELIVERED`.
   - The sample agent was given `wait_seconds=1` to see its task settle, and the slower runner needed longer.
   - The test now allows 20 seconds. The recipe stops polling as soon as the task settles, so the test still takes about 2 seconds locally.
+
+## 2026-12-02 · Switching on the thirteen approved features
+
+Run on branch `feat/switch-on-approved-features`. Every new default is listed in docs/ARCHITECTURE_DECISIONS.md, under "The thirteen proposed features · Approved 2026-12-02".
+
+- **`pytest -q` (full suite):** 1537 passed.
+  - Tests that cover the plain policy-site editor now set `POLICY_SITE_JUDGE_SESSIONS=0` explicitly.
+  - New `test_judge_sessions_are_on_by_default`: the unset variable means judge sessions are on, and a publish without a base revision gets 409.
+  - The suffix-list test now treats the unset variable as "list on" and `0` as the stopgap.
+- **`python -m workspaces.sandbox.check_baselines`:** `ambiguous: 0` for every service.
+- **`npm --prefix frontend run e2e`:** 15 passed. The suite provisions its own workspace, so it ran with `LIVE_EVENT_HUB`, `LIVE_AUTOMATION_TOKENS` and `LIVE_NOTICES` on. Its policy site ran with judge sessions on (the default), and the demo spec published through the real form, which sends `base`.
+  - The first attempt failed the dashboard type check because of stale generated types in this checkout's `frontend/.next/types`, left over from an older UI. That's a git-ignored build output, so I deleted it.
+- **Not run:** anything that needs a real Anthropic, Slack, ElevenLabs, SMTP, IMAP or n8n account. Those features are on, but do nothing until their keys are set.
