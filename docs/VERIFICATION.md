@@ -160,3 +160,12 @@ Branch `integrate/offline-final` = `master` + Sarthak's `redo-frontend` (PR #2, 
 - File upload (same evening): a fictional 5-line `customer_export.csv` was uploaded through the page in headless Chrome. The scan found 13 findings and returned REVIEW (three guessed names); the card moved travel → check → hold into the review tray. After confirming the names the decision was SANITISE, the card reached the destination, and `customer_export.sanitised.csv` downloaded as valid CSV with every name, email, phone, account and card number tokenised. History recorded `source: file` and `file_type: csv`, not the file name.
 - Performance: a 200,000-character file with 10,000 findings took 16 s before the change (all-pairs overlap check, positions re-summed per finding) and 0.17 s after; `test_a_large_file_full_of_findings_stays_fast` guards it.
 
+
+## README generator: reading what the code does (1 December 2026)
+
+Branch `fix/readme-generator`, from `master` at `443425b`.
+
+- Why: the generated README listed the wHACKiest tool's own commands as Privora features, mixed the internal vault and receiver MCP tools in with the agent-facing ones, listed the first six API routes alphabetically (Privacy Autopilot didn't appear), and counted the Sandbox's synthetic documents in `workspaces/` as Privora's API.
+- Change: `tools/whackiest/whackiest/codemap.py` parses Python with `ast` (module docstrings, route handlers, `FastMCP` servers and their tools' titles, argparse help) and keeps tooling, tests, scripts, migrations, docs and fixtures out of the product's features; `.whackiest.json` excludes `workspaces/`. Features are grouped by server, by app and by API area; doc-backed sections summarise each heading with its first sentence.
+- `pytest -q tools/whackiest/tests`: **36 passed** (4 new: tooling and fixtures ignored, tools grouped by server with titles, API areas described by their module, doc summaries, config `exclude`, richer facts for Claude). Run with macOS's Python 3.9 against this repository: the output names the six agent-facing tools, the vault and receiver servers separately, the Privacy Autopilot API, the Policy Sandbox's routes as their own app, and how to run `privora.live_setup`.
+- Not exercised: the Claude path against the live API (no key on this machine).
