@@ -158,8 +158,12 @@ test("monitor health lists every watched page as healthy while the site is up", 
   await prefer(page, "light");
   await open(page, "monitor", "Monitor health");
   const rows = page.locator("table.monitor-table tbody tr");
-  await expect(rows).toHaveCount(4); // the four Sandbox services (the vault has no terms page)
-  await expect(page.locator("tr[data-state='OK']")).toHaveCount(4);
+  // Every watched Sandbox service, however many the registry defines (the vault has no terms page).
+  const watched = ((await (await page.request.get(`/api/ws/${WS}/overview`)).json()).providers as { policy_url: string | null }[])
+    .filter(provider => provider.policy_url).length;
+  expect(watched).toBeGreaterThanOrEqual(4);
+  await expect(rows).toHaveCount(watched);
+  await expect(page.locator("tr[data-state='OK']")).toHaveCount(watched);
   await expect(page.getByTestId("monitor-banner")).toHaveCount(0);
   const codepilot = rows.filter({ hasText: "CodePilot" });
   await expect(codepilot).toContainText("Read normally");
@@ -167,8 +171,17 @@ test("monitor health lists every watched page as healthy while the site is up", 
   await expect(page.getByRole("status").filter({ hasText: "CodePilot’s terms were read" })).toBeVisible();
 });
 
-test("integrations: the page says so when this server has no integrations API", async ({ page }) => {
-  await open(page, "integrations", "Integrations");
+test("integrations: the page reads the real API, and says so when a server has none", async ({ page }) => {
+  // This stack serves the integrations API (off-by-default features report as not set up).
+  await open(page, "integrations", "Integrations");   // signs in; page.request then shares the session
+  const real = await page.request.get(`/api/ws/${WS}/integrations`);
+  expect(real.status()).toBe(200);
+  await expect(page.getByTestId("integrations-unavailable")).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Tokens" }).or(page.getByText(/no tokens/i)).first()).toBeVisible();
+
+  // An older server without the API: the page says so instead of failing.
+  await page.route(`**/api/ws/${WS}/integrations`, route => route.fulfill({ status: 404, json: { detail: "Not Found" } }));
+  await page.reload();
   await expect(page.getByTestId("integrations-unavailable")).toContainText("Integrations aren’t available on this server");
 });
 

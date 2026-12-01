@@ -28,5 +28,8 @@ test("stopping the policy site raises the monitor banner, naming the services", 
   await expect(row).toHaveAttribute("data-state", "FAILING");
   await expect(row).toContainText("Read failing");
   await expect(row).toContainText(/The latest read failed: the site didn.t answer/);
-  await expect(page.locator("tr[data-state='FAILING']")).toHaveCount(4);
+  // Every watched service reads from the stopped site, so every row fails, however many the Sandbox defines.
+  const watched = await page.locator("table.monitor-table tbody tr").count();
+  expect(watched).toBeGreaterThanOrEqual(4);
+  await expect(page.locator("tr[data-state='FAILING']")).toHaveCount(watched);
 });
