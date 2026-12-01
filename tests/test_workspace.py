@@ -563,3 +563,65 @@ async def test_withdrawn_approval_is_not_restored_automatically(harness):
         assert (await refresh("coder"))["changed"]
         with db_factory() as db:
             assert db.get(Service, "coder").status == "APPROVED"
+
+
+async def test_audit_export_for_auditors(harness, monkeypatch):
+    import csv
+    import io
+    import json
+
+    from privora import app as app_module
+
+    build, policies, db_factory = harness
+    policies["coder"] = TRAINING
+    app = build(auto_authorize=False, environment="production")
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        held = queue.submit("ana", "ana-review", "secret-code", "held")
+        delivered = queue.submit("ana", "ana-public", "public-note", "delivered")
+        await drain(queue)
+        with db_factory.begin() as db:                  # a title a spreadsheet would otherwise run as a formula
+            from privora.live_models import LiveResource
+            db.get(LiveResource, "public-note").title = '=HYPERLINK("http://evil.example","Note, été")'
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as anonymous:
+            assert (await anonymous.get("/api/audit/export?format=csv")).status_code == 401
+            assert (await anonymous.get("/api/audit/export?format=json")).status_code == 401
+
+        async with admin_client(app) as http:
+            assert (await http.get("/api/audit/export?format=xml")).status_code == 422
+
+            response = await http.get("/api/audit/export?format=csv")
+            assert response.status_code == 200 and response.headers["content-type"].startswith("text/csv")
+            disposition = response.headers["content-disposition"]
+            assert disposition.startswith('attachment; filename="privora-sandbox-audit-') and disposition.endswith('.csv"')
+            raw = response.content
+            assert raw.startswith(b"\xef\xbb\xbf") and b"\r\n" in raw     # UTF-8 with BOM, Excel line endings
+            rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
+            assert list(rows[0]) == app_module.AUDIT_COLUMNS
+            by_id = {row["task_id"]: row for row in rows}
+            assert by_id[held["id"]]["status"] == "WAITING_POLICY" and by_id[held["id"]]["reason"] == "TRAINING_ALLOWED"
+            assert by_id[held["id"]]["delivered_at"] == "" and by_id[held["id"]]["handled_by"] == ""
+            public = by_id[delivered["id"]]
+            assert (public["status"], public["decision"], public["reason"]) == ("DELIVERED", "ALLOW", "PUBLIC_TRANSFER_ALLOWED")
+            assert public["handled_by"] == "Privora local stand-in" and public["delivered_at"]
+            assert public["document_title"] == '\'=HYPERLINK("http://evil.example","Note, été")'
+            assert (public["actor_id"], public["workflow_id"], public["provider_name"]) == ("ana", "ana-public", "Coder")
+            assert public["policy_version"] == "1" and public["rule_version"] == "1"
+
+            exported = await http.get("/api/audit/export?format=json")
+            assert exported.headers["content-disposition"].endswith('.json"')
+            body = json.loads(exported.content)
+            assert body["count"] == 2 and body["truncated"] is False and body["workspace"] == "sandbox"
+            tasks = {item["task_id"]: item for item in body["tasks"]}
+            assert tasks[held["id"]]["reason"] == "TRAINING_ALLOWED" and tasks[delivered["id"]]["handled_by"] == "Privora local stand-in"
+            waiting = [e for e in tasks[held["id"]]["events"] if e["status"] == "WAITING_POLICY"][0]
+            assert next(step for step in waiting["trace"] if step["check"] == "training")["result"] == "FAIL"
+            assert [e["status"] for e in tasks[delivered["id"]]["events"]] == ["QUEUED", "ADMITTED", "DELIVERED"]
+
+            # Capped, newest first.
+            monkeypatch.setattr(app_module, "AUDIT_EXPORT_LIMIT", 1)
+            capped = await http.get("/api/audit/export?format=json")
+            assert capped.headers["x-privora-export-truncated"] == "true"
+            assert [item["task_id"] for item in json.loads(capped.content)["tasks"]] == [delivered["id"]]

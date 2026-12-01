@@ -5,6 +5,9 @@ database and credentials. Every instance runs this same code; only the registry 
 and settings differ.
 """
 import asyncio
+import csv
+import io
+import json
 import logging
 import re
 import secrets
@@ -12,7 +15,7 @@ import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import httpx
@@ -35,7 +38,7 @@ from .mcp_common import locked_service
 from .models import Actor, PolicyClaim, RuleVersion, Task, TaskEvent, Workflow, WorkloadSession
 from .policy_state import approve_current, record_observation, revoke_current, version_row, version_states
 from .registry import load_registry, sync_registry, token_hash
-from .tasks import TaskError, TaskQueue, active_session, aware, evaluate, status_counts, task_view
+from .tasks import TaskError, TaskQueue, active_session, aware, delivery_view, evaluate, status_counts, task_view
 
 LOG = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -79,6 +82,27 @@ class AddedProvider:
 
 
 MAX_ADDED_PROVIDERS = 60
+AUDIT_EXPORT_LIMIT = 10_000
+AUDIT_COLUMNS = ["task_id", "created_at", "updated_at", "actor_id", "actor_name", "workflow_id", "workflow_name",
+                 "document_id", "document_title", "classification", "provider_id", "provider_name", "policy_version",
+                 "rule_version", "status", "decision", "reason", "delivered_at", "handled_by"]
+
+
+def iso(value):
+    return aware(value).isoformat() if value is not None else None
+
+
+def spreadsheet_safe(value):
+    """A CSV cell that a spreadsheet shows as text, never runs as a formula."""
+    if value is None:
+        return ""
+    text = str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def chunks(items, size=500):
+    for start in range(0, len(items), size):
+        yield items[start:start + size]
 
 
 class WorkloadInput(BaseModel):
@@ -524,6 +548,64 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             return jsonable_encoder([{"rule_id": r.rule_id, "version": r.version, "summary": r.summary,
                                       "requirements": r.requirements, "created_at": r.created_at,
                                       "current": r.version == registry.rule.version} for r in rows])
+
+    def audit_rows(db, limit):
+        """The newest tasks with what an auditor needs, plus their events. Loads related rows in bulk."""
+        tasks = list(db.scalars(select(Task).order_by(Task.created_at.desc(), Task.id.desc()).limit(limit + 1)))
+        truncated, tasks = len(tasks) > limit, tasks[:limit]
+        ids = [task.id for task in tasks]
+        actors = {row.id: row for row in db.scalars(select(Actor))}
+        workflows = {row.id: row for row in db.scalars(select(Workflow))}
+        resources = {row.id: row for row in db.scalars(select(LiveResource))}
+        services = {row.id: row for row in db.scalars(select(Service))}
+        receipts, events = {}, {}
+        for part in chunks([task.id for task in tasks if task.status == "DELIVERED"]):
+            receipts.update({row.request_id: row for row in db.scalars(select(Receipt).where(Receipt.request_id.in_(part)))})
+        for part in chunks(ids):
+            for event in db.scalars(select(TaskEvent).where(TaskEvent.task_id.in_(part)).order_by(TaskEvent.id)):
+                events.setdefault(event.task_id, []).append({
+                    "at": iso(event.at), "status": event.status, "decision": event.decision, "reason": event.reason,
+                    "policy_change_id": event.policy_change_id, "policy_version": event.policy_version,
+                    "rule_version": event.rule_version, "trace": event.trace})
+        rows = []
+        for task in tasks:
+            actor, workflow = actors.get(task.actor_id), workflows.get(task.workflow_id)
+            resource, provider = resources.get(task.resource_id), services.get(task.provider_id)
+            delivery = delivery_view(registry, task, provider, receipts.get(task.id))
+            rows.append({
+                "task_id": task.id, "created_at": iso(task.created_at), "updated_at": iso(task.updated_at),
+                "actor_id": task.actor_id, "actor_name": actor.display_name if actor else task.actor_id,
+                "workflow_id": task.workflow_id, "workflow_name": workflow.name if workflow else "",
+                "document_id": task.resource_id, "document_title": resource.title if resource else task.resource_id,
+                "classification": task.classification, "provider_id": task.provider_id,
+                "provider_name": provider.name if provider else task.provider_id,
+                "policy_version": task.policy_version, "rule_version": task.rule_version, "status": task.status,
+                "decision": task.decision, "reason": task.reason, "delivered_at": iso(task.delivered_at),
+                "handled_by": delivery["handled_by"] if delivery else None,
+                "events": events.get(task.id, []),
+            })
+        return rows, truncated
+
+    @app.get("/api/audit/export", dependencies=[Depends(admin)])
+    def audit_export(format: Literal["csv", "json"] = "csv"):
+        """Every task's decision, newest first (at most AUDIT_EXPORT_LIMIT), as a download for auditors."""
+        exported = now()
+        with db_factory() as db:
+            rows, truncated = audit_rows(db, AUDIT_EXPORT_LIMIT)
+        name = f"privora-{registry.workspace.id}-audit-{exported.date().isoformat()}.{format}"
+        headers = {"Content-Disposition": f'attachment; filename="{name}"',
+                   "X-Privora-Export-Truncated": "true" if truncated else "false"}
+        if format == "json":
+            body = {"workspace": registry.workspace.id, "exported_at": iso(exported), "count": len(rows),
+                    "limit": AUDIT_EXPORT_LIMIT, "truncated": truncated, "tasks": rows}
+            return Response(json.dumps(body, ensure_ascii=False, indent=1), media_type="application/json", headers=headers)
+        out = io.StringIO()
+        writer = csv.writer(out, quoting=csv.QUOTE_MINIMAL, lineterminator="\r\n")
+        writer.writerow(AUDIT_COLUMNS)
+        for row in rows:
+            writer.writerow([spreadsheet_safe(row[column]) for column in AUDIT_COLUMNS])
+        # The byte-order mark makes Excel read the file as UTF-8.
+        return Response(("\ufeff" + out.getvalue()).encode("utf-8"), media_type="text/csv; charset=utf-8", headers=headers)
 
     # ----------------------------------------------------------- mutations
     @app.post("/api/services/{service_id}/refresh", dependencies=[Depends(mutation)])
