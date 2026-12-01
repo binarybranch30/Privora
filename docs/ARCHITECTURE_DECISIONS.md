@@ -112,3 +112,10 @@ The user explicitly approved these four decisions in the project conversation.
 - Stopgap for EDGE-21, not an approved design. `SHARED_SUFFIXES` in `privora/live_fetch.py` gains more well-known multi-tenant hosts (gitbook.io, readthedocs.io, gitlab.io, onrender.com, fly.dev, surge.sh, wordpress.com, substack.com, wixsite.com, s3.amazonaws.com, run.app and others), so one tenant's scope no longer covers every other tenant on the same host. `registrable_domain` now uses the longest matching suffix, so three-label suffixes such as `s3.amazonaws.com` work (`bucket.s3.amazonaws.com` is its own site).
 - The list stays hand-made and incomplete (for example, region-specific AWS hosts resolve only to the region). A company whose own site is on one of these suffixes (wordpress.com, substack.com) can't be added by its bare domain.
 - Proposed replacement, awaiting the product owner's approval because it adds a dependency: the Public Suffix List, private section included.
+
+## Command centre dashboard with 3D views · Approved 2026-12-01
+
+- Requested by the product owner (UI brief, "new UI replaces it", then "push whatever we have"): the dashboard becomes seven routed pages under `/<workspace>/` (Overview, Integrations, Policy Intelligence, Agent Governance, Reviews, Activity & Audit, Settings) and replaces the previous single-page views.
+- New frontend dependencies, pinned: `three` 0.187.0, `@react-three/fiber` 9.8.2, `@react-three/drei` 10.7.9, `framer-motion` 12.43.0, `@types/three` 0.187.0 (dev). Frontend only; no backend, schema or security-boundary change.
+- Every figure comes from the existing workspace API. The 3D scenes animate only on events from `/api/events` (delivered, held, blocked), never on timers, so the delivery UI stays driven by persisted receipts. Policy explanations are the deterministic readings with their quoted sentences; no model generates text.
+- Features the backend lacks (OAuth connectors, named members, notification preferences, per-agent switches) are shown with a Demo tag and save nothing. Without WebGL the scenes fall back to flat views; reduced motion is respected.
