@@ -33,7 +33,7 @@ async def test_python_recipe_submits_and_is_held_when_the_terms_change(stack):
 
         async def run(workflow, resource, key):
             task = agent.run("http://127.0.0.1:8002/mcp/", TOKENS["ana"], workflow, resource, http_client=client(TOKENS["ana"]),
-                             client_task_id=key, wait_seconds=1)
+                             client_task_id=key, wait_seconds=20)  # returns as soon as the task settles
             import asyncio
             pending = asyncio.ensure_future(task)
             while not pending.done():                     # the test's queue has no worker: process while the agent waits

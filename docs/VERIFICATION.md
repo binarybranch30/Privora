@@ -325,3 +325,6 @@ Branch `swarm/integration`: `fix/readme-generator` plus all six lanes (`claude/s
 - **Fix:** each drain forgets finished tasks before gathering the rest.
 - **Regression test:** `tests/test_events.py::test_drain_returns_when_a_finished_delivery_was_never_forgotten`. Without the fix it hangs; with the fix it passes.
 - **Run after the fix:** full suite three times in a row, 1536 passed each time (about 1m46s per run), with no `faulthandler` timeouts.
+- **Follow-up on the first CI run after the fix:** the hang was gone (1535 of 1536 passed in about 2m26s on both runs), but `test_integrations_clients.py::test_python_recipe_submits_and_is_held_when_the_terms_change` saw `RUNNING` where it expected `DELIVERED`.
+  - The sample agent was given `wait_seconds=1` to see its task settle, and the slower runner needed longer.
+  - The test now allows 20 seconds. The recipe stops polling as soon as the task settles, so the test still takes about 2 seconds locally.
