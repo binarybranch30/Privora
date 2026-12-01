@@ -708,6 +708,97 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 "trace": sample.trace if sample else None,
             })
 
+    @app.get("/api/services/{service_id}/blast-radius", dependencies=[Depends(admin)])
+    async def blast_radius(service_id: str, version: int | None = None):
+        """What this service has already received, per version of its terms, and what could reach it next.
+
+        Every delivery records the terms version it was decided under, so the documents, agents and bytes
+        that left under one version are exact. Deliveries can't be recalled; this says what and who."""
+        with db_factory() as db:
+            service = db.get(Service, service_id)
+            if service is None or service_id not in catalogue(db):
+                raise HTTPException(404, "Service not found")
+            people = {actor.id: actor for actor in registry.actors}
+            observed = {row.number: aware(row.observed_at) for row in db.scalars(
+                select(Version).where(Version.service_id == service_id).order_by(Version.number))}
+            titles = {}
+
+            def title(resource_id):
+                if resource_id not in titles:
+                    resource = db.get(LiveResource, resource_id)
+                    titles[resource_id] = resource.title if resource else resource_id
+                return titles[resource_id]
+
+            query = (select(Task.policy_version, Task.resource_id, Task.classification, Task.actor_id, func.count(),
+                            func.min(Task.delivered_at), func.max(Task.delivered_at), func.coalesce(func.sum(Receipt.byte_count), 0))
+                     .outerjoin(Receipt, Receipt.request_id == Task.id)
+                     .where(Task.provider_id == service_id, Task.status == "DELIVERED"))
+            if version is not None:
+                query = query.where(Task.policy_version == version)
+            versions = {}
+            for number, resource_id, classification, actor_id, count, first, last, size in db.execute(
+                    query.group_by(Task.policy_version, Task.resource_id, Task.classification, Task.actor_id)):
+                entry = versions.setdefault(number, {"version": number, "deliveries": 0, "confidential_deliveries": 0,
+                                                     "bytes": 0, "documents": {}, "agents": {}})
+                entry["deliveries"] += count
+                entry["bytes"] += int(size or 0)
+                if classification == "CONFIDENTIAL":
+                    entry["confidential_deliveries"] += count
+                document = entry["documents"].setdefault(resource_id, {
+                    "id": resource_id, "title": title(resource_id), "classification": classification,
+                    "deliveries": 0, "bytes": 0, "first": first, "last": last, "agents": []})
+                document["deliveries"] += count
+                document["bytes"] += int(size or 0)
+                document["first"], document["last"] = min(document["first"], first), max(document["last"], last)
+                person = people.get(actor_id)
+                name = person.name if person else actor_id
+                if name not in document["agents"]:
+                    document["agents"].append(name)
+                agent = entry["agents"].setdefault(actor_id, {"id": actor_id, "name": name,
+                                                              "department": person.department if person else "",
+                                                              "deliveries": 0, "confidential_deliveries": 0})
+                agent["deliveries"] += count
+                if classification == "CONFIDENTIAL":
+                    agent["confidential_deliveries"] += count
+            numbers = sorted(observed)
+            result = []
+            for number in sorted(versions, key=lambda item: -1 if item is None else item, reverse=True):
+                entry = versions[number]
+                later = [n for n in numbers if number is not None and n > number]
+                documents = sorted(entry["documents"].values(), key=lambda item: (item["classification"] != "CONFIDENTIAL", -item["deliveries"]))
+                agents = sorted(entry["agents"].values(), key=lambda item: -item["deliveries"])
+                result.append(entry | {
+                    "from": observed.get(number), "until": observed[later[0]] if later else None,
+                    "confidential_documents": sum(item["classification"] == "CONFIDENTIAL" for item in documents),
+                    "departments": sorted({item["department"] for item in agents if item["department"]}),
+                    "documents": documents, "agents": agents})
+            held = {}
+            for resource_id, actor_id, count in db.execute(
+                    select(Task.resource_id, Task.actor_id, func.count())
+                    .where(Task.provider_id == service_id, Task.status == "WAITING_POLICY")
+                    .group_by(Task.resource_id, Task.actor_id)):
+                item = held.setdefault(resource_id, {"id": resource_id, "title": title(resource_id), "held": 0, "agents": []})
+                item["held"] += count
+                person = people.get(actor_id)
+                item["agents"].append(person.name if person else actor_id)
+            workflows = [w for w in registry.workflows if w.provider == service_id]
+            registered = {}
+            for workflow in workflows:
+                for resource_id in workflow.resources:
+                    resource = db.get(LiveResource, resource_id)
+                    if resource:
+                        registered[resource_id] = {"id": resource_id, "title": resource.title, "classification": resource.classification}
+            return jsonable_encoder({
+                "service": {"id": service.id, "name": service.name},
+                "current_version": service.current_version, "approved_version": service.approved_version,
+                "versions": result,
+                "held": {"tasks": sum(item["held"] for item in held.values()),
+                         "documents": sorted(held.values(), key=lambda item: -item["held"])},
+                "registered": {"workflows": len(workflows),
+                               "agents": sorted({(people[w.actor].name if w.actor in people else w.actor) for w in workflows}),
+                               "documents": sorted(registered.values(), key=lambda item: (item["classification"] != "CONFIDENTIAL", item["title"]))},
+            })
+
     @app.get("/api/rules", dependencies=[Depends(admin)])
     async def rules():
         with db_factory() as db:

@@ -935,3 +935,37 @@ async def test_activity_counts_decisions_per_minute_and_marks_changes(harness):
         only = (await http.get("/api/activity?minutes=10&provider=helpdesk")).json()
         assert sum(b["delivered"] for b in only["buckets"]) == 1 and only["changes"] == []
         assert (await http.get("/api/activity")).status_code == 200
+async def test_blast_radius_says_exactly_what_left_under_each_version(harness):
+    build, policies, db_factory = harness
+    app = build(auto_authorize=False)
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app), admin_client(app) as http:
+        await refresh("coder")
+        evidence = {"version": 1, "evidence": "Enterprise agreement section 4 excludes our data from training."}
+        assert (await http.post("/api/services/coder/review", json=evidence)).status_code == 200
+        for key in ("c1", "c2"):
+            queue.submit("ana", "ana-review", "secret-code", key)
+        queue.submit("ana", "ana-public", "public-note", "p1")
+        await drain(queue)
+
+        policies["coder"] = TRAINING            # the terms change: training is now allowed
+        await refresh("coder")
+        queue.submit("ana", "ana-review", "secret-code", "c3")
+        await drain(queue)
+
+        radius = (await http.get("/api/services/coder/blast-radius")).json()
+        assert radius["current_version"] == 2 and radius["approved_version"] is None
+        first = next(item for item in radius["versions"] if item["version"] == 1)
+        assert (first["deliveries"], first["confidential_deliveries"], first["confidential_documents"]) == (3, 2, 1)
+        secret = next(item for item in first["documents"] if item["id"] == "secret-code")
+        assert secret["deliveries"] == 2 and secret["agents"] == ["Ana"] and secret["bytes"] > 0
+        assert first["agents"][0]["id"] == "ana" and first["until"] is not None
+        assert all(item["version"] != 2 for item in radius["versions"])    # nothing has left under v2
+        assert radius["held"]["tasks"] == 1 and radius["held"]["documents"][0]["id"] == "secret-code"
+        assert {item["id"] for item in radius["registered"]["documents"]} >= {"secret-code", "public-note"}
+
+        only = (await http.get("/api/services/coder/blast-radius?version=1")).json()
+        assert [item["version"] for item in only["versions"]] == [1]
+        assert (await http.get("/api/services/nobody/blast-radius")).status_code == 404
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as anonymous:
+            assert (await anonymous.get("/api/services/coder/blast-radius")).status_code == 401
