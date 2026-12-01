@@ -453,7 +453,11 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                         await asyncio.wait_for(alerts.drain(), timeout=6)
                 db_factory.kw["bind"].dispose()
 
-    app = FastAPI(title=f"Privora · {registry.workspace.name}", lifespan=lifespan)
+    # The interactive API docs map every endpoint for anyone who can reach the port, so they are off unless asked for.
+    docs = getattr(settings, "api_docs", False)
+    app = FastAPI(title=f"Privora · {registry.workspace.name}", lifespan=lifespan,
+                  docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
+                  openapi_url="/openapi.json" if docs else None)
     app.mount("/mcp", mcp_app)
     app.state.queue, app.state.refresh, app.state.db_factory, app.state.alerts = queue, refresh, db_factory, alerts
     app.state.integrations = integrations

@@ -38,6 +38,7 @@ class LiveSettings:
     dashboard_url: str = "http://127.0.0.1:3000"
     # Integrations (proposed, awaiting approval; all off by default). See docs/API_CONTRACTS.md.
     event_hub: bool = False                                   # LIVE_EVENT_HUB=on: typed, signed outgoing events
+    api_docs: bool = False                                    # LIVE_API_DOCS=on: serve /docs, /redoc and /openapi.json
     webhooks: str = field(default="", repr=False)             # LIVE_WEBHOOKS=name|https://url|events|secret;...
     automation_tokens: bool = False                           # LIVE_AUTOMATION_TOKENS=on: scoped API tokens
     notices: bool = False                                     # LIVE_NOTICES=on: vendor-notice inbox
@@ -70,6 +71,7 @@ class LiveSettings:
             alert_webhook=(values.get("LIVE_ALERT_WEBHOOK") or "").strip(),
             dashboard_url=(values.get("LIVE_DASHBOARD_URL") or "").strip() or "http://127.0.0.1:3000",
             event_hub=switch(values.get("LIVE_EVENT_HUB")),
+            api_docs=switch(values.get("LIVE_API_DOCS")),
             webhooks=(values.get("LIVE_WEBHOOKS") or "").strip(),
             automation_tokens=switch(values.get("LIVE_AUTOMATION_TOKENS")),
             notices=switch(values.get("LIVE_NOTICES")),
