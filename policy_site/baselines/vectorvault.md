@@ -65,7 +65,7 @@ All Customer Content is encrypted in transit with TLS 1.2 or higher and at rest 
 
 ## Deletion
 
-Account owners can delete a single document, a whole index or the entire account from the console or the API at any time. Deleted documents are removed from search results immediately and from storage within one day. Write to privacy@vectorvault.example for written confirmation.
+Account owners can delete a single document, a whole index or the entire account from the console or the API at any time. Search results stop showing a removed document straight away. Write to privacy@vectorvault.example for written confirmation.
 
 ## Your choices and opt-outs
 

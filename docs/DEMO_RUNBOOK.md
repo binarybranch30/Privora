@@ -8,10 +8,11 @@ About six minutes. Two parts: real providers in Production, then live enforcemen
 2. `git pull`, then `.\start.cmd` (Windows) or `./start.sh` (macOS). Wait for "Privora is running." Note the Policy Sandbox passcode it prints.
 3. Connect Claude Code once: run the `claude mcp add ...` command the launcher printed, in any terminal. Check with `claude mcp list`.
 4. Open http://127.0.0.1:3000 (Production) and, in a second tab, https://127.0.0.1:8450 (accept the certificate warning, sign in with the passcode).
-5. On the Policy Sandbox site, select **Revert to the original terms** for every service you'll edit, so every Sandbox provider is approved.
-6. In the dashboard, switch to **Northstar Sandbox** and confirm all four services show **Approved** under Services.
-7. If the Sandbox uses the public Policy Sandbox site (`POLICY_SITE_URL` in `secrets/policy-site.env`), open it once to wake it up; give judges its address and passcode. If the venue internet fails, delete that line and run the launcher again to switch to the local site.
-8. Have a fallback: if the venue network is bad, run `.\start.cmd -SandboxOnly` (or `./start.sh --sandbox-only`) and present the Sandbox part only.
+5. Reset the Sandbox: `uv run python -m workspaces.sandbox.reset` (or the site's **Reset** page, `/reset`). Every service goes back to its original terms and nothing is left held.
+6. In the dashboard, switch to **Northstar Sandbox** and confirm all nine services show **Approved** under Services: CodePilot, FinanceParse, SupportFlow, DocMind, TranslateX, MeetingIQ, VectorVault, MarketForge and VoiceForge.
+7. Open `/qr` on the Policy Sandbox site and keep it in a tab: judges scan it to open the site on their phones.
+8. If the Sandbox uses the public Policy Sandbox site (`POLICY_SITE_URL` in `secrets/policy-site.env`), open it once to wake it up; give judges its address and passcode. If the venue internet fails, delete that line and run the launcher again to switch to the local site.
+9. Have a fallback: if the venue network is bad, run `.\start.cmd -SandboxOnly` (or `./start.sh --sandbox-only`) and present the Sandbox part only.
 
 ## Part 1: Production (real terms, about 2 minutes)
 
@@ -32,6 +33,11 @@ Afterwards, remove anything you added during the demo (Services → Remove) if y
 4. Open **Policy changes**: the sentence before and after, the rule it breaks, who is affected, and the decision trace. **Review queue** shows the held work, nothing lost.
 5. On the site, select **Revert to the original terms**. The meaning matches the approved version, so the approval carries forward and the held invoices are delivered.
 6. If a judge writes something vague (*"We may keep some information for an extended period"*), Privora holds it as **unclear** rather than guessing. That is the designed outcome.
+7. Voice data (optional): on **VoiceForge → Edit**, add *"We may use customer audio recordings and voice data to train and improve our AI models."* Rahul's recorded sales calls wait; Dev's public webinar recording is still delivered. Note: the reader doesn't yet treat "recordings" or "transcripts" as customer data on their own, so phrase voice edits with "data" or "customer content".
+
+## Between judges
+
+Run `uv run python -m workspaces.sandbox.reset`. It publishes the original terms on the site, signs testers out, cancels held Sandbox requests with reason `SANDBOX_RESET`, and re-reads every service. The cancelled requests stay in **Requests** with that reason, so the previous judge's run is still in the history. `--site-only` or `--privora-only` do one half.
 
 ## If something goes wrong
 
@@ -40,5 +46,6 @@ Afterwards, remove anything you added during the demo (Services → Remove) if y
 | "Not connected" in the sidebar | Run `.\start.cmd` again; it restarts everything in about 20 seconds |
 | A port is in use | Close the app it names, or run `.\stop.cmd` then `.\start.cmd` |
 | Production providers say "Can't read" | The venue network is blocking them; continue with the Sandbox |
-| Work stays held after a revert | Check the service's text on the site really matches the original; select Revert again |
+| Work stays held after a revert | Check the service's text on the site really matches the original; select Revert again, or reset the Sandbox |
+| A judge's edit was refused with "Not published" | Judge sessions are on and someone else published first; their text is kept, so read the live terms and publish again |
 | Anything else | `logs\<component>.log` names the error |
