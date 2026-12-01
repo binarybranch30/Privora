@@ -1,16 +1,21 @@
 "use client";
 
-import { Building2, GitCompareArrows, Inbox, ListChecks, Scale, Waypoints } from "lucide-react";
-import { useCallback, useState } from "react";
+import { Building2, ChevronRight, GitCompareArrows, Inbox, ListChecks, Moon, Scale, Search, Sun, Waypoints } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityView } from "@/components/activity";
 import { ChangesView } from "@/components/changes";
+import { CommandPalette } from "@/components/command";
 import { OverviewView } from "@/components/overview";
 import { ReviewView } from "@/components/review";
 import { RulesView } from "@/components/rules";
 import { ServicesView } from "@/components/services";
 import { TaskDrawer } from "@/components/task-drawer";
+import { TypeText, TypingHint } from "@/components/type-text";
+import { ChangeBanner, Toaster } from "@/components/toasts";
 import { api, ApiError, LOCAL_SESSION, openLocalSession, WORKSPACES, type Overview } from "@/lib/api";
 import { href, usePoll, useRoute } from "@/lib/hooks";
+import { setCalm, useCalm } from "@/lib/motion";
+import { setTheme, useTheme } from "@/lib/theme";
 
 const NAV = [
   { id: "overview", label: "Overview", icon: Waypoints },
@@ -20,20 +25,65 @@ const NAV = [
   { id: "activity", label: "Activity", icon: ListChecks },
   { id: "rules", label: "Rules", icon: Scale },
 ];
+const ORDER = NAV.map(item => item.id);
+const HINTS = ["Jump to a service, section or action", "Try “FinanceParse”", "Try “review queue”", "Try “dark theme”", "Try “export the audit”"];
 
 function Mark() {
   // The gate: two posts and a request passing between them.
   return <svg className="brand-mark" viewBox="0 0 26 26" aria-hidden="true">
-    <rect x="7" y="3" width="2.4" height="20" rx="1.2" fill="var(--brand)" />
-    <rect x="16.6" y="3" width="2.4" height="20" rx="1.2" fill="var(--brand)" opacity=".55" />
-    <circle cx="13" cy="13" r="2.6" fill="var(--allow)" />
+    <defs><linearGradient id="markGrad" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stopColor="var(--brand)" /><stop offset="1" stopColor="var(--brand-2)" /></linearGradient></defs>
+    <rect x="6.5" y="3" width="2.6" height="20" rx="1.3" fill="url(#markGrad)" />
+    <rect x="16.9" y="3" width="2.6" height="20" rx="1.3" fill="url(#markGrad)" opacity=".6" />
+    <circle className="core" cx="13" cy="13" r="2.7" fill="var(--allow)" />
   </svg>;
 }
 
+/** Slow aurora, grid and grain behind everything; floods amber when a change holds work. */
+function Ambient() {
+  const alarm = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onAlarm = () => {
+      const node = alarm.current;
+      if (!node) return;
+      node.classList.remove("on");
+      void node.offsetWidth;
+      node.classList.add("on");
+    };
+    window.addEventListener("privora:alarm", onAlarm);
+    return () => window.removeEventListener("privora:alarm", onAlarm);
+  }, []);
+  return <div className="ambient" aria-hidden="true">
+    <div className="blob b1" /><div className="blob b2" /><div className="blob b3" />
+    <div className="sheen" /><div className="grid" /><div ref={alarm} className="alarm" /><div className="veil" /><div className="grain" />
+  </div>;
+}
+
+/** A soft light follows the pointer over any `.spot` card. */
+function useSpotlight() {
+  useEffect(() => {
+    let frame = 0;
+    let last: PointerEvent | null = null;
+    const paint = () => {
+      frame = 0;
+      const target = (last?.target as Element | null)?.closest?.(".spot") as HTMLElement | null;
+      if (!target || !last) return;
+      const box = target.getBoundingClientRect();
+      target.style.setProperty("--mx", `${last.clientX - box.left}px`);
+      target.style.setProperty("--my", `${last.clientY - box.top}px`);
+    };
+    const onMove = (event: PointerEvent) => { last = event; if (!frame) frame = requestAnimationFrame(paint); };
+    document.addEventListener("pointermove", onMove, { passive: true });
+    return () => { document.removeEventListener("pointermove", onMove); cancelAnimationFrame(frame); };
+  }, []);
+}
+
 export default function App() {
-  const route = useRoute(WORKSPACES[0]?.id ?? "sandbox");
+  const route = useRoute(WORKSPACES[0]?.id ?? "sandbox", ORDER);
+  const theme = useTheme();
   const workspace = route.workspace;
+  const calm = useCalm();
   const [opened, setOpened] = useState<{ workspace: string; id: string }>();
+  const [palette, setPalette] = useState(false);
   const overview = usePoll(async signal => {
     try {
       return await api<Overview>(workspace, "overview", { signal });
@@ -44,48 +94,98 @@ export default function App() {
       throw failure;
     }
   }, 2000, workspace);
+  useSpotlight();
+
+  // ⌘K / Ctrl+K anywhere opens the command menu.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPalette(open => !open); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // The active-section glow slides to whichever link is current.
+  const navRef = useRef<HTMLElement>(null);
+  const glow = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const link = navRef.current?.querySelector<HTMLElement>("a[aria-current='page']");
+    if (!glow.current) return;
+    if (!link) { glow.current.style.opacity = "0"; return; }
+    glow.current.style.opacity = "1";
+    glow.current.style.transform = `translateY(${link.offsetTop}px)`;
+    glow.current.style.height = `${link.offsetHeight}px`;
+  }, [route.view, workspace, overview.data]);
 
   const auth = overview.data ? "ok" : overview.error instanceof ApiError && overview.error.status === 401 ? "needed" : "unknown";
   const task = opened?.workspace === workspace ? opened.id : undefined;
   const openTask = useCallback((id: string) => setOpened({ workspace, id }), [workspace]);
   const closeTask = useCallback(() => setOpened(undefined), []);
+  const closePalette = useCallback(() => setPalette(false), []);
   const label = WORKSPACES.find(item => item.id === workspace)?.label ?? workspace;
   const waiting = overview.data?.waiting ?? 0;
+  const connected = Boolean(overview.data && !overview.error);
+  const section = NAV.find(item => item.id === route.view) ?? NAV[0];
 
   return <div className="shell">
+    <Ambient />
     <aside className="rail">
-      <div className="brand"><Mark />Privora</div>
+      <div className="brand"><Mark /><span className="word">Privora</span></div>
       <div className="switcher">
         <label htmlFor="workspace">Workspace</label>
         <select id="workspace" value={workspace} onChange={event => { window.location.hash = href(event.target.value, route.view); }}>
           {WORKSPACES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
       </div>
-      <nav className="nav" aria-label="Sections">
+      <nav className="nav" aria-label="Sections" ref={navRef}>
+        <span ref={glow} className="nav-glow" aria-hidden="true" style={{ top: 0, opacity: 0 }} />
         {NAV.map(item => {
           const Icon = item.icon;
-          return <a key={item.id} href={href(workspace, item.id)} aria-current={route.view === item.id ? "page" : undefined}>
+          return <a key={item.id} href={href(workspace, item.id)} aria-current={section.id === item.id ? "page" : undefined}>
             <Icon size={17} aria-hidden="true" /><span className="label">{item.label}</span>
             {item.id === "review" && waiting > 0 && <span className="badge num" aria-label={`${waiting} held`}>{waiting}</span>}
           </a>;
         })}
       </nav>
       <div className="rail-foot">
-        <span><span className={"live-dot" + (overview.data && !overview.error ? "" : " off")} />{overview.data && !overview.error ? "Gateway connected" : "Not connected"}</span>
+        <span className="status"><span className={"live-dot" + (connected ? waiting ? " hold" : "" : " off")} />
+          {connected ? waiting ? `Gateway live · ${waiting} held` : "Gateway live" : "Not connected"}</span>
         <span>{overview.data?.workspace.environment === "sandbox" ? "Fictional organization and services" : label}</span>
+        <button className="motion-toggle" onClick={() => setCalm(!calm)} aria-pressed={!calm}>
+          <span className={"switch" + (calm ? "" : " on")} aria-hidden="true" />Full motion</button>
       </div>
     </aside>
 
     <main className="main" id="main">
+      <div className="topbar">
+        <div className="crumbs"><span>{label}</span><ChevronRight size={14} aria-hidden="true" /><b><TypeText key={workspace + section.id} text={section.label} speed={55} /></b></div>
+        <div className="topbar-actions">
+          <button className="icon-btn theme-toggle" aria-label={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}
+            title={theme === "dark" ? "Light theme" : "Dark theme"}
+            onClick={event => setTheme(theme === "dark" ? "light" : "dark", { x: event.clientX, y: event.clientY })}>
+            <Sun size={17} className="sun" aria-hidden="true" /><Moon size={17} className="moon" aria-hidden="true" />
+          </button>
+          <button className="search-trigger" onClick={() => setPalette(true)} aria-label="Open the command menu">
+            <Search size={15} aria-hidden="true" /><span className="label"><TypingHint hints={HINTS} /></span><span className="kbd">⌘K</span>
+          </button>
+        </div>
+      </div>
+      <div className="view-host">
       {auth === "needed" ? <SignIn workspace={workspace} label={label} done={() => void overview.refresh()} />
         : !overview.data ? <div className="view" style={{ paddingTop: "10vh" }}>
           {overview.error ? <div className="message error" role="alert" style={{ maxWidth: 560 }}>
             <strong>{label} isn&apos;t reachable.</strong> {overview.error.message} Start this workspace&apos;s service and this page reconnects on its own.</div>
-            : <p className="faint">Connecting to {label}…</p>}
+            : <p className="faint" style={{ display: "flex", gap: 10, alignItems: "center" }}><span className="pulse-dot" />Connecting to {label}…</p>}
         </div>
-        : <View view={route.view} id={route.id} workspace={workspace} overview={overview.data} refresh={() => void overview.refresh()} openTask={openTask} />}
+        : <View key={workspace + route.view} view={route.view} id={route.id} workspace={workspace} overview={overview.data} refresh={() => void overview.refresh()} openTask={openTask} />}
+      </div>
     </main>
+    {overview.data && <>
+      <Toaster workspace={workspace} overview={overview.data} openTask={openTask} />
+      <ChangeBanner workspace={workspace} overview={overview.data} />
+    </>}
     {task && <TaskDrawer workspace={workspace} taskId={task} close={closeTask} />}
+    {palette && <CommandPalette workspace={workspace} overview={overview.data} nav={NAV} calm={calm} theme={theme} close={closePalette} />}
   </div>;
 }
 
@@ -93,8 +193,8 @@ function View({ view, id, workspace, overview, refresh, openTask }: {
   view: string; id?: string; workspace: string; overview: Overview; refresh: () => void; openTask: (id: string) => void;
 }) {
   switch (view) {
-    case "services": return <ServicesView key={workspace} workspace={workspace} selected={id} />;
-    case "changes": return <ChangesView key={workspace} workspace={workspace} selected={id} openTask={openTask} />;
+    case "services": return <ServicesView workspace={workspace} selected={id} />;
+    case "changes": return <ChangesView workspace={workspace} selected={id} openTask={openTask} />;
     case "review": return <ReviewView workspace={workspace} openTask={openTask} />;
     case "activity": return <ActivityView workspace={workspace} openTask={openTask} />;
     case "rules": return <RulesView workspace={workspace} />;
@@ -117,7 +217,7 @@ function SignIn({ workspace, label, done }: { workspace: string; label: string; 
     } catch (failure) { setError((failure as Error).message); } finally { setBusy(false); }
   }
   return <form className="signin view" onSubmit={event => void submit(event)}>
-    <h1>Sign in to {label}</h1>
+    <h1>Sign in to <span className="grad-text">{label}</span></h1>
     <p className="muted">Each workspace has its own administrator credential, so signing in here gives no access to any other workspace.</p>
     <input className="input" type="password" autoComplete="current-password" placeholder="Administrator secret" value={secret} onChange={event => setSecret(event.target.value)} required />
     {error && <p className="message error" role="alert">{error}</p>}

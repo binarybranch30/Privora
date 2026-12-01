@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ApiError } from "./api";
 
 /** Poll a loader while the tab is visible. Keeps the last good value on transient errors. */
@@ -38,16 +39,39 @@ export function usePoll<T>(load: (signal: AbortSignal) => Promise<T>, interval: 
   return { data: fresh ? state.data : undefined, error: fresh ? state.error : undefined, refresh };
 }
 
-/** Hash routes: #/<workspace>/<view>/<id?> */
-export function useRoute(defaultWorkspace: string) {
+/**
+ * Hash routes: #/<workspace>/<view>/<id?>. Changing section or workspace runs as a View Transition
+ * (when available and motion is on), sliding the page along the direction travelled in `order`.
+ */
+export function useRoute(defaultWorkspace: string, order: string[] = []) {
   const parse = useCallback(() => {
     const [workspace, view, id] = window.location.hash.replace(/^#\/?/, "").split("/");
     return { workspace: workspace || defaultWorkspace, view: view || "overview", id: id ? decodeURIComponent(id) : undefined };
   }, [defaultWorkspace]);
   const [route, setRoute] = useState({ workspace: defaultWorkspace, view: "overview", id: undefined as string | undefined });
+  const current = useRef(route);
+  useEffect(() => { current.current = route; }, [route]);
+  const sequence = useRef(order);
+  useEffect(() => { sequence.current = order; });
   useEffect(() => {
-    const update = () => setRoute(parse());
-    update();
+    const update = () => {
+      const next = parse();
+      const before = current.current;
+      const root = document.documentElement;
+      const moved = next.view !== before.view || next.workspace !== before.workspace;
+      if (!moved || root.dataset.motion === "calm" || typeof document.startViewTransition !== "function") { setRoute(next); return; }
+      const ranks = sequence.current;
+      root.dataset.navDir = next.workspace !== before.workspace ? "side" : ranks.indexOf(next.view) < ranks.indexOf(before.view) ? "up" : "down";
+      root.dataset.vt = "nav";
+      current.current = next;
+      const transition = document.startViewTransition(() => flushSync(() => setRoute(next)));
+      // A transition skipped by a quicker click rejects these; the route has still changed.
+      transition.ready.catch(() => undefined);
+      transition.updateCallbackDone.catch(() => undefined);
+      transition.finished.catch(() => undefined).finally(() => { if (root.dataset.vt === "nav") delete root.dataset.vt; });
+    };
+    const initial = () => setRoute(parse());
+    initial();
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, [parse]);
@@ -86,4 +110,32 @@ export function useNow(interval = 5000) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), interval); return () => window.clearInterval(timer); }, [interval]);
   return now;
+}
+
+/** Modal behaviour for drawers and the palette: Escape closes, Tab stays inside, focus returns afterwards. */
+export function useDialog<T extends HTMLElement>(close: () => void) {
+  const ref = useRef<T>(null);
+  const onClose = useRef(close);
+  useEffect(() => { onClose.current = close; });
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const node = ref.current;
+    if (node && !node.contains(document.activeElement)) {
+      const first = node.querySelector<HTMLElement>("input, textarea, select, button, [href], [tabindex]:not([tabindex='-1'])");
+      (first ?? node).focus();
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.stopPropagation(); onClose.current(); return; }
+      if (event.key !== "Tab" || !ref.current) return;
+      const items = [...ref.current.querySelectorAll<HTMLElement>("input, textarea, select, button, [href], [tabindex]:not([tabindex='-1'])")]
+        .filter(item => !item.hasAttribute("disabled") && item.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); opener?.focus?.(); };
+  }, []);
+  return ref;
 }

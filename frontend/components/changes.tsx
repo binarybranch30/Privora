@@ -7,6 +7,7 @@ import { ago, reason, stance } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
 import { BlastRadius } from "./blast";
 import { Avatar, Classification, Empty, Pill, Trace } from "./ui";
+import { TypeText } from "./type-text";
 
 export function ChangesView({ workspace, selected, openTask }: { workspace: string; selected?: string; openTask: (id: string) => void }) {
   const list = usePoll(signal => api<ChangeBrief[]>(workspace, "changes?limit=60", { signal }), 4000, workspace);
@@ -14,7 +15,7 @@ export function ChangesView({ workspace, selected, openTask }: { workspace: stri
   const current = selected ? Number(selected) : changes[0]?.id;
   const now = useNow();
   return <div className="view">
-    <header className="page-head"><div><h1>Policy changes</h1>
+    <header className="page-head"><div><h1><TypeText text="Policy changes" speed={70} delay={120} /></h1>
       <p>Every time a service publishes different terms, Privora records what changed, what it means, and which work it affects.</p></div></header>
     <div className="split">
       <nav className="list" aria-label="Policy changes">
@@ -141,7 +142,7 @@ function Investigation({ workspace, id, openTask }: { workspace: string; id: num
 
 function Stat({ value, label, tone }: { value: number; label: string; tone: "allow" | "hold" }) {
   return <div style={{ display: "grid", gap: 2 }}>
-    <span className="num" style={{ fontSize: 28, fontWeight: 600, color: value ? `var(--${tone})` : "var(--ink-3)" }}>{value}</span>
+    <span className="num" style={{ fontSize: 28, fontWeight: 600, color: value ? `var(--${tone}-deep)` : "var(--ink-3)" }}>{value}</span>
     <span className="faint" style={{ fontSize: 13, maxWidth: 180 }}>{label}</span>
   </div>;
 }

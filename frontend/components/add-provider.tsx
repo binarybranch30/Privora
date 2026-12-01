@@ -3,6 +3,7 @@
 import { Check, Plus, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, type Provider } from "@/lib/api";
+import { useDialog } from "@/lib/hooks";
 
 /** Published pages whose readings were checked by hand against their text. */
 export const SUGGESTIONS = [
@@ -71,12 +72,8 @@ export function AddProvider({ workspace, providers, close, added }: {
   const first = useRef<HTMLInputElement>(null);
   const watched = new Set(providers.map(item => item.policy_url));
 
-  useEffect(() => {
-    first.current?.focus();
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
+  const ref = useDialog<HTMLElement>(close);
+  useEffect(() => { first.current?.focus(); }, []);
 
   async function add(body: { address: string; name?: string; exact?: boolean }, working: string) {
     setBusy(working);
@@ -105,7 +102,7 @@ export function AddProvider({ workspace, providers, close, added }: {
 
   return <>
     <div className="scrim" onClick={close} />
-    <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="add-provider-title">
+    <aside ref={ref} className="drawer" role="dialog" aria-modal="true" aria-labelledby="add-provider-title">
       <div className="drawer-head">
         <div style={{ display: "grid", gap: 6 }}>
           <h2 id="add-provider-title" style={{ fontSize: 22 }}>Watch a provider’s terms</h2>
