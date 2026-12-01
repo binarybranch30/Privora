@@ -130,20 +130,49 @@ SHARING_ACT = re.compile(
     I,
 )
 # A party as the subject receiving the data: "Our partners may access your content", "Third parties may receive ...".
-# The party must be the one acting: "Our partners may access your content", not "third party services that you access"
-# or "an account you have with a third party, we'll receive information".
-PARTY_ACT = re.compile(
-    r"\b(?:partners?|affiliates?|third[- ]part(?:y|ies)|advertisers?|vendors?|service providers?|sub-?processors?|data brokers?|marketers?)"
-    r"(?:\s+(?:may|might|can|could|will|would|also|then|do|does|only|sometimes|occasionally))*"
-    r"\s+(?:access(?:es)?|receiv(?:e|es)|obtain(?:s)?|view(?:s)?)\b",
+PARTY_ACT_NEAR = re.compile(
+    r"\b(?:partners?|affiliates?|third[- ]part(?:y|ies)|advertisers?|vendors?|service providers?|sub-?processors?|data brokers?|marketers?)\b"
+    r"([^.;]{0,30})\b(?:access(?:es)?|receiv(?:e|es)|obtain(?:s)?|view(?:s)?)\b",
     I,
 )
-# "third-party products, services ..." names someone else's offering, not a recipient of the customer's data.
+# Someone else is the one receiving: "third party services that you access", "an account you have with a third party,
+# we'll receive information". Only these are skipped; "Third parties, such as advertisers, may receive" still counts.
+OWN_SUBJECT = re.compile(r"\b(?:we|you|i)(?:'ll|'d|'re|\s+(?:will|may|can|would|might|could|also|then|do))?\s*$", I)
+
+
+class _PartyAct:
+    """PARTY_ACT.search(clause): a party within a few words of receiving, unless we or you are the subject."""
+
+    @staticmethod
+    def search(clause):
+        return next((match for match in PARTY_ACT_NEAR.finditer(clause) if not OWN_SUBJECT.search(match.group(1))), None)
+
+
+PARTY_ACT = _PartyAct()
+# "links to third-party products" names someone else's offering. A third party after "with", "to" or "by" is a
+# recipient and always counts ("disclosed to third-party platforms", "shared with third-party services").
 PARTY_AS_MODIFIER = re.compile(r"\bthird[- ]part(?:y|ies)\s+(?:products?|services?|apps?|applications?|sites?|websites?|content|platforms?|"
                                r"tools?|integrations?|links?|offerings?|activities|events)\b(?!\s+providers?\b)", I)
-# What a third party publishes itself: "allow third parties to make their content available".
-THEIR_OWN = re.compile(r"\b(?:their|its) (?:own )?(?:content|information|data|materials?)\b", I)
-OURS = re.compile(r"\b(?:your|customer|customers'|user|users'|personal)\s+(?:\w+\s+)?(?:content|data|information)\b", I)
+RECIPIENT_BEFORE = re.compile(r"\b(?:with|to|by|among|between|for)\s+(?:the\s+|certain\s+|other\s+|some\s+|selected\s+|trusted\s+)?$", I)
+LINKS_BEFORE = re.compile(r"\blinks?\s+to\s+$", I)
+# A third party publishing its own material: "allow third parties to make their content and information available".
+THEIR_OWN_PUBLISHED = re.compile(
+    r"\b(?:allow|allows|let|lets|permit|permits|enable|enables)\s+third[- ]part(?:y|ies)\s+to\s+(?:make|share|publish|post|provide|offer|display)"
+    r"\s+(?:their|its)\s+(?:own\s+)?(?:content|information|data|materials?)(?:\s+and\s+(?:content|information|data|materials?))?"
+    r"(?:\s+available)?", I)
+
+
+def _without_non_recipients(clause):
+    """The clause with only those mentions of third parties removed that can't be a recipient of the customer's data."""
+    clause = THEIR_OWN_PUBLISHED.sub(" ", clause)
+    kept, last = [], 0
+    for match in PARTY_AS_MODIFIER.finditer(clause):
+        before = clause[:match.start()]
+        if RECIPIENT_BEFORE.search(before) and not LINKS_BEFORE.search(before):
+            continue
+        kept.append(clause[last:match.start()])
+        last = match.end()
+    return "".join(kept) + clause[last:]
 # Negations that don't actually rule anything out: "it is not true that we do not", "we never fail to",
 # "we cannot guarantee that ... will not", "nothing ... prevents us", "we make no commitment not to".
 HEDGED_NEGATION = re.compile(
@@ -194,9 +223,7 @@ CUSTOMER_OBLIGATION = re.compile(
 ACCESS_CONTROL = re.compile(
     r"\b(?:authori[sz]ed to access|access (?:controls?|rights|privileges|provisioning|reviews?|is (?:limited|restricted|removed|revoked))"
     r"|job (?:functions?|duties|responsibilit\w*)|need[- ]to[- ]know|least[- ]privilege|background checks?|non-?disclosure"
-    r"|confidentiality (?:agreements?|obligations?)|security (?:training|awareness)|role changes?|gaining access"
-    # "Every such access is approved by a second employee": how access already described is controlled.
-    r"|(?:every|each|any|all) such (?:access|instance|review|request))\b",
+    r"|confidentiality (?:agreements?|obligations?)|security (?:training|awareness)|role changes?|gaining access)\b",
     I,
 )
 # What happens after the agreement ends is an exit obligation, not how long content is kept in use.
@@ -501,7 +528,12 @@ SHORTER_BY_CHOICE = re.compile(
 def _retention(clause, sentence):
     if not (RETENTION_VERB.search(clause) and RETENTION_TIME.search(clause) and DATA_NOUN.search(sentence)):
         return None
-    if TERMINATION.search(sentence) or SHORTER_BY_CHOICE.search(clause):
+    if TERMINATION.search(sentence):
+        return None
+    # Remove only the customer's option; whatever else the clause says about how long content is kept still counts
+    # ("Backups are retained indefinitely, although you can request deletion sooner" is INDEFINITE).
+    clause = SHORTER_BY_CHOICE.sub(" ", clause)
+    if not (RETENTION_VERB.search(clause) and RETENTION_TIME.search(clause)):
         return None
     # "aren't stored in the 30-day logs": the period describes the logs, and the content isn't in them.
     if NEGATION.search(clause) and re.search(r"\b\d{1,4}-day\b", clause) and not re.search(r"\bfor\b[^.;]{0,20}\b\d{1,4}", clause):
@@ -544,11 +576,10 @@ def _retention(clause, sentence):
 
 
 def _sharing(clause, sentence):
+    # Only spans that can't name a recipient are removed; everything else in the clause is read as before.
+    clause = _without_non_recipients(clause)
     acts = (SHARING_VERB.search(clause) and SHARING_ACT.search(clause)) or PARTY_ACT.search(clause)
-    parties = SHARING_PARTY.search(PARTY_AS_MODIFIER.sub("", clause))
-    if not (acts and parties and DATA_NOUN.search(sentence)) or INBOUND.search(clause):
-        return None
-    if THEIR_OWN.search(clause) and not OURS.search(clause):
+    if not (acts and SHARING_PARTY.search(clause) and DATA_NOUN.search(sentence)) or INBOUND.search(clause):
         return None
     exception = EXCEPTION.search(clause)
     if LEGAL_DISCLOSURE.search(clause) or (SALE_OPT_OUT.search(clause) and not exception):
@@ -598,8 +629,15 @@ def _provider_human(clause):
 POLICY_NAME = re.compile(r"\b(?:prohibited|acceptable|restricted)\s+(?:use|content|uses)(?:\s+polic(?:y|ies))?\b", I)
 
 
+# "Every such access is approved by a second employee": how access already described is controlled. Not when it
+# adds a purpose of its own ("every such access may include reviewing content to improve our models").
+SUCH_ACCESS = re.compile(r"\b(?:every|each|any|all) such (?:access|instance|review|request)\b", I)
+
+
 def _human_review(clause, _sentence):
     clause = POLICY_NAME.sub("the use policy", clause)
+    if SUCH_ACCESS.search(clause) and not IMPROVE_PURPOSE.search(clause):
+        return None
     if not (_provider_human(clause) and HUMAN_ACTION.search(clause)) or ACCESS_CONTROL.search(clause):
         return None
     if re.search(r"\bwhere human review is appropriate\b|\bhuman oversight\b", clause, I):
