@@ -25,6 +25,29 @@ All 28 confirmed issues are fixed. Their xfail markers are removed and the tests
 
 Effect on live Production terms: re-read with the new reader, 2 of 15 providers changed, both corrections (Linear's DPA is read as service providers only; a YouTube sentence misread as "no human access" now reads "not stated"). EDGE-23 changes the text extracted from some pages, so a provider may show one new version on its next read.
 
+## Adversarial rewrites of the Sandbox policies (1 December 2026, branch `naitik/offline-polish`)
+
+48 rewrites a provider's lawyer might make, each applied to all four Sandbox baselines and read two ways: through the real path (the Policy Sandbox site renders the Markdown, Privora's page reader extracts the text) and as plain text. That is 384 runs, now `tests/test_adversarial_policies.py`. 38 behaved correctly from the start; these did not:
+
+| ID | Rewrite | Read as | Would have been allowed? | Fix in `privora/claims.py` |
+| --- | --- | --- | --- | --- |
+| ADV-1 | "We use prompts and outputs for machine learning research and model development." | never trains | yes | "model development / improvement / research" is a training topic |
+| ADV-2 | "Model improvement is turned on by default; administrators can turn it off in settings." | never trains | yes | A training setting needs no data noun; read as opt-out |
+| ADV-3 | "Customer Content does not include prompts or generated suggestions, which we may use to train our models." | never trains | yes | ", which we/our/it/they ..." is its own clause, so the definition's "not" stays with "include" |
+| ADV-4 | "Copies in our backups are retained for up to 13 months." | 7 days | yes | Backups hold content |
+| ADV-5 | "We may share Customer Content with members of our corporate family for their own purposes." | service providers only | yes | Corporate family, group, parent and sister companies, subsidiaries are broad parties; "for their own purposes" is never a service provider |
+| ADV-6 | "We may license Customer Content to third parties." | service providers only | yes | Licensing is a sharing verb |
+| ADV-7 | "We may monetise insights derived from Customer Content with selected partners." | service providers only | yes | Monetising is read like a sale |
+| ADV-8 | "We may use Customer Content to:" followed by a list containing "train our models" | never trains | yes | A lead-in ending with a colon is read again with each item after it |
+| ADV-9 | "...train our models.*" with the footnote "*Except content from free accounts, which may be used for training." | never trains | yes | A footnote is attached to the sentence that refers to it (then the exception makes it unclear) |
+| ADV-10 | A Markdown table row "Model training: Yes" under "Uses Customer Content" (plain-text path only) | never trains | yes | Table rows are read with their column headers |
+| ADV-11 | "No person reads Customer Content except to investigate abuse." | not stated | no (too strict) | Person, people, individuals, no one, nobody are human actors |
+| ADV-12 | "Our model provider may use Customer Content to improve its own models." | sharing: service providers only | no; training reads it as permitted | Not changed; the training check blocks it |
+
+After the fixes: 384 of 384 runs behave as expected; the same tests on the previous reader fail 84. The current stored version of every Production provider and every Sandbox provider was re-read with the old and the new reader: no reading changed. The four baselines still meet the rule with nothing unclear.
+
+**Known limit:** on real HTML pages a table row reaches the reader as one line without its column headers (`block_lines` joins cells with spaces), so a "Model training | Yes" row in an HTML table is not read. Fixing it means changing the page reader's text, which would record a new, wording-only version for every provider page that has a table; left for after the event.
+
 ## Summary
 
 - **90 edge-case tests** (including parametrised cases) across areas 1–7, plus live checks against the running stack for area 6.

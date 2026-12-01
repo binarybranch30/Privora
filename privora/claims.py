@@ -53,7 +53,8 @@ NEGATION = re.compile(r"\b(not|never|no|neither|nor|prohibit\w*|exclud\w*|refrai
                       r"|\b(?:restrict\w*|prevent\w*|bar|bars|barred)\b[^.;]{0,60}\bfrom\b", I)
 CLAUSE_SPLIT = re.compile(r";|\s+but\s+|,?\s+however,?\s+|,\s+(?:and|while|whereas)\s+(?=(?:we|our|your|customer|it|they|this|these|such|any|all)\b)"
                           # "We do not sell customer content and we use it to train": a negation stays on its own verb.
-                          r"|\s+and\s+(?=(?:we|it|they|our)\b)", I)
+                          r"|\s+and\s+(?=(?:we|it|they|our)\b)"
+                          r"|,\s+which\s+(?=(?:we|it|they|our)\b)", I)
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(\[0-9§])")
 SECTION_NUMBER = re.compile(r"^(?:§\s*)?\d+(?:\.\d+)*[.)]?\s+")
 
@@ -63,24 +64,28 @@ TRAINING_TOPIC = re.compile(
     # "Training" alone often means staff training; require a machine-learning context.
     rf"\btrain(?:s|ed|ing)?\b[^.;]{{0,60}}\b{ML_WORD}\b|\b{ML_WORD}\b[^.;]{{0,60}}\btrain(?:s|ed|ing)?\b"
     r"|\btrain(?:s|ed|ing)? (?:on|with|using) (?:your|customer|user|personal|submitted|our users)"
-    rf"|\b(?:improv\w*|develop\w*|build\w*|enhanc\w*|refin\w*|fine[- ]tun\w*)\b[^.;]{{0,50}}\b{ML_WORD}\b",
+    rf"|\b(?:improv\w*|develop\w*|build\w*|enhanc\w*|refin\w*|fine[- ]tun\w*)\b[^.;]{{0,50}}\b{ML_WORD}\b"
+    rf"|\b{ML_WORD}\b[^.;]{{0,20}}\b(?:development|improvement|research|enhancement)\b",
     I,
 )
+# A training setting needs no data noun: "Model improvement is turned on by default".
+TRAINING_SETTING = re.compile(
+    rf"\b{ML_WORD} (?:improvement|training)\b[^.;]{{0,40}}\b(?:by default|turned on|switched on|enabled|opt[- ]?out|opt[- ]?in|turn it off)\b", I)
 RETENTION_VERB = re.compile(r"\b(retain\w*|retention|stor(?:e|es|ed|ing)|keep|keeps|kept|delet\w*|purg\w*|eras\w*|destroy\w*|discard\w*)\b", I)
 RETENTION_TIME = re.compile(
     r"\b(days?|weeks?|months?|years?|hours?|decades?|yrs?|mos?|indefinite\w*|as long as|period|forever|permanent\w*|immediately|"
     r"after (?:processing|the request|completion|use|we process)|once processed|zero[- ]retention|no longer than)\b",
     I,
 )
-SHARING_VERB = re.compile(r"\b(shar(?:e|es|ed|ing)|disclos\w*|sell|sells|sold|selling|rent\w*|transfer\w*|provid(?:e|es|ed)|mak(?:e|es|ing)\b[^.;]{0,40}\bavailable)\b", I)
+SHARING_VERB = re.compile(r"\b(shar(?:e|es|ed|ing)|disclos\w*|sell|sells|sold|selling|rent\w*|transfer\w*|provid(?:e|es|ed)|licens(?:e|es|ed|ing)|moneti[sz]\w*|mak(?:e|es|ing)\b[^.;]{0,40}\bavailable)\b", I)
 SHARING_PARTY = re.compile(
     r"\b(third[- ]part(?:y|ies)|partners?|affiliat\w*|advertis\w*|vendors?|sub-?processors?|service providers?|"
-    r"other (?:companies|organi[sz]ations|businesses)|data brokers?|marketers?|sponsors?)\b",
+    r"other (?:companies|organi[sz]ations|businesses)|data brokers?|marketers?|sponsors?|corporate family|(?:group|parent|sister) compan(?:y|ies)|subsidiar(?:y|ies))\b",
     I,
 )
 HUMAN_ACTOR = re.compile(
     r"\b(humans?|employees?|staff|personnel|contractors?|reviewers?|moderators?|annotators?|our team|"
-    r"team members|manual(?:ly)?)\b"
+    r"team members|manual(?:ly)?|persons?|people|individuals?|no one|nobody)\b"
     # "Our trust and safety team", "the support team"; the customer's own team is excluded by CUSTOMER_SIDE.
     r"|(?<!\w)(?!(?:your|their|customer|customers|user|users|client|clients|the customer's)\b)[a-z]+(?: and [a-z]+)? team\b",
     I,
@@ -88,12 +93,12 @@ HUMAN_ACTOR = re.compile(
 # A claim must be about the customer's content or data, not products, people or services.
 DATA_NOUN = re.compile(
     r"\b(content|data|information|documents?|files?|texts?|inputs?|outputs?|prompts?|conversations?|messages?|"
-    r"submissions?|materials?|records?|code|tickets?|invoices?|uploads?)\b",
+    r"submissions?|materials?|records?|code|tickets?|invoices?|uploads?|backups?)\b",
     I,
 )
 # Sharing needs someone actually handing data over: "we share ...", or "... is shared".
 SHARING_ACT = re.compile(
-    r"\b(we|us|our company)\b[^.;]{0,50}\b(shar(?:e|es|ed|ing)|disclos\w*|provid(?:e|es)|transfer\w*|sell|sells|rent|mak(?:e|es)\b[^.;]{0,40}\bavailable|giv(?:e|es))\b"
+    r"\b(we|us|our company)\b[^.;]{0,50}\b(shar(?:e|es|ed|ing)|disclos\w*|provid(?:e|es)|transfer\w*|sell|sells|rent|licens(?:e|es)|moneti[sz]\w*|mak(?:e|es)\b[^.;]{0,40}\bavailable|giv(?:e|es))\b"
     r"|\b(is|are|be|been|being|may be|will be)\s+(?:only\s+|never\s+|not\s+)?(shared|disclosed|provided|transferred|sold|rented|made available|given)\b",
     I,
 )
@@ -178,9 +183,11 @@ OPT_IN = re.compile(
 EXCEPTION = re.compile(r"\b(unless|except|other than|only|solely|limited to|exclusively|strictly)\b", I)
 ABUSE_PURPOSE = re.compile(r"\b(abuse|safety|security|fraud|legal|law|lawful|investigat\w*|violat\w*|misuse|harm\w*|at your request|support request|troubleshoot\w*|you ask|you request|comply)\b", I)
 IMPROVE_PURPOSE = re.compile(r"\b(improv\w*|quality|train\w*|research|develop\w*|evaluat\w*|label\w*|annotat\w*|product\w*|benchmark\w*)\b", I)
-SALE = re.compile(r"\b(sell|sells|sold|selling|rent|rents|rented|renting)\b", I)
+SALE = re.compile(r"\b(sell|sells|sold|selling|rent|rents|rented|renting|moneti[sz]\w*)\b", I)
+# Whoever receives it for their own purposes is not acting for the provider: "... for their own purposes".
+OWN_PURPOSES = re.compile(r"\bfor (?:their|its) own (?:purposes|use|business(?: purposes)?|benefit)\b", I)
 BROAD_PARTY = re.compile(
-    r"\b(partners?|affiliat\w*|advertis\w*|data brokers?|marketers?|sponsors?|other (?:companies|organi[sz]ations|businesses))\b"
+    r"\b(partners?|affiliat\w*|advertis\w*|data brokers?|marketers?|sponsors?|other (?:companies|organi[sz]ations|businesses)|corporate family|(?:group|parent|sister) compan(?:y|ies)|subsidiar(?:y|ies))\b"
     r"|\bthird[- ]part(?:y|ies)\b(?!\s+(?:service providers?|sub-?processors?|vendors?|processors?))",
     I,
 )
@@ -291,9 +298,73 @@ VERB = re.compile(r"\b(?:is|are|will|won't|do|does|don't|doesn't|aren't|isn't|ma
 QUESTION_START = re.compile(r"^(?:how|what|why|when|where|which|who|can|does|do|is|are)\b", I)
 
 
+FOOTNOTE_DEFINITION = re.compile(r"^(\*(?!\*)|†|‡|\[\d{1,2}\]|[¹²³⁴⁵⁶⁷⁸⁹])\s*(?=\S)")
+FOOTNOTE_REFERENCE = r"(?<=[\w.)\]])(?:\.)?{marker}(?=[\s.,;]|$)"
+LIST_ITEM = re.compile(r"^(?:[-*•●▪]\s+|\(?[a-z0-9]{1,2}[.)]\s+)?(.+)$", I)
+
+
+def _footnoted(lines):
+    # Attach each footnote ("*Except content from free accounts ...") to the sentence that refers to it.
+    notes = {}
+    for line in lines:
+        match = FOOTNOTE_DEFINITION.match(line)
+        if match and line.count("*") <= 1:
+            notes[match.group(1)] = line[match.end():].strip().rstrip(".")
+    if not notes:
+        return lines
+    joined = []
+    for line in lines:
+        if not FOOTNOTE_DEFINITION.match(line):
+            for marker, note in notes.items():
+                line = re.sub(FOOTNOTE_REFERENCE.format(marker=re.escape(marker)), lambda _, note=note: f" ({note}).", line)
+        joined.append(line)
+    return joined
+
+
+def _table_rows(lines):
+    # A Markdown table row is read with its column headers: "| Model training | Yes |" under
+    # "| Purpose | Uses Customer Content |" becomes "Model training: Uses Customer Content."
+    header = None
+    for line in lines:
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")] if line.startswith("|") and line.endswith("|") else None
+        if cells is None:
+            header = None
+            yield line
+            continue
+        if all(re.fullmatch(r":?-{2,}:?", cell) for cell in cells if cell):
+            continue
+        if header is None:
+            header = cells
+            yield line
+            continue
+        label = cells[0]
+        for title, value in zip(header[1:], cells[1:]):
+            answer = value.strip().lower().rstrip(".")
+            if answer in {"yes", "y", "true", "allowed", "permitted", "✓", "✔", "x"}:
+                yield f"{label}: {title}."
+            elif answer in {"no", "n", "false", "never", "none", "not allowed", "✗", "✘", "-", ""}:
+                yield f"{label}: not {title}."
+            else:
+                yield f"{label}: {title}: {value}."
+
+
+def _with_list_items(lines):
+    # A lead-in ("We may use Customer Content to:") is read again with each item that follows it.
+    for index, line in enumerate(lines):
+        yield line
+        if not line.endswith(":") or len(line.split()) < 3:
+            continue
+        lead = line[:-1].rstrip()
+        for item in lines[index + 1:index + 13]:
+            if item.endswith(":") or len(item.split()) > 20:
+                break
+            body = LIST_ITEM.match(item).group(1).rstrip(".;,")
+            yield f"{lead} {body[:1].lower()}{body[1:]}."
+
+
 def sentences(text):
     """Split normalized policy text into sentences, keeping the exact source wording."""
-    for line in _joined_lines(text):
+    for line in _with_list_items(_footnoted(list(_table_rows(_joined_lines(text))))):
         for sentence in SENTENCE_SPLIT.split(line):
             sentence = sentence.strip()
             # Bullet markers ("- we use ...", "* ...", "• ...") are layout, not words.
@@ -337,7 +408,7 @@ def _clauses(sentence):
 
 
 def _training(clause, sentence):
-    if not DATA_NOUN.search(sentence):
+    if not DATA_NOUN.search(sentence) and not TRAINING_SETTING.search(sentence):
         return None
     negated = bool(NEGATION.search(clause))
     # "Google trained models", "globally trained ML models": "trained" describes a model, not training on this data.
@@ -448,6 +519,8 @@ def _sharing(clause, sentence):
             if NARROW_PARTY.search(tail) or NARROW_PARTY.search(clause):
                 return "SERVICE_PROVIDERS_ONLY"
         return "NONE"
+    if OWN_PURPOSES.search(clause):
+        return "PARTNERS"
     broad = [match.group(0) for match in BROAD_PARTY.finditer(clause)]
     # "A sub-processor is a third party engaged by us": the third party is the service provider.
     if broad and NARROW_PARTY.search(clause) and all(re.fullmatch(r"third[- ]part(?:y|ies)", item, I) for item in broad):
