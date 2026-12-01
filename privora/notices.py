@@ -23,6 +23,7 @@ import hashlib
 import imaplib
 import logging
 import re
+import ssl
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -257,13 +258,20 @@ def parse_email(raw):
             "message_id": (str(message["message-id"]).strip()[:200] or None) if message["message-id"] else None}
 
 
+def connect_verified(settings):
+    """IMAPS with the server's certificate and host name checked. imaplib's default context checks neither,
+    which would let anyone on the network path read the mailbox password and inject forged notices."""
+    return imaplib.IMAP4_SSL(settings.host, settings.port, ssl_context=ssl.create_default_context(), timeout=30)
+
+
 class ImapPoller:
     """Read unseen messages from one mailbox over IMAPS and hand each to the inbox. Off unless LIVE_NOTICE_IMAP is set."""
 
     def __init__(self, url, handle, *, seconds=300, connect=None, batch=20):
         self.settings = parse_imap_url(url)
         self.handle, self.seconds, self.batch = handle, seconds, batch
-        self.connect = connect or (lambda s: imaplib.IMAP4_SSL(s.host, s.port, timeout=30))
+        self.connect = connect or connect_verified
+
 
     def fetch_unseen(self):
         """Blocking: returns [(uid, raw bytes)] for up to `batch` unseen messages. Runs in a worker thread."""
@@ -349,8 +357,12 @@ def _state_text(state):
 class NoticeInbox:
     """Receives notices for one workspace. Everything it needs comes in from the app, so tests can inject it."""
 
-    def __init__(self, *, registry, db_factory, catalogue, refresh, fetch, senders=None, publish=None, link=None):
+    def __init__(self, *, registry, db_factory, catalogue, refresh, fetch, senders=None, publish=None, link=None,
+                 allowed_hosts=frozenset()):
         self.registry, self.db_factory = registry, db_factory
+        # The operator's LIVE_POLICY_HOSTS. A service whose terms page is on it may only be previewed on it too,
+        # so an email can't widen what Privora reads beyond what normal monitoring reads.
+        self.allowed_hosts = frozenset(host.lower() for host in allowed_hosts)
         self.catalogue, self.refresh, self.fetch = catalogue, refresh, fetch
         self.senders = senders or {}
         self.publish = publish or (lambda *args, **kwargs: None)
@@ -403,10 +415,13 @@ class NoticeInbox:
                 entry["decision"] = "INVALID"
                 result.append(entry)
                 continue
+            configured_host = (httpx.URL(configured).host or "").lower() if configured else ""
             if _key(link) == configured_key:
                 entry["decision"] = "CONFIGURED_PAGE"           # re-read anyway, through the monitor
             elif scope is None or fixture or url.host not in scope:
                 entry["decision"] = "REFUSED_OTHER_DOMAIN" if not (fixture and scope and url.host in scope) else "REFUSED_FIXTURE"
+            elif configured_host in self.allowed_hosts and (url.host or "").lower() not in self.allowed_hosts:
+                entry["decision"] = "REFUSED_NOT_ALLOWLISTED"   # stays inside LIVE_POLICY_HOSTS, like the monitor
             else:
                 try:
                     permitted_url(link, scope)
@@ -480,9 +495,9 @@ class NoticeInbox:
             if httpx.URL(final_url).host not in scope:        # the fetcher refuses off-domain redirects; check again
                 raise FetchError("URL_NOT_ALLOWLISTED")
         except FetchError as problem:
-            return {"url": url, "status": str(problem), "outcome": "UNREADABLE"}
+            return {"url": url, "status": str(problem), "outcome": "UNREADABLE", "sender_verified": False}
         except (httpx.HTTPError, OSError, ValueError, TimeoutError):
-            return {"url": url, "status": "FETCH_FAILED", "outcome": "UNREADABLE"}
+            return {"url": url, "status": "FETCH_FAILED", "outcome": "UNREADABLE", "sender_verified": False}
         states = summarize(extract_claims(content))
         with self.db_factory() as db:
             requirement = current_requirements(db, db.get(Rule, self.registry.rule.id))
@@ -499,8 +514,9 @@ class NoticeInbox:
         return {"url": final_url, "status": "OK", "digest": hashlib.sha256(content.encode()).hexdigest(),
                 "read_at": now().isoformat(), "rule_version": requirement.version if requirement else None,
                 "outcome": "WOULD_MEET_RULE" if meets else "WOULD_HOLD", "problems": problems, "changed": changed,
-                "affected": affected if not meets else [],
-                "note": "Preview only: this page was not stored as a version and changes no approval or task."}
+                "affected": affected if not meets else [], "sender_verified": False,
+                "note": "Preview only: this page was not stored as a version and changes no approval or task. "
+                        "The sender of the email was not authenticated, so treat the linked page as unverified."}
 
     def affected(self, db, service_id):
         """Confidential work registered to go to this provider: who would wait if the new terms took effect."""

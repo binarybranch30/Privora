@@ -335,3 +335,34 @@ async def test_the_imap_poller_records_unseen_messages_and_marks_them_seen():
         raise OSError("mailbox down")
     assert await ImapPoller("imaps://n:s@imap.corp.example/INBOX", handle, connect=broken).poll_once() == 0
     assert asyncio.iscoroutinefunction(poller.run)
+
+
+def test_imap_connections_verify_the_server_certificate(monkeypatch):
+    import ssl
+
+    from privora import notices
+    seen = {}
+
+    class Fake:
+        def __init__(self, host, port, ssl_context=None, timeout=None):
+            seen.update(host=host, port=port, context=ssl_context)
+
+    monkeypatch.setattr(notices.imaplib, "IMAP4_SSL", Fake)
+    poller = notices.ImapPoller("imaps://user:pw@mail.example.org:993/INBOX", lambda *_: None)
+    poller.connect(poller.settings)
+    context = seen["context"]
+    assert context is not None and context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+
+async def test_previews_stay_inside_the_operators_policy_hosts(workspace):
+    """coder.example is on LIVE_POLICY_HOSTS, so an email can't widen reading to another host on its domain."""
+    build, pages, hooks, db_factory = workspace
+    app = build(notices=True)
+    wider = "https://pages.coder.example/legal/terms-2027"
+    pages.text[wider] = TRAINING
+    async with running(app) as http:
+        await app.state.refresh("coder")
+        pages.fetched.clear()
+        result = (await http.post("/api/notices", headers=MUTATE, json=notice(body=f"New terms: {wider}"))).json()
+    assert wider not in pages.fetched and result["preview"] is None
+    assert [link["decision"] for link in result["links"]] == ["REFUSED_NOT_ALLOWLISTED"]

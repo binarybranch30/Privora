@@ -75,7 +75,7 @@ class Integrations:
         if settings.notices:
             self.inbox = NoticeInbox(registry=registry, db_factory=db_factory, catalogue=catalogue, refresh=refresh,
                                      fetch=fetch, senders=parse_senders(settings.notice_senders),
-                                     publish=self.publish, link=self.link)
+                                     publish=self.publish, link=self.link, allowed_hosts=settings.policy_hosts)
             if settings.notice_imap_url:
                 self.poller = ImapPoller(settings.notice_imap_url, self._from_mailbox, seconds=settings.notice_imap_seconds)
         self.cursor = None
