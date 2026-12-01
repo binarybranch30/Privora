@@ -277,3 +277,9 @@ The user explicitly approved these four decisions in the project conversation.
 - `PRIVORA_POLICY_SITE_LAN=1` (demo fallback, off by default) binds the **local Policy Sandbox site** to all interfaces so judges on the same hotspot can edit it. The site holds only fictional terms and stays behind its passcode, as the public Render copy already is. Privora's instances, MCP endpoints and dashboard stay on loopback, and Privora still reads the site over 127.0.0.1 with its own certificate. Why approval: it opens a listening port on the venue network.
 - `.github/workflows/keep-policy-site-awake.yml` pings the public site's `/robots.txt` every 10 minutes when the repository variable `POLICY_SITE_URL` is set. It has no permissions (`permissions: {}`) and uses no secrets.
 - The stop logic in `start.sh` / `scripts/start.ps1` now stops only processes belonging to its own checkout. Before, it could stop a different copy's Privora, including the live demo.
+
+## Merging the swarm integration branch (PR #5) · Approved 2026-12-02
+
+- Naitik (product owner) approved merging PR #5 into `master`; Sarthak relayed the approval on 2026-12-02.
+- This covers the database migration `d8e9f0a1b2c3_integrations`, the Playwright dev dependency and the vendored Public Suffix List landing on `master`.
+- Every feature above marked "Proposed, awaiting approval" is merged but **stays switched off**. Each one still needs its own go-ahead before its setting is turned on in a workspace. Merging doesn't turn any of them on.
