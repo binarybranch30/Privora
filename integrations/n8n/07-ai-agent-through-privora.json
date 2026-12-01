@@ -1,0 +1,162 @@
+{
+  "name": "Privora · n8n AI agent that sends work through Privora's MCP gate",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "f468d983-576a-519e-a5f1-c4c0faaf6f92",
+      "name": "When chat message received",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "a9bec8d6-6f8f-539b-a98a-77283817a3d8"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "You are a document assistant. You may only send documents to outside services through the Privora tools. Call list_my_workflows to see which workflows and documents you may use, check_transfer to ask what Privora would decide, and submit_task to send. Privora decides; you don't. If a task is WAITING_POLICY, tell the user it is held by Privora and why (quote the reason), and do not try another route. Never claim a held task was delivered."
+        }
+      },
+      "id": "47fde208-29ab-5171-9db3-f0d315d31a87",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        260,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-5-5",
+          "cachedResultName": "Claude Sonnet 5.5"
+        },
+        "options": {}
+      },
+      "id": "a0ea6392-195b-5b64-8a9d-434fc2e48132",
+      "name": "Anthropic Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        120,
+        520
+      ],
+      "credentials": {
+        "anthropicApi": {
+          "id": "",
+          "name": "Anthropic"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "contextWindowLength": 10
+      },
+      "id": "4baaa94e-ecd2-5e9b-8c1a-4382180abc9a",
+      "name": "Conversation memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        300,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "endpointUrl": "http://127.0.0.1:8002/mcp/",
+        "serverTransport": "httpStreamable",
+        "authentication": "bearerAuth",
+        "include": "all",
+        "options": {}
+      },
+      "id": "1362c40c-9845-563c-845e-f2d187eee018",
+      "name": "Privora MCP",
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        520
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "",
+          "name": "Privora actor token"
+        }
+      },
+      "notes": "Bearer = one actor's token from secrets/<workspace>-actors.env. Privora's MCP endpoint accepts only Host 127.0.0.1/localhost."
+    }
+  ],
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anthropic Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversation memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Privora MCP": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "privora": "integrations/n8n/07-ai-agent-through-privora.md"
+  },
+  "tags": [
+    {
+      "name": "privora"
+    },
+    {
+      "name": "mcp"
+    },
+    {
+      "name": "agent"
+    }
+  ]
+}

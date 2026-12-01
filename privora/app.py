@@ -34,6 +34,7 @@ from .alerts import HoldAlerts
 from .claims import DIMENSIONS, EXTENDED_DIMENSIONS, LABELS, describe, enforced
 from .db import Change, Receipt, Rule, Service, Version, now, sessions
 from .engine import requirement_steps
+from .integrations import Integrations
 from .live_config import LiveSettings
 from .live_connector import github_text
 from .discovery import DiscoveryError, discover as discover_terms, start_url
@@ -235,7 +236,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     registered = registry.monitored()
     queue = TaskQueue(registry, settings, db_factory, lock, read_github=read_github)
     alerts = None
-    if settings.alert_webhook:
+    if settings.alert_webhook and not settings.event_hub:   # with the event hub on, the alert is a work.held subscriber
         alerts = HoldAlerts(settings.alert_webhook, workspace=registry.workspace.id,
                             dashboard_url=settings.dashboard_url, transport=alert_transport)
         queue.alerts = alerts
@@ -281,6 +282,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             with db_factory.begin() as db:
                 service = locked_service(db, service_id)
                 source = db.get(LiveSource, service_id)
+                before = {"fetch_status": source.fetch_status, "status": service.status}
                 source.last_attempt = attempt
                 if error:
                     source.fetch_status = error
@@ -294,6 +296,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                     result = {"status": "OK", "version": version.number, "changed": change is not None,
                               "change_id": change.id if change else None}
             queue.reconcile_waiting()
+        integrations.after_refresh(service_id, result, before)
         return result
 
     async def monitor_loop():
@@ -306,6 +309,17 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 except Exception as error:  # noqa: BLE001 - one failing source must not stop the others
                     LOG.warning("Policy refresh for %s failed (%s)", service_id, type(error).__name__)
             await asyncio.sleep(registry.workspace.check_seconds)
+
+    # ------------------------------------------------------- integrations
+    def has_session(request):
+        key = request.cookies.get(COOKIE)
+        return bool(key and browser_sessions.get(key, 0) > time.monotonic())
+
+    integrations = Integrations(settings, registry, db_factory, queue=queue, catalogue=catalogue, refresh=refresh,
+                                fetch=fetch, has_session=has_session, mutation_header=MUTATION_HEADER,
+                                transport=alert_transport)
+    if integrations.alerts is not None:
+        alerts = queue.alerts = integrations.alerts
 
     # ----------------------------------------------------------------- MCP
     mcp = FastMCP("Privora", stateless_http=True, json_response=True, streamable_http_path="/")
@@ -413,9 +427,10 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             # A rule raised in the registry file takes effect like a dashboard edit.
             apply_rule_change(db, db.get(Rule, registry.rule.id), auto_authorize=registry.workspace.auto_authorize)
         queue.recover()
-        if alerts:
+        if alerts and integrations.alerts is None:
             with db_factory() as db:
                 alerts.prime(db)
+        await integrations.start(schedule)
         async with mcp.session_manager.run():
             tasks = []
             if schedule:
@@ -431,6 +446,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                     with suppress(asyncio.CancelledError):
                         await task
                 await queue.pool.close()
+                await integrations.stop()
                 if alerts:
                     with suppress(Exception):
                         await asyncio.wait_for(alerts.drain(), timeout=6)
@@ -439,6 +455,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     app = FastAPI(title=f"Privora · {registry.workspace.name}", lifespan=lifespan)
     app.mount("/mcp", mcp_app)
     app.state.queue, app.state.refresh, app.state.db_factory, app.state.alerts = queue, refresh, db_factory, alerts
+    app.state.integrations = integrations
 
     @app.middleware("http")
     async def authenticate_mcp(request, call_next):
@@ -460,9 +477,9 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         return response
 
     def admin(request: Request):
-        key = request.cookies.get(COOKIE)
-        if not key or browser_sessions.get(key, 0) <= time.monotonic():
-            raise HTTPException(401, "Sign in to this workspace")
+        if has_session(request) or integrations.token_read(request):   # a read-scoped automation token may GET
+            return
+        raise HTTPException(401, "Sign in to this workspace")
 
     def mutation(request: Request, _: Annotated[None, Depends(admin)]):
         if request.headers.get(MUTATION_HEADER) != "1":
@@ -888,6 +905,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                    "rules": result.rules, "enforcement": "preview"}
         if body.record:
             autopilot_sessions.appendleft(session)
+        integrations.after_autopilot(session)
         return jsonable_encoder({"session": session, "findings": result.findings, "sanitised": result.sanitised,
                                  "transformations": result.transformations, "decision": result.decision,
                                  "reasons": result.reasons, "rules": result.rules, "summary": result.summary})
@@ -969,6 +987,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             with db_factory.begin() as db:
                 rule = db.get(Rule, registry.rule.id)
                 current = current_requirements(db, rule)
+                approved_before = set(db.scalars(select(Service.id).where(Service.status == "APPROVED")))
                 if current and same_rule(current.requirements, requirements):
                     raise HTTPException(409, "These requirements are the same as the current rule version")
                 number = (db.scalar(select(func.max(RuleVersion.version)).where(RuleVersion.rule_id == rule.id)) or 0) + 1
@@ -977,7 +996,11 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 db.flush()
                 rule.current_version, rule.allow_public = number, body.public_allowed
                 counts = apply_rule_change(db, rule, auto_authorize=registry.workspace.auto_authorize)
+                db.flush()
+                approved_after = set(db.scalars(select(Service.id).where(Service.status == "APPROVED")))
             resumed = queue.reconcile_waiting()
+        integrations.after_rule_change(number, counts, sorted(approved_before - approved_after),
+                                       sorted(approved_after - approved_before), resumed)
         return {"version": number, "approvals_withdrawn": counts["withdrawn"], "providers_approved": counts["approved"],
                 "held_work_released": resumed or 0}
 
@@ -1039,7 +1062,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         return Response(("\ufeff" + out.getvalue()).encode("utf-8"), media_type="text/csv; charset=utf-8", headers=headers)
 
     # ----------------------------------------------------------- mutations
-    @app.post("/api/services/{service_id}/refresh", dependencies=[Depends(mutation)])
+    @app.post("/api/services/{service_id}/refresh", dependencies=[Depends(integrations.scoped("refresh"))])
     async def refresh_service(service_id: str):
         return await refresh(service_id)
 
@@ -1127,6 +1150,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                   agreement=body.evidence.strip(), opt_out="ATTESTED", no_training=True))
                 approve_current(db, service)
             queue.reconcile_waiting()
+        integrations.after_review(service_id, body.version)
         return {"status": "APPROVED"}
 
     @app.post("/api/services/{service_id}/revoke", dependencies=[Depends(mutation)])
@@ -1143,19 +1167,23 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 db.add(LiveReview(service_id=service_id, version=version.number, applicability="REVOKED",
                                   agreement=body.reason, opt_out="REVOKED", no_training=False))
             queue.reconcile_waiting()
+        integrations.after_revoke(service_id, version.number)
         return {"status": "REVOKED", "version": version.number}
 
-    @app.post("/api/tasks/{task_id}/cancel", dependencies=[Depends(mutation)])
-    async def cancel(task_id: str):
+    def cancel_reason(request):
+        return "CANCELLED_BY_AUTOMATION" if getattr(request.state, "token_name", None) else "CANCELLED_BY_REVIEWER"
+
+    @app.post("/api/tasks/{task_id}/cancel", dependencies=[Depends(integrations.scoped("tasks:cancel"))])
+    async def cancel(task_id: str, request: Request):
         async with lock:
             try:
-                queue.cancel(task_id)
+                queue.cancel(task_id, reason=cancel_reason(request))
             except TaskError as error:
                 raise HTTPException(409, str(error)) from None
         return {"status": "CANCELLED"}
 
-    @app.post("/api/changes/{change_id}/cancel-held", dependencies=[Depends(mutation)])
-    async def cancel_held(change_id: int):
+    @app.post("/api/changes/{change_id}/cancel-held", dependencies=[Depends(integrations.scoped("tasks:cancel"))])
+    async def cancel_held(change_id: int, request: Request):
         """Cancel every request this policy change is holding. Each is cancelled like a single cancel, with its own event."""
         async with lock:
             with db_factory() as db:
@@ -1165,7 +1193,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             cancelled = 0
             for task_id in ids:
                 with suppress(TaskError):  # it may have resumed or expired since the list was read
-                    queue.cancel(task_id)
+                    queue.cancel(task_id, reason=cancel_reason(request))
                     cancelled += 1
         return {"cancelled": cancelled}
 
@@ -1214,6 +1242,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 session.stopped_at = now()
         return {"active": False}
 
+    app.include_router(integrations.router(admin))
     return app
 
 

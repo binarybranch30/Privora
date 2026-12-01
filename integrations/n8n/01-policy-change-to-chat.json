@@ -1,0 +1,302 @@
+{
+  "name": "Privora · policy change to Slack, Teams or Discord",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "privora-chat",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "829fdf85-3777-5547-8c05-0b28b3e5e562",
+      "name": "Privora event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "4f42ecc5-193b-5d76-ba32-23d1d110ff83"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0dbcc99f-0511-5ddf-a662-91074e794a23",
+              "name": "webhookSecret",
+              "value": "REPLACE_WITH_THE_SECRET_FROM_LIVE_WEBHOOKS",
+              "type": "string"
+            },
+            {
+              "id": "a1a82743-11b2-548a-8ab4-8d0b45290618",
+              "name": "slackChannel",
+              "value": "#privora-alerts",
+              "type": "string"
+            },
+            {
+              "id": "75cdedef-edd5-57cb-8517-1a581973b642",
+              "name": "chatWebhookUrl",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "1ac761d4-1dda-58cb-a067-c1e1e2c48cad",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ],
+      "notes": "Edit these values after importing. Keep the webhook secret identical to the one in LIVE_WEBHOOKS."
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ JSON.stringify($json.body) }}",
+        "dataPropertyName": "expectedSignature",
+        "secret": "={{ $json.webhookSecret }}",
+        "encoding": "hex"
+      },
+      "id": "d22e6330-8ecc-5f23-ad1c-5a6540914793",
+      "name": "Compute signature",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        440,
+        300
+      ],
+      "notes": "Privora signs the compact JSON body; re-serialising the parsed body gives the same bytes."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "0da17e59-ad1d-51b6-91e3-3b2229f47db3",
+              "leftValue": "={{ $json.headers['x-privora-signature'] }}",
+              "rightValue": "=sha256={{ $json.expectedSignature }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "aff0f941-59b6-51ec-88ac-9e07d3d566d9",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"received\": $json.body.id } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "1210ad04-751b-50e4-936b-d33d6a96e81b",
+      "name": "Accept",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "invalid signature",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "50bf0c09-b766-5c83-af24-d30fef2bfaba",
+      "name": "Reject",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turn a Privora event into a chat message with the clause diff and an \"Open in Privora\" button.\n// Uses only the event's own fields: ids, names, counts, policy quotes and the dashboard link.\nconst out = [];\nfor (const item of $input.all()) {\n  const e = item.json.body;\n  const d = e.data || {};\n  const name = (d.service || d.provider || {}).name || 'A provider';\n  const lines = [];\n  if (e.type === 'policy.changed') {\n    lines.push(`*${name} changed its terms* (version ${d.change && d.change.version != null ? d.change.version : '?'})`);\n    for (const c of d.what_changed || []) {\n      lines.push(`• *${c.topic}*: ~${c.before}~ → *${c.after}*`);\n      if (c.quotes && c.quotes.length) lines.push(`> ${c.quotes[0]}`);\n    }\n    lines.push(d.status === 'APPROVED'\n      ? 'The new terms still meet your rule.'\n      : `Confidential work to ${name} now waits for review. Held right now: ${d.held_tasks || 0}.`);\n  } else if (e.type === 'work.held') {\n    lines.push(`*Privora is holding ${d.held_tasks} confidential task${d.held_tasks === 1 ? '' : 's'} for ${name}.*`);\n    for (const c of (d.change && d.change.what_changed) || []) lines.push(`• *${c.topic}*: ~${c.before}~ → *${c.after}*`);\n  } else {\n    lines.push(d.text || e.type);\n  }\n  const text = lines.join('\\n');\n  const blocks = [{ type: 'section', text: { type: 'mrkdwn', text } }];\n  if (e.link) {\n    blocks.push({ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Open in Privora' }, url: e.link }] });\n  }\n  out.push({ json: { text, blocks, link: e.link, type: e.type, eventId: e.id } });\n}\nreturn out;\n"
+      },
+      "id": "6a9196a7-d424-5933-9eda-df50dcd69bf2",
+      "name": "Format message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('Config').first().json.slackChannel }}",
+          "mode": "name"
+        },
+        "messageType": "block",
+        "blocksUi": "={{ JSON.stringify({ blocks: $json.blocks }) }}",
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "id": "e26ec51a-2bb5-581e-a762-11e4395d4289",
+      "name": "Post to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        100
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "",
+          "name": "Slack bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.chatWebhookUrl }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.text + '\\n' + ($json.link || ''), content: $json.text + '\\n' + ($json.link || '') }) }}",
+        "options": {}
+      },
+      "id": "d32cc879-c951-51ad-8e8e-49832d1e85aa",
+      "name": "Post to Teams or Discord",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ],
+      "disabled": true,
+      "notes": "Optional: enable and set chatWebhookUrl in Config to a Teams or Discord incoming webhook."
+    }
+  ],
+  "connections": {
+    "Privora event": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Compute signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Accept",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept": {
+      "main": [
+        [
+          {
+            "node": "Format message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format message": {
+      "main": [
+        [
+          {
+            "node": "Post to Slack",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Post to Teams or Discord",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "privora": "integrations/n8n/01-policy-change-to-chat.md"
+  },
+  "tags": [
+    {
+      "name": "privora"
+    },
+    {
+      "name": "alerts"
+    }
+  ]
+}

@@ -1,0 +1,259 @@
+{
+  "name": "Privora · daily digest email at 9:00",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "9ea6501b-6e74-5189-b4c0-d380ae0ad750",
+      "name": "Every day at 9:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e4bfaddb-a4fc-57ef-8ada-02fd54ee3c0a",
+              "name": "privoraUrl",
+              "value": "http://127.0.0.1:8002",
+              "type": "string"
+            },
+            {
+              "id": "01a72df7-2081-5b1a-9b7d-57fdad717d1e",
+              "name": "dashboardUrl",
+              "value": "http://127.0.0.1:3000",
+              "type": "string"
+            },
+            {
+              "id": "36d45e60-81b4-5671-a22f-60b7747731f8",
+              "name": "to",
+              "value": "privacy-team@example.com",
+              "type": "string"
+            },
+            {
+              "id": "653632cd-0b77-5328-8c45-566da8f2c722",
+              "name": "from",
+              "value": "privora@example.com",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1cf469a-c5be-5a4f-a097-3efdb32df34b",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.privoraUrl }}/api/overview",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "3dd97e73-174b-5cc4-8d91-6e744a7ce632",
+      "name": "Get overview",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Privora read token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.privoraUrl }}/api/changes?limit=50",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "80baf4a0-7386-5783-b20a-02511d5bb09c",
+      "name": "Get changes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Privora read token"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.privoraUrl }}/api/notices/upcoming",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "0f1398ec-1cb7-53bc-b67c-a9095a78633f",
+      "name": "Get upcoming notices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Privora read token"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Returns 404 when the vendor-notice inbox is off; the digest then says none were announced.",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the 9:00 digest from Privora's dashboard API (read-scoped token). Counts, names and dates only.\nconst esc = s => String(s == null ? '' : s).replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));\nconst overview = $('Get overview').first().json;\nconst changes = $('Get changes').all().map(i => i.json).filter(c => c && c.id != null);\nconst upcomingItem = $('Get upcoming notices').first();\nconst upcoming = (upcomingItem && upcomingItem.json && upcomingItem.json.upcoming) || [];\nconst since = Date.now() - 24 * 3600 * 1000;\nconst recent = changes.filter(c => c.observed_at && Date.parse(c.observed_at) >= since && c.previous_version != null);\nconst approvedNow = recent.filter(c => c.enforcement === 'APPROVED');\nconst counts = overview.counts_24h || {};\nconst dash = $('Config').first().json.dashboardUrl;\nconst ws = (overview.workspace || {}).id || '';\nconst rows = recent.map(c => `<li><b>${esc(c.service)}</b> version ${esc(c.version)}: ${esc(c.relevance)}, ${c.enforcement === 'APPROVED' ? 'still approved' : 'needs review'}${c.held ? `, ${c.held} held` : ''}</li>`).join('');\nconst soon = upcoming.map(u => `<li>${esc(u.summary)} (${esc(u.days_until)} days)</li>`).join('');\nconst html = `<h2>Privora daily digest · ${esc((overview.workspace || {}).name || ws)}</h2>\n<p><b>${overview.waiting || 0}</b> confidential task(s) are held right now.\nIn the last 24 hours: ${counts.DELIVERED || 0} delivered, ${counts.WAITING_POLICY || 0} held, ${counts.BLOCKED || 0} blocked.</p>\n<h3>What changed (${recent.length})</h3><ul>${rows || '<li>No provider changed its terms.</li>'}</ul>\n<h3>Approved (${approvedNow.length})</h3><ul>${approvedNow.map(c => `<li>${esc(c.service)} version ${esc(c.version)}</li>`).join('') || '<li>None.</li>'}</ul>\n<h3>Announced changes</h3><ul>${soon || '<li>None announced.</li>'}</ul>\n<p><a href=\"${esc(dash)}/#/${esc(ws)}/changes\">Open Privora</a></p>`;\nreturn [{ json: { subject: `Privora: ${overview.waiting || 0} held, ${recent.length} change(s) in 24 h`, html } }];\n"
+      },
+      "id": "c7ad7e5b-46c3-55b3-99c2-03a9fabf8e89",
+      "name": "Compose digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $('Config').first().json.from }}",
+        "toEmail": "={{ $('Config').first().json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "6a907982-e5ac-5bfe-976f-f9cf29429118",
+      "name": "Send email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        300
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every day at 9:00": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Get overview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get overview": {
+      "main": [
+        [
+          {
+            "node": "Get changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get changes": {
+      "main": [
+        [
+          {
+            "node": "Get upcoming notices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get upcoming notices": {
+      "main": [
+        [
+          {
+            "node": "Compose digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose digest": {
+      "main": [
+        [
+          {
+            "node": "Send email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "privora": "integrations/n8n/04-daily-digest-email.md"
+  },
+  "tags": [
+    {
+      "name": "privora"
+    },
+    {
+      "name": "digest"
+    }
+  ]
+}
