@@ -303,3 +303,15 @@ The user explicitly approved these four decisions in the project conversation.
   - **Vendor notices by mail:** `LIVE_NOTICE_IMAP` (posting a notice through the API works without it).
   - **Rerouting (F1):** a workflow that lists `alternatives`. No Sandbox workflow does yet, because every Sandbox provider offers a different processor.
   - **Extended dimensions (F2):** only enforced once a rule version lists accepted values for them. Neither workspace's rule does yet.
+
+## 2026-12-02: Gemini as an alternative model for reading suggestions (C1)
+
+- **Decision (Naitik):** reading suggestions may use Google Gemini instead of Claude. It is set with `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default `gemini-3.8-flash`) in the workspace's `.env.<workspace>`.
+- **Claude still takes precedence:** if `ANTHROPIC_API_KEY` is also set, Claude is used.
+- **Implementation:** the backend only, in `privora/reading_assist.py`, `privora/live_config.py` and `privora/app.py`. It calls the Gemini `generateContent` endpoint over httpx, which is already a dependency, so no new package was added.
+- **Unchanged:**
+  - The prompt and the output schema are the same as for Claude.
+  - Only the provider's public terms are sent.
+  - Every suggestion still goes through `verify()`: the topic must be unclear, the reading must be a known value, and the quote must appear word for word in the stored text.
+  - Suggestions stay advisory and never change a claim, approval, rule or decision.
+- **Labels:** the label names the model that made the suggestion, and the API response includes `provider`.

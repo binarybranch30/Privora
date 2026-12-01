@@ -343,3 +343,13 @@ Run on branch `feat/switch-on-approved-features`. Every new default is listed in
 - **Not run:** anything that needs a real Anthropic, Slack, ElevenLabs, SMTP, IMAP or n8n account. Those features are on, but do nothing until their keys are set.
 - **First CI run of `e2e.yml` on a pull request:** it failed at `npx playwright install --with-deps chromium` with "Playwright does not support chromium on ubuntu26.04-x64", because `ubuntu-latest` is now Ubuntu 26.04. The job is now pinned to `ubuntu-24.04`.
 - **Second e2e CI run (Ubuntu 24.04):** `playwright install --with-deps` hung for 18 minutes in `apt-get update` against the Azure Ubuntu mirror, so I cancelled it. The step now installs only the browser, since the runner image already ships Chrome's libraries, and has a 10-minute limit.
+
+## 2026-12-02: Gemini for reading suggestions
+
+- **Live call to `gemini-3.8-flash`:** with sample terms that had two unclear topics, it returned `OK` with 2 suggestions (training `OPT_OUT`, retention `INDEFINITE`). Both quotes passed `verify()`, and none were discarded.
+  - `gemini-2.5-flash` was rejected first with "no longer available to new users".
+- **Running Sandbox (8002):** restarted with `GEMINI_API_KEY` set. `GET /api/services/<id>/suggestions` reported `provider: gemini, available: true` for codepilot, financeparse, supportflow and docmind.
+- **`pytest tests/`:** 48 failed. The same 48 fail with this change stashed, so they come before it. Most are a `ListError` saying the vendored Public Suffix List doesn't match its manifest, likely line endings in this Windows checkout. Everything else passed.
+- **Not run:**
+  - Frontend lint and build, because no frontend code changed.
+  - `ruff`, because it isn't installed in the venv.

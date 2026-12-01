@@ -33,6 +33,9 @@ class LiveSettings:
     # Optional: send allowed work for providers with receiver = "anthropic" to the Anthropic API.
     anthropic_api_key: str = field(default="", repr=False)
     anthropic_model: str = DEFAULT_MODEL
+    # Optional: Google Gemini for reading suggestions when no Anthropic key is set.
+    gemini_api_key: str = field(default="", repr=False)
+    gemini_model: str = "gemini-3.8-flash"
     # Optional: POST a short message here when a policy change makes work wait (the URL may hold a secret).
     alert_webhook: str = field(default="", repr=False)
     dashboard_url: str = "http://127.0.0.1:3000"
@@ -68,6 +71,8 @@ class LiveSettings:
             actor_tokens=load_actor_tokens(tokens_file, base=path.parent) if tokens_file else {},
             anthropic_api_key=(values.get("ANTHROPIC_API_KEY") or "").strip(),
             anthropic_model=(values.get("ANTHROPIC_MODEL") or "").strip() or DEFAULT_MODEL,
+            gemini_api_key=(values.get("GEMINI_API_KEY") or "").strip(),
+            gemini_model=(values.get("GEMINI_MODEL") or "").strip() or "gemini-3.8-flash",
             alert_webhook=(values.get("LIVE_ALERT_WEBHOOK") or "").strip(),
             dashboard_url=(values.get("LIVE_DASHBOARD_URL") or "").strip() or "http://127.0.0.1:3000",
             event_hub=switch(values.get("LIVE_EVENT_HUB")),
@@ -95,6 +100,8 @@ class LiveSettings:
             raise ValueError("Configure distinct admin and MCP secrets of at least 24 characters")
         if not MODEL_ID.fullmatch(self.anthropic_model):
             raise ValueError("ANTHROPIC_MODEL must be a model ID such as claude-sonnet-5-5")
+        if not re.fullmatch(r"gemini-[a-z0-9.-]{1,60}", self.gemini_model):
+            raise ValueError("GEMINI_MODEL must be a Gemini model ID such as gemini-3.8-flash")
         if self.alert_webhook:
             check_webhook_url(self.alert_webhook)
         if self.webhooks:

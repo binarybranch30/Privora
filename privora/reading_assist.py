@@ -8,8 +8,9 @@ Every suggestion must quote the policy. A quote that doesn't appear in the store
 only line breaks and repeated spaces), a topic that wasn't unclear, or a reading outside the topic's known values
 is discarded. The policy text is published by the provider and is treated as untrusted data in the prompt.
 
-Off unless the workspace sets `reading_suggestions = true`, `ANTHROPIC_API_KEY` is configured and the `anthropic`
-package is installed (not a dependency yet: adding it needs the product owner's approval).
+Off unless the workspace sets `reading_suggestions = true` and a model key is configured: `ANTHROPIC_API_KEY`
+(Claude, through the `anthropic` package) or `GEMINI_API_KEY` (Google Gemini, called over HTTPS with httpx; no
+extra package). Claude is used when both are set. Either way the same verification applies to every suggestion.
 """
 import json
 import logging
@@ -22,7 +23,17 @@ LOG = logging.getLogger(__name__)
 MODEL = "claude-opus-5-5"
 MAX_POLICY_CHARS = 120_000
 MAX_STORED = 200
-LABEL = "Suggested by Claude (a language model). Not used for any decision: the reading stays unclear until a person reviews it."
+GEMINI_MODEL = "gemini-3.8-flash"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+PROVIDER_NAMES = {"anthropic": "Claude", "gemini": "Gemini"}
+
+
+def label_for(provider):
+    return (f"Suggested by {PROVIDER_NAMES.get(provider, 'a model')} (a language model). Not used for any decision: "
+            "the reading stays unclear until a person reviews it.")
+
+
+LABEL = label_for("anthropic")
 VALUES = {
     "training": {"PROHIBITED", "OPT_IN", "OPT_OUT", "PERMITTED"},
     "sharing": {"NONE", "SERVICE_PROVIDERS_ONLY", "PARTNERS", "SALE"},
@@ -141,6 +152,46 @@ def ask_claude(client, text, states, *, model=MODEL):
         return "MALFORMED", None
 
 
+class GeminiClient:
+    """A minimal Gemini generateContent client over httpx (already a dependency). The key goes in a header."""
+
+    gemini = True
+
+    def __init__(self, api_key, *, timeout=120.0):
+        import httpx  # noqa: PLC0415
+        self.http = httpx.Client(timeout=timeout, headers={"x-goog-api-key": api_key}, follow_redirects=False)
+
+    def generate(self, model, body):
+        response = self.http.post(GEMINI_URL.format(model=model), json=body)
+        response.raise_for_status()
+        return response.json()
+
+
+def ask_gemini(client, text, states, *, model=GEMINI_MODEL):
+    """One generateContent call with a JSON schema for the answer. Returns (status, raw suggestions or None)."""
+    body = {
+        "systemInstruction": {"parts": [{"text": SYSTEM}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt(text, states)}]}],
+        "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": SCHEMA,
+                             "maxOutputTokens": 16000},
+    }
+    data = client.generate(model, body)
+    if (data.get("promptFeedback") or {}).get("blockReason"):
+        return "REFUSED", None
+    candidate = (data.get("candidates") or [{}])[0]
+    reason = candidate.get("finishReason", "")
+    if reason in {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"}:
+        return "REFUSED", None
+    if reason == "MAX_TOKENS":
+        return "INCOMPLETE", None
+    body_text = "".join(part.get("text", "") for part in (candidate.get("content") or {}).get("parts", [])
+                        if not part.get("thought"))
+    try:
+        return "OK", json.loads(body_text).get("suggestions", [])
+    except (ValueError, AttributeError):
+        return "MALFORMED", None
+
+
 def default_client(api_key):
     """The Anthropic client, or None when the SDK isn't installed."""
     try:
@@ -153,8 +204,16 @@ def default_client(api_key):
 class ReadingSuggestions:
     """Suggestions per (service, version), kept in memory only: at most 200, cleared on restart."""
 
-    def __init__(self, *, enabled, api_key, client_factory=default_client, model=MODEL):
-        self.enabled, self.api_key, self.client_factory, self.model = enabled, api_key, client_factory, model
+    def __init__(self, *, enabled, api_key, client_factory=None, model=None, gemini_api_key="", gemini_model=GEMINI_MODEL):
+        # Claude when an Anthropic key is set, otherwise Gemini when a Gemini key is set.
+        self.provider = "gemini" if (gemini_api_key and not api_key) else "anthropic"
+        if self.provider == "gemini":
+            self.api_key, self.model = gemini_api_key, model or gemini_model
+            self.client_factory = client_factory or GeminiClient
+        else:
+            self.api_key, self.model = api_key, model or MODEL
+            self.client_factory = client_factory or default_client
+        self.enabled, self.label = enabled, label_for(self.provider)
         self.store = {}
         self._client = None
 
@@ -162,7 +221,7 @@ class ReadingSuggestions:
         if not self.enabled:
             return False, "Reading suggestions are switched off for this workspace (reading_suggestions, awaiting approval)."
         if not self.api_key:
-            return False, "No ANTHROPIC_API_KEY is configured for this workspace."
+            return False, "No ANTHROPIC_API_KEY or GEMINI_API_KEY is configured for this workspace."
         if self._client is None:
             self._client = self.client_factory(self.api_key)
         if self._client is None:
@@ -182,13 +241,14 @@ class ReadingSuggestions:
             raise RuntimeError(why)
         unclear = {name for name, state in states.items() if state.status == "AMBIGUOUS"}
         try:
-            status, raw = ask_claude(self._client, text, states, model=self.model)
+            ask = ask_gemini if getattr(self._client, "gemini", False) else ask_claude
+            status, raw = ask(self._client, text, states, model=self.model)
         except Exception as error:  # noqa: BLE001 - any SDK or network failure leaves the reading unclear
             LOG.warning("Reading suggestion for %s v%s failed (%s)", service_id, version, type(error).__name__)
             status, raw = "UNAVAILABLE", None
         kept, discarded = verify(raw, text=text, unclear=unclear) if raw is not None else ([], [])
         record = {"service_id": service_id, "version": version, "status": status, "model": self.model,
-                  "generated_at": datetime.now(UTC), "label": LABEL, "unclear": sorted(unclear),
+                  "generated_at": datetime.now(UTC), "label": self.label, "provider": self.provider, "unclear": sorted(unclear),
                   "suggestions": kept, "discarded": discarded}
         self.store[(service_id, version)] = record
         while len(self.store) > MAX_STORED:

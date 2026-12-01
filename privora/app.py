@@ -45,7 +45,6 @@ from .mcp_common import locked_service
 from .models import Actor, PolicyClaim, RuleVersion, Task, TaskEvent, Workflow, WorkloadSession
 from .policy_state import (apply_rule_change, approve_current, current_requirements, record_observation, revoke_current,
                            version_row, version_states)
-from .reading_assist import LABEL as READING_LABEL
 from .reading_assist import ReadingSuggestions
 from .registry import ConfidentialRequirements, load_registry, sync_registry, token_hash
 from .tasks import TaskError, TaskQueue, active_session, aware, delivery_view, evaluate, status_counts, task_view
@@ -962,10 +961,12 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
 
     # ------------------------------------- reading suggestions (proposed, awaiting approval)
     suggestions = ReadingSuggestions(enabled=registry.workspace.reading_suggestions, api_key=settings.anthropic_api_key,
+                                     gemini_api_key=getattr(settings, "gemini_api_key", ""),
+                                     gemini_model=getattr(settings, "gemini_model", "gemini-3.8-flash"),
                                      **({"client_factory": suggestion_client} if suggestion_client else {}))
 
     def suggestion_view(record, service, available, why):
-        return {"available": available, "reason": why, "label": READING_LABEL, "version": service.current_version,
+        return {"available": available, "reason": why, "label": suggestions.label, "provider": suggestions.provider, "version": service.current_version,
                 "status": record["status"] if record else None, "model": record["model"] if record else None,
                 "generated_at": record["generated_at"] if record else None,
                 "suggestions": record["suggestions"] if record else [], "discarded": len(record["discarded"]) if record else 0}
@@ -982,8 +983,8 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
 
     @app.post("/api/services/{service_id}/suggestions", dependencies=[Depends(mutation)])
     async def suggest_readings(service_id: str):
-        """Ask Claude for suggested readings of the current version's unclear topics. Sends the provider's public
-        terms (and nothing else) to the Anthropic API. The result is stored in memory and changes nothing."""
+        """Ask the configured model (Claude or Gemini) for suggested readings of the current version's unclear topics.
+        Sends the provider's public terms (and nothing else) to that model's API. The result is stored in memory and changes nothing."""
         with db_factory() as db:
             service = db.get(Service, service_id)
             if service is None or service_id not in catalogue(db):
