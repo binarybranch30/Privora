@@ -63,7 +63,6 @@ async def test_review_needs_real_evidence(harness):
     assert blank.status_code == 422
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="EDGE-18: identical text at a different final URL creates a new version on every read")
 async def test_same_text_from_alternating_urls_is_not_a_new_version(tmp_path):
     url = f"sqlite:///{(tmp_path / 'ws.db').as_posix()}"
     config = Config("alembic.ini")
