@@ -187,7 +187,7 @@ STRONG = re.compile(r"\beffective\b|\btakes?\s+effect\b|\btaking\s+effect\b|\bco
                     r"\bgo(?:es)?\s+into\s+effect\b|\bwill\s+(?:apply|be\s+effective|become\s+effective)\b|\bin\s+effect\s+(?:from|on|as\s+of)\b", re.I)
 WEAK = re.compile(r"\b(?:from|starting|beginning|as\s+of|on\s+and\s+after|on)\b", re.I)
 NOT_EFFECTIVE = re.compile(r"\blast\s+(?:updated|modified|revised)\b|\bdated\b|\bpublished\s+on\b|\bsent\s+on\b", re.I)
-SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])|\n+")
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(])|\n+")   # "Jan. 3rd" stays one sentence
 
 
 def _date(match, received):
