@@ -154,3 +154,16 @@ async def test_github_connector_accepts_only_exact_resource(monkeypatch):
     result["uri"] = uri.replace("README.md", "elsewhere/README.md")
     with pytest.raises(ValueError, match="exact registered"):
         await github_text(settings, "org/test", "README.md", commit)
+
+
+def test_a_hosting_company_can_be_added_but_never_covers_its_customers():
+    from privora.live_fetch import SiteScope, registrable_domain
+
+    own = SiteScope(registrable_domain("www.squarespace.com"))
+    assert "squarespace.com" in own and "www.squarespace.com" in own
+    assert "customer.squarespace.com" not in own
+    tenant = SiteScope(registrable_domain("acme.gitbook.io"))
+    assert "docs.acme.gitbook.io" in tenant and "other.gitbook.io" not in tenant and "gitbook.io" not in tenant
+    assert registrable_domain("docs.cloud.google.com") == "google.com"
+    with pytest.raises(FetchError):
+        registrable_domain("co.uk")

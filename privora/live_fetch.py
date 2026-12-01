@@ -48,6 +48,11 @@ def registrable_domain(host):
     labels = host.lower().rstrip(".").split(".")
     if len(labels) < 2:
         raise FetchError("URL_NOT_ALLOWLISTED")
+    # The hosting company's own site (squarespace.com, www.wordpress.com) is a site of its own; SiteScope then
+    # limits it to that exact host, never its customers' subdomains.
+    bare = ".".join(labels[1:]) if labels[0] == "www" else ".".join(labels)
+    if bare in SHARED_SUFFIXES and "." in bare and bare.split(".")[-2] not in {"co", "com", "org", "net", "ac", "gov"}:
+        return bare
     # The longest shared suffix decides (bucket.s3.amazonaws.com -> bucket.s3.amazonaws.com); otherwise two labels.
     shared = [size for size in range(len(labels), 1, -1) if ".".join(labels[-size:]) in SHARED_SUFFIXES]
     keep = shared[0] + 1 if shared else 2
@@ -65,7 +70,9 @@ class SiteScope:
 
     def __contains__(self, host):
         host = str(host).lower()
-        return any(host == domain or host.endswith("." + domain) for domain in self.domains)
+        # A shared hosting domain covers only itself: its subdomains belong to other customers.
+        return any(host in (domain, "www." + domain) if domain in SHARED_SUFFIXES
+                   else host == domain or host.endswith("." + domain) for domain in self.domains)
 
     def __repr__(self):
         return f"SiteScope({self.domain!r})"
