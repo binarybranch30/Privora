@@ -1,0 +1,29 @@
+# Keeps the generated "Project profile" section of README.md up to date (tools/whackiest).
+name: README (wHACKiest)
+
+on:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - README.md
+      - "**/*.lock"
+      - "**/package-lock.json"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: whackiest-readme
+  cancel-in-progress: true
+
+jobs:
+  readme:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./tools/whackiest
+        with:
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          mode: pr

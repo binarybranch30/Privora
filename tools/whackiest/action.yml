@@ -1,0 +1,68 @@
+name: wHACKiest README
+description: Keep a project-specific README section up to date from the repository's contents and problem statement.
+author: Team Errorists
+branding:
+  icon: book-open
+  color: purple
+
+inputs:
+  anthropic-api-key:
+    description: Optional. With a key the sections are written by Claude; without one, by deterministic rules.
+    required: false
+    default: ""
+  mode:
+    description: "pr (open or update a pull request), commit (push to the current branch) or check (fail if out of date)"
+    required: false
+    default: pr
+  branch:
+    description: Branch used for the pull request in pr mode.
+    required: false
+    default: whackiest/readme
+  github-token:
+    description: Token used to push and open the pull request.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  changed:
+    description: "'true' when the README needed an update."
+    value: ${{ steps.generate.outputs.changed }}
+  pr-url:
+    description: The pull request opened or updated in pr mode.
+    value: ${{ steps.publish.outputs.pr-url }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Install the Claude SDK
+      if: inputs.anthropic-api-key != ''
+      shell: bash
+      run: python -m pip install --quiet "anthropic>=0.70"
+
+    - name: Generate the README
+      id: generate
+      shell: bash
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        WHACKIEST_AI: ${{ inputs.anthropic-api-key != '' && '1' || '0' }}
+      run: |
+        if [ "${{ inputs.mode }}" = "check" ]; then
+          python "${{ github.action_path }}/whackiest.py" readme --check
+          exit $?
+        fi
+        python "${{ github.action_path }}/whackiest.py" readme --write
+        if git diff --quiet -- README.md; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+
+    - name: Publish
+      id: publish
+      if: steps.generate.outputs.changed == 'true' && inputs.mode != 'check'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        MODE: ${{ inputs.mode }}
+        BRANCH: ${{ inputs.branch }}
+      run: bash "${{ github.action_path }}/scripts/publish_readme.sh"
