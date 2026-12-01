@@ -13,6 +13,11 @@ Settings (environment):
                                 sign-ins survive a restart or redeploy. Its folder is created if missing.
     POLICY_SITE_RESET_PASSCODE  passcode for "Reset the Sandbox" (defaults to POLICY_SITE_PASSCODE)
     POLICY_SITE_PUBLIC_URL      the site's public address, shown on /qr (default: the address it was reached at)
+    POLICY_SITE_BEHIND_PROXY    "1" when a reverse proxy (Render, a load balancer) forwards requests: wrong-passcode
+                                limits are then counted per visitor from X-Forwarded-For instead of per proxy, and
+                                the editor cookie is always marked Secure
+    POLICY_SITE_PROXY_HOPS      how many trusted proxies append to X-Forwarded-For (default 1): the visitor is the
+                                entry that many places from the right; entries further left are the visitor's own claim
     POLICY_SITE_JUDGE_SESSIONS  "1" turns on per-judge sessions (proposed, off by default): each sign-in gets a
                                 short session code that tags its edits, and a stale editor can't overwrite
                                 someone else's newer revision
@@ -20,13 +25,14 @@ Settings (environment):
 import difflib
 import hashlib
 import html
+import ipaddress
 import logging
 import os
 import re
 import secrets
 import sqlite3
 import time
-from collections import defaultdict, deque
+from collections import deque
 from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,7 +60,10 @@ COOKIE = "policy_editor"
 # Revisions that only restore the baseline; a newer baseline file may replace them at startup.
 BASELINE_AUTHORS = {"baseline", "reset"}
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # no I, O, 0 or 1
-FAILED_LIMIT, FAILED_WINDOW = 10, 600                 # wrong passcodes per client per 10 minutes
+BEHIND_PROXY = os.environ.get("POLICY_SITE_BEHIND_PROXY", "").strip().lower() in {"1", "true", "yes", "on"}
+PROXY_HOPS = max(1, int(os.environ.get("POLICY_SITE_PROXY_HOPS", "1") or 1))
+FAILED_LIMIT, FAILED_WINDOW = 10, 600                 # wrong passcodes per visitor and purpose per 10 minutes
+MAX_TRACKED = 10_000                                  # visitors with recent failures kept in memory
 
 PROVIDERS = {
     "codepilot": {"name": "CodePilot", "tagline": "Automated code review for modern teams", "accent": "#7c9cff"},
@@ -79,7 +88,7 @@ SUGGESTIONS = [
     ("Unclear wording", "We may keep some customer information for an extended period."),
 ]
 
-_failures: dict[str, deque] = defaultdict(deque)
+_failures: dict[tuple[str, str], deque] = {}
 _failures_lock = Lock()
 
 
@@ -229,23 +238,54 @@ def clean_label(value):
 
 
 def client_key(request):
-    return request.client.host if request.client else "unknown"
+    """The visitor's address. Behind a trusted proxy, the X-Forwarded-For entry the proxy itself added (counting
+    PROXY_HOPS from the right); never the left-most entries, which anyone can write. Without proxy mode the
+    header is ignored, so it can't be used to dodge the limit."""
+    direct = request.client.host if request.client else "unknown"
+    if not BEHIND_PROXY:
+        return direct
+    entries = [item.strip() for item in request.headers.get("x-forwarded-for", "").split(",") if item.strip()]
+    if len(entries) < PROXY_HOPS:
+        return direct
+    try:
+        return str(ipaddress.ip_address(entries[-PROXY_HOPS]))
+    except ValueError:
+        return direct
 
 
-def check_passcode(request, given, expected):
-    """Constant-time passcode check with a per-client limit on wrong attempts."""
-    key = client_key(request)
+def _prune(now):
+    for key in [key for key, attempts in _failures.items() if not attempts or attempts[-1] < now - FAILED_WINDOW]:
+        del _failures[key]
+    if len(_failures) > MAX_TRACKED:   # many addresses at once: keep the most recent ones
+        for key in sorted(_failures, key=lambda item: _failures[item][-1])[:len(_failures) - MAX_TRACKED]:
+            del _failures[key]
+
+
+def check_passcode(request, given, expected, purpose):
+    """Constant-time passcode check, limiting wrong attempts per visitor and per purpose ("login", "reset").
+
+    One visitor's wrong guesses never lock out another visitor, and guessing the reset passcode never blocks
+    signing in (or the other way round)."""
+    key = (purpose, client_key(request))
+    now = time.monotonic()
     with _failures_lock:
-        attempts = _failures[key]
-        while attempts and attempts[0] < time.monotonic() - FAILED_WINDOW:
+        attempts = _failures.get(key)
+        while attempts and attempts[0] < now - FAILED_WINDOW:
             attempts.popleft()
-        if len(attempts) >= FAILED_LIMIT:
+        if attempts is not None and len(attempts) >= FAILED_LIMIT:
             raise HTTPException(429, "Too many wrong passcodes. Wait ten minutes and try again.")
     if expected and secrets.compare_digest(given.encode(), expected.encode()):
         return
     with _failures_lock:
-        _failures[key].append(time.monotonic())
+        _failures.setdefault(key, deque()).append(now)
+        if len(_failures) > MAX_TRACKED:
+            _prune(now)
     raise HTTPException(401, "Wrong passcode")
+
+
+def secure_cookies(request):
+    """Mark the editor cookie Secure on HTTPS, including HTTPS that a proxy ended before forwarding to us."""
+    return request.url.scheme == "https" or BEHIND_PROXY or PUBLIC_URL.lower().startswith("https://")
 
 
 def session_text(row):
@@ -483,11 +523,11 @@ def editor(slug: str, request: Request, saved: int | None = None):
 
 @app.post("/login")
 def login(request: Request, passcode: str = Form(...), next: str = Form("/"), label: str = Form("")):
-    check_passcode(request, passcode, PASSCODE)
+    check_passcode(request, passcode, PASSCODE, "login")
     token, max_age = new_session(clean_label(label) if JUDGE_SESSIONS else "")
     target = next if re.fullmatch(r"/edit/[a-z]+", next) else "/"
     response = RedirectResponse(target, status_code=303)
-    response.set_cookie(COOKIE, token, httponly=True, samesite="lax", max_age=max_age, secure=request.url.scheme == "https")
+    response.set_cookie(COOKIE, token, httponly=True, samesite="lax", max_age=max_age, secure=secure_cookies(request))
     return response
 
 
@@ -580,7 +620,7 @@ def require_reset_configured():
 @app.post("/reset", response_class=HTMLResponse)
 def reset_page(request: Request, passcode: str = Form(...), sign_out: str = Form("")):
     require_reset_configured()
-    check_passcode(request, passcode, RESET_PASSCODE)
+    check_passcode(request, passcode, RESET_PASSCODE, "reset")
     outcome = do_reset(sign_out == "1")
     rows = "".join(f'<li>{PROVIDERS[item["slug"]]["name"]}: {"reset to the original terms" if item["changed"] else "already on the original terms"} '
                    f'(revision {item["revision"]})</li>' for item in outcome["services"])
@@ -598,7 +638,7 @@ def reset_api(request: Request):
     """`Authorization: Bearer <reset passcode>`; add `?sign_out=1` to end every editor session too."""
     require_reset_configured()
     header = request.headers.get("authorization", "")
-    check_passcode(request, header[7:] if header.startswith("Bearer ") else "", RESET_PASSCODE)
+    check_passcode(request, header[7:] if header.startswith("Bearer ") else "", RESET_PASSCODE, "reset")
     return do_reset(request.query_params.get("sign_out") == "1")
 
 
