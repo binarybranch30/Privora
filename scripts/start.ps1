@@ -106,6 +106,10 @@ if ($renew) {
     Assert-Ok 'Creating the certificate'
 }
 
+# Public Policy Sandbox site: set POLICY_SITE_URL=https://... in secrets\policy-site.env; remove the line to go back to local.
+$publicSite = if (Test-Path (Join-Path $root 'secrets\policy-site.env')) { Read-Setting (Join-Path $root 'secrets\policy-site.env') 'POLICY_SITE_URL' }
+if ($publicSite) { $env:PRIVORA_POLICY_SITE = $publicSite } else { Remove-Item env:PRIVORA_POLICY_SITE -ErrorAction SilentlyContinue }
+
 Write-Step 'Preparing workspaces (databases, secrets, migrations)'
 & $python -m scripts.provision_workspace sandbox --fixture-ca $cert
 Assert-Ok 'Provisioning the Sandbox workspace'
@@ -178,7 +182,12 @@ try { Invoke-WebRequest 'http://127.0.0.1:3000/' -UseBasicParsing -TimeoutSec 18
 Write-Host ''
 Write-Host 'Privora is running.' -ForegroundColor Green
 Write-Host "  Dashboard        http://127.0.0.1:3000"
-Write-Host "  Policy Sandbox   https://127.0.0.1:8450   passcode: $(Read-Setting $passcodeFile 'POLICY_SITE_PASSCODE')"
+if ($publicSite) {
+    Write-Host "  Policy Sandbox   $publicSite   (public; the Sandbox reads this site. Passcode: the one set on Render)"
+    Write-Host "                   local copy still at https://127.0.0.1:8450, passcode $(Read-Setting $passcodeFile 'POLICY_SITE_PASSCODE')"
+} else {
+    Write-Host "  Policy Sandbox   https://127.0.0.1:8450   passcode: $(Read-Setting $passcodeFile 'POLICY_SITE_PASSCODE')"
+}
 Write-Host '                   (your browser will warn about the local certificate; continue to the site)'
 Write-Host "  Logs             logs\"
 Write-Host "  Stop             .\stop.cmd"

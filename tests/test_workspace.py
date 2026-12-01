@@ -409,6 +409,24 @@ async def test_unreadable_terms_keep_the_last_decision_for_the_grace_period(harn
         assert statuses(db_factory)["after-grace"][0] == "DELIVERED"
 
 
+def test_sandbox_can_read_the_public_policy_site(monkeypatch):
+    from privora.registry import load_registry
+
+    monkeypatch.delenv("PRIVORA_POLICY_SITE", raising=False)
+    local = load_registry("workspaces/sandbox.toml")
+    assert all(p.fixture and p.policy_url.startswith("https://127.0.0.1:8450/p/") for p in local.providers)
+
+    monkeypatch.setenv("PRIVORA_POLICY_SITE", "https://policy.example.org/")
+    public = load_registry("workspaces/sandbox.toml")
+    assert all(not p.fixture and p.policy_url.startswith("https://policy.example.org/p/") for p in public.providers)
+    assert load_registry("workspaces/production.toml").provider("anthropic").policy_url.startswith("https://www.anthropic.com/")
+
+    for bad in ("http://policy.example.org", "https://127.0.0.1:8450", "https://policy.example.org/sub", "https://localhost"):
+        monkeypatch.setenv("PRIVORA_POLICY_SITE", bad)
+        with pytest.raises(ValueError):
+            load_registry("workspaces/sandbox.toml")
+
+
 @asynccontextmanager
 async def admin_client(app):
     """A dashboard client signed in to the test workspace, with the mutation header set."""

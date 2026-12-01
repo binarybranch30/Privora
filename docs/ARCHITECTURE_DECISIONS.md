@@ -79,6 +79,12 @@ The user explicitly approved these four decisions in the project conversation.
 - Anthropic's terms are not approved automatically: confidential work waits until a reviewer approves the current version with evidence. Public work is delivered.
 - The Overview shows the gateway animation only in the Sandbox; Production keeps the policy board.
 
+## Public Policy Sandbox site · Approved 2026-12-01
+
+- Requested by the product owner: the Policy Sandbox site can run publicly on Render (`render.yaml`, `policy_site/requirements.txt`) so judges edit the fictional providers' terms from their own devices. Privora itself stays on the demo laptop.
+- `PRIVORA_POLICY_SITE` (set by the launchers from `POLICY_SITE_URL` in `secrets/policy-site.env`) moves only Sandbox providers marked `fixture = true` with a local `/p/<slug>/privacy` address to the same path on the public site, and clears `fixture`, so they are fetched like any real provider: HTTPS, public address, robots.txt, and the host added to the allowlist by provisioning. The address must be a public `https://` origin. Without the setting nothing changes; removing it switches back to the local site.
+- Render's free tier has no persistent disk: edits reset to the baseline terms when the service restarts.
+
 ## Reviewers can withdraw an approval · Requested 2026-12-01
 
 - Requested by the product owner in the backend task brief: `POST /api/services/{id}/revoke` with a written reason, behind the admin session and the mutation header like reviews. No schema change: the withdrawal is a `live_reviews` row with applicability `REVOKED`, next to the approvals it withdraws.

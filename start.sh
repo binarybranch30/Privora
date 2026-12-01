@@ -114,6 +114,10 @@ if [ ! -f "$CERT" ] || [ -n "$(find "$CERT" -mtime +25 2>/dev/null)" ]; then
   "$PY" -m scripts.make_dev_cert certs/policy-site || fail "Creating the certificate failed."
 fi
 
+# Public Policy Sandbox site: set POLICY_SITE_URL=https://... in secrets/policy-site.env; remove the line to go back to local.
+PUBLIC_SITE="$(setting "$ROOT/secrets/policy-site.env" POLICY_SITE_URL)"
+if [ -n "$PUBLIC_SITE" ]; then export PRIVORA_POLICY_SITE="$PUBLIC_SITE"; else unset PRIVORA_POLICY_SITE; fi
+
 step "Preparing workspaces (databases, secrets, migrations)"
 "$PY" -m scripts.provision_workspace sandbox --fixture-ca "$CERT" || fail "Provisioning the Sandbox workspace failed."
 if [ "$SANDBOX_ONLY" = 0 ]; then
@@ -177,7 +181,12 @@ curl -s -o /dev/null --max-time 180 http://127.0.0.1:3000/ || true
 
 printf '\n\033[32mPrivora is running.\033[0m\n'
 echo "  Dashboard        http://127.0.0.1:3000"
-echo "  Policy Sandbox   https://127.0.0.1:8450   passcode: $(setting "$PASSCODE_FILE" POLICY_SITE_PASSCODE)"
+if [ -n "$PUBLIC_SITE" ]; then
+  echo "  Policy Sandbox   $PUBLIC_SITE   (public; the Sandbox reads this site. Passcode: the one set on Render)"
+  echo "                   local copy still at https://127.0.0.1:8450, passcode $(setting "$PASSCODE_FILE" POLICY_SITE_PASSCODE)"
+else
+  echo "  Policy Sandbox   https://127.0.0.1:8450   passcode: $(setting "$PASSCODE_FILE" POLICY_SITE_PASSCODE)"
+fi
 echo "                   (your browser will warn about the local certificate; continue to the site)"
 echo "  Logs             logs/"
 echo "  Stop             ./stop.sh"

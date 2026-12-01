@@ -10,7 +10,8 @@ About six minutes. Two parts: real providers in Production, then live enforcemen
 4. Open http://127.0.0.1:3000 (Production) and, in a second tab, https://127.0.0.1:8450 (accept the certificate warning, sign in with the passcode).
 5. On the Policy Sandbox site, select **Revert to the original terms** for every service you'll edit, so every Sandbox provider is approved.
 6. In the dashboard, switch to **Northstar Sandbox** and confirm all four services show **Approved** under Services.
-7. Have a fallback: if the venue network is bad, run `.\start.cmd -SandboxOnly` (or `./start.sh --sandbox-only`) and present the Sandbox part only.
+7. If the Sandbox uses the public Policy Sandbox site (`POLICY_SITE_URL` in `secrets/policy-site.env`), open it once to wake it up; give judges its address and passcode. If the venue internet fails, delete that line and run the launcher again to switch to the local site.
+8. Have a fallback: if the venue network is bad, run `.\start.cmd -SandboxOnly` (or `./start.sh --sandbox-only`) and present the Sandbox part only.
 
 ## Part 1: Production (real terms, about 2 minutes)
 
