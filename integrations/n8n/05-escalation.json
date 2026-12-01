@@ -1,0 +1,481 @@
+{
+  "name": "Privora · escalate blocked or long-held work to PagerDuty (or SMS)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "privora-escalation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7f2cef64-b5dc-5432-8a91-571894eac99a",
+      "name": "Privora event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "4817372d-ab16-5be5-b226-5c5b49726ecb"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a634caeb-1dad-51ab-8d1c-46a95aeeb740",
+              "name": "webhookSecret",
+              "value": "REPLACE_WITH_THE_SECRET_FROM_LIVE_WEBHOOKS",
+              "type": "string"
+            },
+            {
+              "id": "969bacdb-66ee-5945-a93e-772b7a11f057",
+              "name": "privoraUrl",
+              "value": "http://127.0.0.1:8002",
+              "type": "string"
+            },
+            {
+              "id": "8bb65ac8-900c-5f61-baed-721c46914884",
+              "name": "heldThreshold",
+              "value": "20",
+              "type": "string"
+            },
+            {
+              "id": "49e96f23-8359-5286-81fe-21e109e2cc32",
+              "name": "pagerDutyServiceId",
+              "value": "REPLACE_WITH_PAGERDUTY_SERVICE_ID",
+              "type": "string"
+            },
+            {
+              "id": "3feee8e1-db01-5287-a023-1989fe447d3c",
+              "name": "pagerDutyFrom",
+              "value": "oncall@example.com",
+              "type": "string"
+            },
+            {
+              "id": "cd465f54-b617-5506-a9e3-575f2607f0c2",
+              "name": "smsFrom",
+              "value": "+15550000000",
+              "type": "string"
+            },
+            {
+              "id": "cf2a3731-19f9-541a-b376-dba4ea511f26",
+              "name": "smsTo",
+              "value": "+15550000001",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "cc540667-1e76-5fe2-9123-23e1512520be",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ],
+      "notes": "Edit these values after importing. Keep the webhook secret identical to the one in LIVE_WEBHOOKS."
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ JSON.stringify($json.body) }}",
+        "dataPropertyName": "expectedSignature",
+        "secret": "={{ $json.webhookSecret }}",
+        "encoding": "hex"
+      },
+      "id": "eecbc2b7-69e0-5830-9d18-399531e8bf78",
+      "name": "Compute signature",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        440,
+        300
+      ],
+      "notes": "Privora signs the compact JSON body; re-serialising the parsed body gives the same bytes."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "1582c3c9-5be0-55ad-b15e-a62b4b5142ea",
+              "leftValue": "={{ $json.headers['x-privora-signature'] }}",
+              "rightValue": "=sha256={{ $json.expectedSignature }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4ead9589-c4c5-503a-933c-674060b4ed5b",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"received\": $json.body.id } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "0ed5a0c4-03d6-5978-af46-5cdd3693cb56",
+      "name": "Accept",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "invalid signature",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "5b30b9e2-465f-50dc-80a3-e55bd13ee9ef",
+      "name": "Reject",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "6793300a-4d7e-57e6-8a37-38dcb10a631b",
+              "leftValue": "={{ $json.body.type === 'work.blocked' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "42a2737d-70c8-5510-b8ab-56be7e5f548f",
+      "name": "Blocked?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 10,
+        "unit": "minutes"
+      },
+      "id": "e48b35d9-bb90-578e-8870-bebe724d4851",
+      "name": "Wait 10 minutes",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        320
+      ],
+      "webhookId": "378b10cc-74ff-5748-8b71-2c510dc8794a"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.privoraUrl }}/api/overview",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "6a134ee0-1052-56d8-beae-51e5eab2f187",
+      "name": "Held now",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        320
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Privora read token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "0389a22c-acfb-5095-b7e6-9a988063d0c8",
+              "leftValue": "={{ $json.waiting }}",
+              "rightValue": "={{ Number($('Config').first().json.heldThreshold) }}",
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8a0381fc-8f6c-55bb-9479-610560c7f257",
+      "name": "Still over the threshold?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// A short incident for the on-call person: what is blocked or held, and where to look.\nreturn $input.all().map(item => {\n  const e = $('Privora event').first().json.body;\n  const d = e.data || {};\n  const who = (d.provider || d.service || {}).name || 'a provider';\n  const waiting = item.json.waiting;\n  const title = e.type === 'work.blocked'\n    ? `Privora blocked ${d.blocked} task(s) for ${who}`\n    : `Privora is still holding ${waiting} confidential task(s) after 10 minutes`;\n  return { json: { title, details: [d.text, e.link ? `Open in Privora: ${e.link}` : null, `Event ${e.id}`].filter(Boolean).join('\\n') } };\n});\n"
+      },
+      "id": "0ee5f6f0-456e-58d7-9b92-dbffd7e241ab",
+      "name": "Describe incident",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "incident",
+        "operation": "create",
+        "title": "={{ $json.title }}",
+        "serviceId": "={{ $('Config').first().json.pagerDutyServiceId }}",
+        "email": "={{ $('Config').first().json.pagerDutyFrom }}",
+        "additionalFields": {
+          "details": "={{ $json.details }}"
+        }
+      },
+      "id": "907f2580-c1b6-5696-8916-706f0f3d6e94",
+      "name": "PagerDuty incident",
+      "type": "n8n-nodes-base.pagerDuty",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        100
+      ],
+      "credentials": {
+        "pagerDutyApi": {
+          "id": "",
+          "name": "PagerDuty"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "from": "={{ $('Config').first().json.smsFrom }}",
+        "to": "={{ $('Config').first().json.smsTo }}",
+        "message": "={{ $json.title }}"
+      },
+      "id": "0489dde2-35c7-56d4-909f-76da92d37345",
+      "name": "SMS via Twilio",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        300
+      ],
+      "disabled": true,
+      "credentials": {
+        "twilioApi": {
+          "id": "",
+          "name": "Twilio"
+        }
+      },
+      "notes": "Optional: enable for SMS instead of (or as well as) PagerDuty."
+    }
+  ],
+  "connections": {
+    "Privora event": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Compute signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Accept",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept": {
+      "main": [
+        [
+          {
+            "node": "Blocked?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Blocked?": {
+      "main": [
+        [
+          {
+            "node": "Describe incident",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait 10 minutes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 10 minutes": {
+      "main": [
+        [
+          {
+            "node": "Held now",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Held now": {
+      "main": [
+        [
+          {
+            "node": "Still over the threshold?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still over the threshold?": {
+      "main": [
+        [
+          {
+            "node": "Describe incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Describe incident": {
+      "main": [
+        [
+          {
+            "node": "PagerDuty incident",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "SMS via Twilio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "privora": "integrations/n8n/05-escalation.md"
+  },
+  "tags": [
+    {
+      "name": "privora"
+    },
+    {
+      "name": "on-call"
+    }
+  ]
+}

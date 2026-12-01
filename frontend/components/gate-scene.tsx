@@ -362,9 +362,23 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
   const counts = overview.counts;
   const held = counts.WAITING_POLICY ?? 0;
 
+  // How much the scene is scaled down on screen. Figures on the service cards grow to stay at least
+  // 14 px tall on a 1280×720 projector; the category line makes room for them.
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    const node = svgRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setScale(Math.max(0.3, entry.contentRect.width / W)));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const metaSize = Math.min(20, Math.max(11.5, 14.2 / scale));
+  const compact = metaSize > 13;
+
   return <section className={"stage" + (alarm ? (alarm % 2 ? " alarm" : " alarm2") : "")} aria-label="Live gateway">
     <div className="stage-head">
-      <div className="legend" aria-live="polite">
+      <div className="legend">
         <span><i style={{ background: "var(--allow)" }} /><b><Rolling value={counts.DELIVERED ?? 0} /></b>delivered</span>
         <span><i style={{ background: "var(--hold)" }} /><b><Rolling value={held} /></b>held at the gate</span>
         <span><i style={{ background: "var(--block)" }} /><b><Rolling value={(counts.BLOCKED ?? 0) + (counts.EXPIRED ?? 0)} /></b>stopped</span>
@@ -377,7 +391,7 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
       </div>
     </div>
 
-    <div className="stage-scroll"><svg viewBox={`0 0 ${W} ${height}`} role="img"
+    <div className="stage-scroll"><svg ref={svgRef} viewBox={`0 0 ${W} ${height}`} role="img"
       aria-label={`${actors.length} people send documents through the Privora gate to ${providers.length} services. ${held} held.`}>
 
       {/* Zones, so it is always clear where everything is. */}
@@ -455,8 +469,9 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
           <circle className="svc-dot" cx={SVC_X + 22} cy={y} r={6} />
           <text className="svc-name" x={SVC_X + 40} y={y - 12}>{provider.name}</text>
           <text className="svc-state" x={SVC_X + SVC_W - 14} y={y - 12} textAnchor="end">{approved ? "APPROVED" : "NEEDS REVIEW"}</text>
-          <text className="svc-sub" x={SVC_X + 40} y={y + 6}>{provider.category || provider.kind.toLowerCase()}</text>
-          <text className="svc-meta" x={SVC_X + 40} y={y + 23}>terms v{provider.current_version ?? "–"} · {provider.tasks.DELIVERED ?? 0} delivered</text>
+          {!compact && <text className="svc-sub" x={SVC_X + 40} y={y + 6}>{provider.category || provider.kind.toLowerCase()}</text>}
+          <text className="svc-meta" x={SVC_X + 40} y={compact ? y + 6 + metaSize * .55 : y + 23} style={{ fontSize: metaSize }}>
+            v{provider.current_version ?? "–"} · {provider.tasks.DELIVERED ?? 0} delivered</text>
         </g>;
       })}
 
@@ -571,6 +586,7 @@ function LiveBoard({ rows, names, titles, calm }: { rows: Row[]; names: Record<s
     </li>;
   };
   return <div className="live-board">
+    <Announcer rows={rows} names={names} />
     <div className="narration-head">
       <h3>Request by request</h3>
       <span className="faint" style={{ fontSize: 12 }}>{calm ? "Full motion is off, so only this board updates." : "Each row is one card above, updated as its recorded events arrive."}</span>
@@ -578,7 +594,7 @@ function LiveBoard({ rows, names, titles, calm }: { rows: Row[]; names: Record<s
     <div className="board-cols">
       <section aria-label="Happening now">
         <header><span className="pulse-dot" aria-hidden="true" />Happening now<span className="count">{live.length}{waiting ? ` · ${waiting} waiting` : ""}</span></header>
-        {live.length ? <ul aria-live="polite">{live.map(render)}</ul> : <p className="board-empty">Nothing in flight. New requests appear here the moment they are sent.</p>}
+        {live.length ? <ul>{live.map(render)}</ul> : <p className="board-empty">Nothing in flight. New requests appear here the moment they are sent.</p>}
       </section>
       <section aria-label="Done">
         <header><span className="done-dot" aria-hidden="true" />Done<span className="count">{done.length ? `last ${done.length}` : ""}</span></header>
@@ -586,4 +602,40 @@ function LiveBoard({ rows, names, titles, calm }: { rows: Row[]; names: Record<s
       </section>
     </div>
   </div>;
+}
+
+/**
+ * A polite, summarised live region for screen readers: at most every 10 seconds it says what was decided
+ * since the last summary ("3 delivered, 1 held for CodePilot"). The row lists themselves are not live
+ * regions, because they change several times a second and would interrupt constantly.
+ */
+function Announcer({ rows, names }: { rows: Row[]; names: Record<string, string> }) {
+  const [message, setMessage] = useState("No new decisions yet.");
+  const mark = useRef<{ seq: number; at: number } | null>(null);
+  const latest = useRef(rows);
+  useEffect(() => { latest.current = rows; }, [rows]);
+  useEffect(() => {
+    const summarise = () => {
+      const all = latest.current;
+      const top = all.reduce((max, row) => Math.max(max, row.seq), 0);
+      // The first look only sets the starting point: history is never announced.
+      if (!mark.current) { mark.current = { seq: top, at: Date.now() }; return; }
+      const fresh = all.filter(row => row.seq > mark.current!.seq);
+      mark.current = { seq: Math.max(top, mark.current.seq), at: Date.now() };
+      if (!fresh.length) return;
+      const count = (stages: Stage[]) => fresh.filter(row => stages.includes(row.stage)).length;
+      const heldFor = [...new Set(fresh.filter(row => row.stage === "held").map(row => names[row.provider] ?? row.provider))];
+      const parts = [
+        count(["delivered"]) ? `${count(["delivered"])} delivered` : "",
+        count(["held"]) ? `${count(["held"])} held for ${heldFor.join(" and ")}` : "",
+        count(["released"]) ? `${count(["released"])} released` : "",
+        count(["blocked", "stopped"]) ? `${count(["blocked", "stopped"])} stopped` : "",
+      ].filter(Boolean);
+      if (parts.length) setMessage(`Latest decisions: ${parts.join(", ")}.`);
+    };
+    summarise();
+    const timer = window.setInterval(summarise, 10000);
+    return () => window.clearInterval(timer);
+  }, [names]);
+  return <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">{message}</p>;
 }

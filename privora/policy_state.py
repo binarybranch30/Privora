@@ -3,7 +3,7 @@ import hashlib
 
 from sqlalchemy import select
 
-from .claims import DIMENSIONS, Claim, claims_digest, extract_claims, summarize
+from .claims import DIMENSIONS, EXTENDED_DIMENSIONS, Claim, claims_digest, digest_variants, enforced, extract_claims, summarize
 from .db import Change, Service, Version, now
 from .engine import requirements_met
 from .models import PolicyClaim, RuleVersion
@@ -33,9 +33,13 @@ def last_authorized(db, service_id):
                      .order_by(Version.number.desc()).limit(1))
 
 
-def meaning_revoked(db, service_id, meaning, *, exclude=None):
-    """Whether a reviewer withdrew approval for this meaning after it was last approved."""
-    query = select(Version.authorized_by).where(Version.service_id == service_id, Version.claims_digest == meaning,
+def meaning_revoked(db, service_id, meaning, *, exclude=None, states=None):
+    """Whether a reviewer withdrew approval for this meaning after it was last approved.
+
+    With `states`, a version counts as the same meaning if its fingerprint matches these states under any choice
+    of enforced extended topics, so a withdrawal survives a rule change that adds or drops one of them."""
+    meanings = {meaning} | (digest_variants(states) if states else set())
+    query = select(Version.authorized_by).where(Version.service_id == service_id, Version.claims_digest.in_(meanings),
                                                 Version.authorized_by.is_not(None))
     if exclude is not None:
         query = query.where(Version.id != exclude)
@@ -45,6 +49,25 @@ def meaning_revoked(db, service_id, meaning, *, exclude=None):
 def current_requirements(db, rule):
     row = db.get(RuleVersion, (rule.id, rule.current_version)) if rule and rule.current_version else None
     return row
+
+
+def enforced_dimensions(requirement):
+    """Extended topics the given rule version enforces (none for a rule written before they existed)."""
+    return enforced(requirement.requirements.get("CONFIDENTIAL")) if requirement is not None else ()
+
+
+def same_meaning(db, approved, meaning, include):
+    """Whether an approved version means what `meaning` means, judged on the topics the current rule covers.
+
+    Its stored fingerprint was taken under the rule of its day. When a rule version has since added or dropped an
+    extended topic, the approved version's own readings are fingerprinted again under the current topics (reading
+    the extended topics from its stored text first if it predates them), so a wording-only change still carries
+    the approval forward and a change on a newly enforced topic does not."""
+    if approved.claims_digest == meaning:
+        return True
+    if include:
+        backfill_extended_claims(db, approved)
+    return claims_digest(version_states(db, approved), include) == meaning
 
 
 def _state_dict(state):
@@ -66,7 +89,9 @@ def record_observation(db, service: Service, content: str, *, rule, auto_authori
 
     claims = extract_claims(content)
     states = summarize(claims)
-    meaning = claims_digest(states)
+    requirement = current_requirements(db, rule)
+    include = enforced_dimensions(requirement)
+    meaning = claims_digest(states, include)
     service.current_version = (service.current_version or 0) + 1
     version = Version(service_id=service.id, number=service.current_version, source=service.source,
                       content=content, digest=digest, claims_digest=meaning)
@@ -75,13 +100,12 @@ def record_observation(db, service: Service, content: str, *, rule, auto_authori
     db.add_all(PolicyClaim(version_id=version.id, dimension=item.dimension, value=item.value,
                            quote=item.quote, status=item.status) for item in claims)
 
-    requirement = current_requirements(db, rule)
     approved_before = last_authorized(db, service.id)
-    carried = bool(approved_before and approved_before.claims_digest == meaning)
+    carried = bool(approved_before and same_meaning(db, approved_before, meaning, include))
     meets = bool(requirement and requirements_met(states, requirement.requirements["CONFIDENTIAL"]))
     # A withdrawn approval sticks to its meaning: a reworded version is neither carried forward
     # nor approved automatically until a reviewer approves it again.
-    revoked = meaning_revoked(db, service.id, meaning, exclude=version.id)
+    revoked = meaning_revoked(db, service.id, meaning, exclude=version.id, states=states)
     # An automatic approval only ever meant "these terms met the rule". After a rule change it is carried
     # forward only if the terms still meet it; a reviewer's attestation carries forward regardless.
     if carried and not meets and approved_before.authorized_by != "ADMIN_REVIEW":
@@ -106,15 +130,16 @@ def record_observation(db, service: Service, content: str, *, rule, auto_authori
     before = version_states(db, previous)
     dimension_changes = [
         {"dimension": name, "before": _state_dict(before[name]) if name in before else None, "after": _state_dict(states[name])}
-        for name in DIMENSIONS
+        for name in DIMENSIONS + include
         if name not in before or (before[name].status, before[name].value) != (states[name].status, states[name].value)
     ]
     changed_text = " ".join(item["new"] for item in passages)
     if previous is None:
         relevance = "INITIAL"
-    elif previous.claims_digest == meaning:
+    elif previous.claims_digest == meaning or (include and claims_digest(before, include) == meaning):
         relevance = "UNRELATED"
-    elif any(claim.status == "AMBIGUOUS" and claim.quote in changed_text for claim in claims):
+    elif any(claim.status == "AMBIGUOUS" and claim.quote in changed_text and (claim.dimension in DIMENSIONS or claim.dimension in include)
+             for claim in claims):
         relevance = "AMBIGUOUS"
     else:
         relevance = "RELEVANT"
@@ -127,6 +152,20 @@ def record_observation(db, service: Service, content: str, *, rule, auto_authori
     db.add(change)
     db.flush()
     return version, change
+
+
+def backfill_extended_claims(db, version):
+    """Read the extended topics of a version stored before they existed. The four original topics, and so the
+    version's existing fingerprint, are left exactly as they are. Idempotent: a version that already has extended
+    readings, or whose text has none, gains nothing new."""
+    if version is None or db.scalar(select(PolicyClaim.id).where(PolicyClaim.version_id == version.id,
+                                                                  PolicyClaim.dimension.in_(EXTENDED_DIMENSIONS)).limit(1)):
+        return 0
+    added = [item for item in extract_claims(version.content) if item.dimension in EXTENDED_DIMENSIONS]
+    db.add_all(PolicyClaim(version_id=version.id, dimension=item.dimension, value=item.value,
+                           quote=item.quote, status=item.status) for item in added)
+    db.flush()
+    return len(added)
 
 
 def apply_rule_change(db, rule, *, auto_authorize):
@@ -144,7 +183,10 @@ def apply_rule_change(db, rule, *, auto_authorize):
         version = version_row(db, service.id, service.current_version)
         if version is None:
             continue
-        meets = requirements_met(version_states(db, version), requirement.requirements["CONFIDENTIAL"])
+        if enforced_dimensions(requirement):
+            backfill_extended_claims(db, version)
+        states = version_states(db, version)
+        meets = requirements_met(states, requirement.requirements["CONFIDENTIAL"])
         approved = service.approved_version == service.current_version
         if approved:
             if service.approval_origin != "ADMIN_REVIEW" and not meets:
@@ -152,7 +194,7 @@ def apply_rule_change(db, rule, *, auto_authorize):
                 service.verified_no_training = False
                 service.reason = "RULE_CHANGED"
                 counts["withdrawn"] += 1
-        elif auto_authorize and meets and not meaning_revoked(db, service.id, version.claims_digest):
+        elif auto_authorize and meets and not meaning_revoked(db, service.id, version.claims_digest, states=states):
             _authorize(service, version, "AUTO")
             service.reason = "CLAIMS_MEET_REQUIREMENTS"
             counts["approved"] += 1

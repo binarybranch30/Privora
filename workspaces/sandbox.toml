@@ -66,6 +66,51 @@ policy_url = "https://127.0.0.1:8450/p/docmind/privacy"
 fixture = true
 processors = ["summarize", "contract_review"]
 
+[[providers]]
+id = "translatex"
+name = "TranslateX"
+category = "Translation"
+description = "Translates business documents with a reviewed glossary and says how much it covered."
+policy_url = "https://127.0.0.1:8450/p/translatex/privacy"
+fixture = true
+processors = ["translate_text"]
+
+[[providers]]
+id = "meetingiq"
+name = "MeetingIQ"
+category = "Meeting minutes"
+description = "Turns meeting notes into owners, due dates, decisions and open questions."
+policy_url = "https://127.0.0.1:8450/p/meetingiq/privacy"
+fixture = true
+processors = ["meeting_actions"]
+
+[[providers]]
+id = "vectorvault"
+name = "VectorVault"
+category = "Search index"
+description = "Chunks documents and indexes them for semantic search."
+policy_url = "https://127.0.0.1:8450/p/vectorvault/privacy"
+fixture = true
+processors = ["chunk_index"]
+
+[[providers]]
+id = "marketforge"
+name = "MarketForge"
+category = "Marketing copy checks"
+description = "Checks marketing copy for unsupported claims, risky terms, readability and brand consistency."
+policy_url = "https://127.0.0.1:8450/p/marketforge/privacy"
+fixture = true
+processors = ["marketing_check"]
+
+[[providers]]
+id = "voiceforge"
+name = "VoiceForge"
+category = "Meeting recordings"
+description = "Transcribes recorded meetings: speakers, talk time, decisions and actions. Recordings are voice data."
+policy_url = "https://127.0.0.1:8450/p/voiceforge/privacy"
+fixture = true
+processors = ["transcribe_meeting"]
+
 [[actors]]
 id = "riya"
 name = "Riya Sharma"
@@ -320,3 +365,170 @@ provider = "docmind"
 operation = "summarize"
 processor = "summarize"
 resources = ["job-description", "interview-feedback"]
+
+# --- Documents for TranslateX, MeetingIQ, VectorVault, MarketForge and VoiceForge.
+[[resources]]
+id = "proposal-orbital"
+source = "northstar-vault"
+path = "sales/proposal-orbital-translation.md"
+classification = "CONFIDENTIAL"
+title = "Proposal · Orbital Logistics (for German translation)"
+
+[[resources]]
+id = "landing-page"
+source = "northstar-vault"
+path = "marketing/landing-page-pulse.md"
+classification = "PUBLIC"
+title = "Pulse landing page copy"
+
+[[resources]]
+id = "campaign-brief"
+source = "northstar-vault"
+path = "marketing/campaign-brief-q1.md"
+classification = "CONFIDENTIAL"
+title = "Q1 campaign brief (pre-launch)"
+
+[[resources]]
+id = "product-sync"
+source = "northstar-vault"
+path = "product/sync-minutes-2026-11-24.md"
+classification = "CONFIDENTIAL"
+title = "Pulse product sync · 24 November"
+
+[[resources]]
+id = "community-call"
+source = "northstar-vault"
+path = "product/community-call-transcript.md"
+classification = "PUBLIC"
+title = "SDK community call · 20 November"
+
+[[resources]]
+id = "hiring-debrief"
+source = "northstar-vault"
+path = "people/hiring-debrief-backend.md"
+classification = "CONFIDENTIAL"
+title = "Hiring panel debrief · candidate 2207"
+
+[[resources]]
+id = "runbook-checkout"
+source = "northstar-vault"
+path = "engineering/runbook-checkout-incident.md"
+classification = "CONFIDENTIAL"
+title = "Runbook · checkout outage"
+
+[[resources]]
+id = "architecture-overview"
+source = "northstar-vault"
+path = "engineering/architecture-overview.md"
+classification = "CONFIDENTIAL"
+title = "Platform architecture (internal)"
+
+[[resources]]
+id = "sdk-readme"
+source = "northstar-vault"
+path = "opensource/northstar_sdk/README.md"
+classification = "PUBLIC"
+title = "northstar-sdk README"
+
+# Meeting recordings are voice data. The vault holds synthetic transcripts with recording metadata in place of audio.
+[[resources]]
+id = "recording-orbital-call"
+source = "northstar-vault"
+path = "recordings/orbital-discovery-call.txt"
+classification = "CONFIDENTIAL"
+title = "Recording · Orbital discovery call"
+
+[[resources]]
+id = "recording-pipeline-review"
+source = "northstar-vault"
+path = "recordings/pipeline-review-call.txt"
+classification = "CONFIDENTIAL"
+title = "Recording · weekly pipeline review"
+
+[[resources]]
+id = "recording-webinar"
+source = "northstar-vault"
+path = "recordings/webinar-pulse-launch.txt"
+classification = "PUBLIC"
+title = "Recording · Pulse launch webinar"
+
+[[workflows]]
+id = "rahul-proposal-translation"
+name = "Proposal translation"
+actor = "rahul"
+provider = "translatex"
+operation = "translation"
+processor = "translate_text"
+resources = ["proposal-orbital"]
+
+[[workflows]]
+id = "kabir-localisation"
+name = "Website localisation"
+actor = "kabir"
+provider = "translatex"
+operation = "translation"
+processor = "translate_text"
+resources = ["landing-page"]
+
+[[workflows]]
+id = "dev-meeting-minutes"
+name = "Meeting minutes"
+actor = "dev"
+provider = "meetingiq"
+operation = "meeting_minutes"
+processor = "meeting_actions"
+resources = ["product-sync", "community-call"]
+
+[[workflows]]
+id = "neha-debriefs"
+name = "Hiring debrief minutes"
+actor = "neha"
+provider = "meetingiq"
+operation = "meeting_minutes"
+processor = "meeting_actions"
+resources = ["hiring-debrief"]
+
+[[workflows]]
+id = "riya-search-index"
+name = "Engineering search index"
+actor = "riya"
+provider = "vectorvault"
+operation = "search_indexing"
+processor = "chunk_index"
+resources = ["runbook-checkout", "architecture-overview"]
+
+[[workflows]]
+id = "dev-docs-index"
+name = "SDK docs search"
+actor = "dev"
+provider = "vectorvault"
+operation = "search_indexing"
+processor = "chunk_index"
+resources = ["sdk-readme"]
+
+[[workflows]]
+id = "kabir-copy-check"
+name = "Marketing copy checks"
+actor = "kabir"
+provider = "marketforge"
+operation = "copy_review"
+processor = "marketing_check"
+resources = ["campaign-brief", "landing-page"]
+
+[[workflows]]
+id = "rahul-meeting-recordings"
+name = "Meeting recordings"
+actor = "rahul"
+provider = "voiceforge"
+operation = "transcription"
+processor = "transcribe_meeting"
+resources = ["recording-orbital-call", "recording-pipeline-review"]
+
+[[workflows]]
+id = "dev-webinar-recording"
+name = "Webinar recording"
+actor = "dev"
+provider = "voiceforge"
+operation = "transcription"
+processor = "transcribe_meeting"
+resources = ["recording-webinar"]

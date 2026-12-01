@@ -13,6 +13,8 @@ Privora decides transfers that go through its gateway. An agent that calls a pro
 | Provider terms | Untrusted text. Read by a deterministic reader; every claim carries its exact sentence. |
 | Receiver receipts | Written by the receiving service into the instance's own database |
 | Provider API responses (Anthropic receiver) | Untrusted output, stored as the task's result. Never read by the engine; it can't affect any decision |
+| Slack button callbacks (proposed, off by default) | Untrusted. Accepted only with a valid Slack signature under five minutes old; recorded, and can only keep work held or ask for a review, never approve |
+| Voice agent tool calls (proposed, off by default) | Untrusted questions with their own token, valid only on the read-only tools; no tool changes state |
 
 ## Authorization
 
@@ -20,7 +22,7 @@ Privora decides transfers that go through its gateway. An agent that calls a pro
 - Approvals are per provider and tied to one exact version. A changed meaning needs a new approval; the same meaning carries the old approval forward.
 - Automatic approval only when the published terms clearly meet every requirement; "not stated" or unclear never qualifies. Anything else needs a reviewer's approval with written evidence (published terms may not describe an organization's own agreement), shown as an attestation in every trace.
 - The rule is versioned and changed only by an authenticated admin with a written reason; a version never changes once created, and every decision records the rule version it was made under. A stricter rule withdraws automatic approvals that no longer meet it; a reviewer's attestation stays.
-- When terms can't be read, the last version read successfully keeps deciding for the workspace's grace period (`stale_seconds`: Production 2 hours, Sandbox 5 minutes), and the trace says so. After that, confidential work waits (`POLICY_UNAVAILABLE`) until the terms are read again; public work continues. Waiting work is kept and resumes; nothing fails over to another provider.
+- When terms can't be read, the last version read successfully keeps deciding for the workspace's grace period (`stale_seconds`: Production 2 hours, Sandbox 5 minutes), and the trace says so. After that, confidential work waits (`POLICY_UNAVAILABLE`) until the terms are read again; public work continues. Waiting work is kept and resumes; nothing fails over to another provider, unless the proposed, off-by-default `reroute` setting is on, and then only to an alternative registered for that workflow that the engine allows at that moment.
 
 ## Fetching the web
 
@@ -34,6 +36,10 @@ Every request goes through `live_fetch.fetch_page`: HTTPS on port 443 only, no c
 ## Isolation and secrets
 
 Each workspace is a separate instance with its own database, role, admin secret, MCP secret and agent tokens. Agent tokens are stored only as SHA-256 hashes. Secrets live in git-ignored `.env.<workspace>` and `secrets/`. `ANTHROPIC_API_KEY` is read from `.env.production` and passed only to the Anthropic receiver process's environment; it is never logged or shown in settings output. The dashboard's automatic local sign-in works only on loopback with `NEXT_PUBLIC_PRIVORA_LOCAL_SESSION=1`; keep it off anywhere shared.
+
+## Outgoing integrations
+
+Email, Slack, spoken alerts and decision logs are built from names, counts, versions, readings and providers' published wording; they never read document contents or receivers' results. Their secrets (`LIVE_SMTP_URL` credentials, `ELEVENLABS_API_KEY`, `LIVE_SLACK_*`, `LIVE_VOICE_AGENT_TOKEN`) stay in the workspace env file and are never logged or returned. Unencrypted SMTP and `http://` webhooks or collectors are accepted only for this machine.
 
 ## Known limits
 

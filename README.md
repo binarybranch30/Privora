@@ -37,7 +37,7 @@ The same code runs as one instance per workspace. Each instance has its own Post
 | Workspace | What it is | Registry |
 | --- | --- | --- |
 | **Production** | Real providers' published terms. It starts empty: select **Add a service** and enter any provider's website, and Privora finds its data terms; or pick one of the checked suggestions (Anthropic, OpenAI, Google Vertex AI, Azure OpenAI, Notion, Slack and more). GitHub is the document source. A version whose published terms clearly meet every requirement is approved automatically; anything else, including terms that don't state one of the four topics, waits for a reviewer, who approves it against the organisation's own agreement. The rule can be changed from the dashboard; each change is a new rule version. | [`workspaces/production.toml`](workspaces/production.toml) |
-| **Northstar Sandbox** | A fictional company: 8 employees continuously sending real documents to 4 fictional services (CodePilot, FinanceParse, SupportFlow, DocMind). Their terms are published on the independent **Policy Sandbox** site, which anyone with the passcode can edit. | [`workspaces/sandbox.toml`](workspaces/sandbox.toml) |
+| **Northstar Sandbox** | A fictional company: 8 employees continuously sending real documents to 9 fictional services (CodePilot, FinanceParse, SupportFlow, DocMind, TranslateX, MeetingIQ, VectorVault, MarketForge and VoiceForge, whose meeting recordings are treated as voice data). Their terms are published on the independent **Policy Sandbox** site, which anyone with the passcode can edit. | [`workspaces/sandbox.toml`](workspaces/sandbox.toml) |
 
 *The providers in the Sandbox are controlled; the enforcement is not simulated.* Privora discovers a judge's edit the same way it would discover a real provider's update: by fetching the public page.
 
@@ -60,6 +60,22 @@ The suggested pages were checked by hand against what the reader extracts. Their
 5. Select **Revert to the original terms** on the site. The approval carries forward and the held work is delivered.
 
 Wording Privora can't read with confidence, such as *"We may keep some information for an extended period"*, is held as **unclear** rather than guessed at. That is a designed outcome.
+
+| Service | What it does with a delivered document | Who sends what |
+| --- | --- | --- |
+| CodePilot | Code review: findings with line, rule and severity | Riya (pull requests), Dev (open-source SDK) |
+| FinanceParse | Invoice fields, line items and total checks | Priya |
+| SupportFlow | Ticket category, priority and route | Arjun |
+| DocMind | Contract review and summaries | Meera, Kabir, Rahul, Neha |
+| TranslateX | Glossary translation to German or Spanish, with coverage and untranslated terms | Rahul (proposal), Kabir (landing page) |
+| MeetingIQ | Minutes: attendees, actions with owners and due dates, decisions, open questions | Dev, Neha |
+| VectorVault | Search indexing: section-aware chunks, counts, duplicates | Riya (runbooks), Dev (SDK docs) |
+| MarketForge | Copy checks: unsupported claims, risky terms, readability, brand spelling | Kabir |
+| VoiceForge | Meeting recordings: speakers, talk time, decisions, what the recording contains | Rahul (sales calls), Dev (public webinar) |
+
+Every service has confidential work, so any of them can show a hold. VoiceForge's recordings are synthetic transcripts with recording metadata standing in for audio. To try voice data, publish *"We may use customer audio recordings and voice data to train and improve our AI models."* on VoiceForge: Rahul's recordings wait, Dev's public webinar keeps going.
+
+**Between testers**, reset in one command: `uv run python -m workspaces.sandbox.reset`. The site publishes every service's original terms as a new revision (history is kept) and signs testers out; Privora's Sandbox cancels held requests with reason `SANDBOX_RESET` (they stay in **Requests** and the audit) and re-reads every service at once. The site also has a **Reset** page (`/reset`, passcode-gated), and `/qr` shows its address as a QR code for judges' phones.
 
 ## Quick start (local)
 
@@ -93,7 +109,7 @@ The first run takes a few minutes. It starts the database, installs Python and d
 
 If something fails, the launcher names the step and shows the end of the relevant log. Common fixes: start Docker Desktop, or close whatever is using port 3000, 8001, 8002 or 8450.
 
-**Public Policy Sandbox site (optional).** So judges can edit the fake providers' terms from their own phones, deploy `policy_site/` to Render with the included `render.yaml` (Render → New → Blueprint → this repository; set `POLICY_SITE_PASSCODE` when asked). Then add `POLICY_SITE_URL=https://<your-service>.onrender.com` to `secrets/policy-site.env` and restart with the launcher: the Sandbox now reads the public site. Delete that line and restart to go back to the local site. Render's free tier sleeps after about 15 minutes idle (open the site once before presenting) and resets edits when it restarts.
+**Public Policy Sandbox site (optional).** So judges can edit the fake providers' terms from their own phones, deploy `policy_site/` to Render with the included `render.yaml` (Render → New → Blueprint → this repository; set `POLICY_SITE_PASSCODE` when asked). Then add `POLICY_SITE_URL=https://<your-service>.onrender.com` to `secrets/policy-site.env` and restart with the launcher: the Sandbox now reads the public site. Delete that line and restart to go back to the local site. Render's free tier sleeps after about 15 minutes idle (open the site once before presenting). The site keeps revisions and sign-ins in the SQLite file named by `POLICY_SITE_DB`: on a plan with a persistent disk, mount one (for example at `/var/data`) and set `POLICY_SITE_DB=/var/data/policy-site.db`, and edits survive restarts and redeploys; on the free plan the file is in `/tmp` and is lost on restart. At startup the site seeds any service it hasn't seen and moves a service to a newer baseline file only while it still shows baseline terms, so a redeploy never overwrites a judge's edit. Set `POLICY_SITE_PUBLIC_URL` so `/qr` shows the public address.
 
 Generated secrets live in the git-ignored files `.env.<workspace>` and `secrets/`. The launcher signs the local browser in automatically on loopback; keep that off anywhere shared.
 
@@ -199,7 +215,7 @@ The architecture, decision logic and integration are our own; see [docs/ARCHITEC
 
 **License:** No license file is included.
 
-<!-- whackiest:begin fingerprint=9adfa87721d7 source=rules -->
+<!-- whackiest:begin fingerprint=ea3115a2251a source=rules -->
 
 ## Project profile
 
@@ -209,18 +225,48 @@ _This section is generated by the wHACKiest README generator from the repository
 
 ## How enforcement works
 
-Covered in [Architecture](docs/ARCHITECTURE.md):
-- One instance per workspace
-- Reading terms
-- Deciding and delivering
-- Dashboard and tools
+| Module | What it does |
+| --- | --- |
+| `policy_site/app.py` | Policy Sandbox: public terms pages for fictional AI services, with a judge editor. |
+| `privora/alerts.py` | Tell people when a policy change makes work wait. |
+| `privora/anthropic_receiver.py` | Send already-authorized work to the Anthropic Messages API. |
+| `privora/app.py` | Privora workspace instance: dashboard API, policy monitor, task worker and MCP gateway. |
+| `privora/claims.py` | Deterministic extraction of data-use claims from privacy-policy text. |
+| `privora/discovery.py` | Find the document that governs what a provider does with customer data, starting from its website. |
+| `privora/downstream.py` | Receiving service process. |
+| `privora/live_setup.py` | Provision a workspace database or import Open Terms Archive history into it. |
+| `privora/mcp_common.py` | MCP helpers shared by the gateway, the protected queue and the downstream receivers. |
+| `privora/models.py` | Workspace models: actors, versioned rules, policy claims, workflows and durable tasks. |
+| `privora/policy_state.py` | Turn a fetched policy into a stored version, its claims, and an authorization state. |
+| `privora/processors.py` | Deterministic document processors run by the receiving services. |
+| `privora/registry.py` | Workspace registry: the trusted configuration for one Privora instance. |
+| `privora/sanitize.py` | Privacy Autopilot: deterministic detection and sanitisation of sensitive data in an outgoing payload. |
+| `privora/tasks.py` | Durable task pipeline: admit, hold, resume and deliver work through the gateway. |
+| `privora/vault.py` | Private document vault, served over MCP stdio to the gateway only. |
 
-See also: [Architecture decisions](docs/ARCHITECTURE_DECISIONS.md).
+More in [Architecture](docs/ARCHITECTURE.md), [Architecture decisions](docs/ARCHITECTURE_DECISIONS.md).
 
 ## Features
 
-- **HTTP API:** 36 endpoints, including `GET /api/audit/export`, `GET /api/changes`, `GET /api/changes/{change_id}`, `GET /api/events`, `GET /api/overview`, `GET /api/rules`
-- **MCP tools for agents:** `analyze_content`, `check_transfer`, `get_document`, `get_task_status`, `get_workload_session`, `list_my_tasks`, `list_my_workflows`, `process`, `submit_task`
-- **Commands:** `import-archive`, `migrate`, `reinterpret`
+- **MCP server "Privora"** — Privora workspace instance: dashboard API, policy monitor, task worker and MCP gateway: `list_my_workflows` (list my workflows); `check_transfer` (check a transfer (dry run)); `submit_task` (submit a document); `get_task_status` (get a task's status); `list_my_tasks` (list my tasks); `get_workload_session` (sandbox workload status)
+- **MCP server "Privora receiver"** — Receiving service process: `analyze_content` (record a transfer receipt and return a word count); `process` (process authorized content and record the receipt)
+- **MCP server "Privora vault"** — Private document vault, served over MCP stdio to the gateway only: `get_document` (return a registered vault document if its content still matches the expected hash)
+- **HTTP API of Privora workspace instance** (`privora/app.py`, 29 endpoints):
+  - `/api/services` (6): services, service detail, blast radius, refresh service, review, revoke
+  - `/api/changes` (3): changes, change detail, cancel held
+  - `/api/sanitize` (3): sanitize config, sanitize preview, sanitize sessions. Privacy Autopilot: deterministic detection and sanitisation of sensitive data in an outgoing payload.
+  - `/api/tasks` (3): tasks, task detail, cancel. Durable task pipeline: admit, hold, resume and deliver work through the gateway.
+  - `/api/providers` (2): add provider, remove provider
+  - `/api/rules` (2): rules, change rule
+  - `/api/session` (2): logout, login
+  - `/api/workload` (2): stop workload, start workload. Northstar workload generator: the fictional employees, acting as ordinary MCP clients.
+  - `/api/activity` (1): activity. Decisions per minute for a recent window (delivered, held, blocked), plus the policy changes observed in it, so a chart can show work being held from the moment terms changed.
+  - `/api/audit` (1): audit export. Every task's decision, newest first (at most AUDIT_EXPORT_LIMIT), as a download for auditors.
+- **HTTP API of Policy Sandbox** (`policy_site/app.py`, 8 endpoints):
+  - `/edit` (3): editor, publish revision, revert
+  - `/p` (2): history, policy
+  - `/login` (1): login
+  - `/robots.txt` (1): robots
+- **Commands:** `python -m privora.live_setup migrate`; `python -m privora.live_setup reinterpret` (re-read every stored policy version with the current claims reader); `python -m privora.live_setup import-archive`
 
 <!-- whackiest:end -->

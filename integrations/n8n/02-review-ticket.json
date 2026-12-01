@@ -1,0 +1,438 @@
+{
+  "name": "Privora · review needed to a Linear (or Jira) ticket",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "privora-tickets",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "0c18bdf4-0dd9-5b26-908b-fa1ec753419c",
+      "name": "Privora event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "ff1a8299-c07f-5605-84b5-5edcb2cb1d6c"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "8638ef02-04c8-572f-9d2c-40e2e9cefe88",
+              "name": "webhookSecret",
+              "value": "REPLACE_WITH_THE_SECRET_FROM_LIVE_WEBHOOKS",
+              "type": "string"
+            },
+            {
+              "id": "930a00fb-3a6d-5408-ae3b-810947f33f3b",
+              "name": "linearTeamId",
+              "value": "REPLACE_WITH_LINEAR_TEAM_ID",
+              "type": "string"
+            },
+            {
+              "id": "6d9427d1-6532-5a0c-8487-45cf131a1e58",
+              "name": "linearDoneStateId",
+              "value": "REPLACE_WITH_LINEAR_DONE_STATE_ID",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "e49a826e-7f77-5b84-98a9-380fc62286f3",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ],
+      "notes": "Edit these values after importing. Keep the webhook secret identical to the one in LIVE_WEBHOOKS."
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ JSON.stringify($json.body) }}",
+        "dataPropertyName": "expectedSignature",
+        "secret": "={{ $json.webhookSecret }}",
+        "encoding": "hex"
+      },
+      "id": "4905b990-53b4-5147-8c1c-fca72c4a7418",
+      "name": "Compute signature",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        440,
+        300
+      ],
+      "notes": "Privora signs the compact JSON body; re-serialising the parsed body gives the same bytes."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "065f9f0b-9a1b-50cc-b905-9703e3899455",
+              "leftValue": "={{ $json.headers['x-privora-signature'] }}",
+              "rightValue": "=sha256={{ $json.expectedSignature }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "72451a02-3ecb-517d-abfe-9b0665e7fc17",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"received\": $json.body.id } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "ef8cb876-1166-5b3e-b532-6faa2fd1364f",
+      "name": "Accept",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "invalid signature",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "01153ab5-c20a-50a6-8355-61254dffc2c7",
+      "name": "Reject",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// review.needed opens one ticket per service; review.approved closes it. The open ticket id per service\n// is kept in this workflow's static data (it persists between production executions).\nconst state = $getWorkflowStaticData('global');\nstate.open = state.open || {};\nconst out = [];\nfor (const item of $input.all()) {\n  const e = item.json.body;\n  const d = e.data || {};\n  const service = d.service || {};\n  if (e.type === 'review.needed') {\n    if (state.open[service.id]) { out.push({ json: { action: 'skip', serviceId: service.id } }); continue; }\n    out.push({ json: {\n      action: 'create', serviceId: service.id,\n      title: `Review ${service.name}'s terms (version ${d.version})`,\n      description: [d.text, d.requested_by ? `Requested by: ${d.requested_by}` : null, d.note ? `Note: ${d.note}` : null,\n                    e.link ? `Open in Privora: ${e.link}` : null, `Privora event ${e.id}`].filter(Boolean).join('\\n\\n'),\n    } });\n  } else if (e.type === 'review.approved') {\n    const issueId = state.open[service.id];\n    out.push({ json: { action: issueId ? 'close' : 'skip', serviceId: service.id, issueId: issueId || null } });\n  } else {\n    out.push({ json: { action: 'skip', serviceId: service.id || null } });\n  }\n}\nreturn out;\n"
+      },
+      "id": "aa3dc195-771b-5813-a125-40a2b22e2172",
+      "name": "Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "803973b8-feb0-56af-84a2-8f8be5492bc5",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "create",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7b5a0081-c419-5b29-a38b-6fa0db6ce2a0",
+      "name": "Create?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "a565cf51-bff7-558b-91ad-23c456663883",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "close",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b27d3893-32ff-5fa4-83a5-2dc50519f0ea",
+      "name": "Close?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "issue",
+        "operation": "create",
+        "teamId": "={{ $('Config').first().json.linearTeamId }}",
+        "title": "={{ $json.title }}",
+        "additionalFields": {
+          "description": "={{ $json.description }}",
+          "priorityId": 2
+        }
+      },
+      "id": "49e16b55-ea7f-56d8-8760-a15ba8dd49ea",
+      "name": "Create Linear issue",
+      "type": "n8n-nodes-base.linear",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        60
+      ],
+      "credentials": {
+        "linearApi": {
+          "id": "",
+          "name": "Linear"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Remember the ticket Linear just created for this service.\nconst state = $getWorkflowStaticData('global');\nstate.open = state.open || {};\nconst planned = $('Create?').all(0);       // the \"create\" plans, in the order Linear received them\nreturn $input.all().map((item, i) => {\n  const serviceId = planned[i] ? planned[i].json.serviceId : null;\n  if (serviceId && item.json.id) state.open[serviceId] = item.json.id;\n  return { json: { serviceId, issueId: item.json.id || null } };\n});\n"
+      },
+      "id": "b2a3840c-dc8a-5124-9e48-08a56aa8e105",
+      "name": "Remember ticket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "issue",
+        "operation": "update",
+        "issueId": "={{ $json.issueId }}",
+        "updateFields": {
+          "stateId": "={{ $('Config').first().json.linearDoneStateId }}"
+        }
+      },
+      "id": "4d3e17b8-753a-517e-ba80-ee35b2be8cfd",
+      "name": "Close Linear issue",
+      "type": "n8n-nodes-base.linear",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        320
+      ],
+      "credentials": {
+        "linearApi": {
+          "id": "",
+          "name": "Linear"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// The review was approved and the ticket closed: forget it so the next review.needed opens a new one.\nconst state = $getWorkflowStaticData('global');\nstate.open = state.open || {};\nfor (const item of $('Plan').all()) if (item.json.action === 'close') delete state.open[item.json.serviceId];\nreturn $input.all();\n"
+      },
+      "id": "7ceaac2d-231d-5f99-95ad-14c9bdaabb23",
+      "name": "Forget ticket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Privora event": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Compute signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Accept",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept": {
+      "main": [
+        [
+          {
+            "node": "Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan": {
+      "main": [
+        [
+          {
+            "node": "Create?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Close?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create?": {
+      "main": [
+        [
+          {
+            "node": "Create Linear issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Linear issue": {
+      "main": [
+        [
+          {
+            "node": "Remember ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close?": {
+      "main": [
+        [
+          {
+            "node": "Close Linear issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close Linear issue": {
+      "main": [
+        [
+          {
+            "node": "Forget ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "privora": "integrations/n8n/02-review-ticket.md"
+  },
+  "tags": [
+    {
+      "name": "privora"
+    },
+    {
+      "name": "tickets"
+    }
+  ]
+}

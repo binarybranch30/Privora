@@ -1,0 +1,10 @@
+Recording: Pulse launch webinar (public)
+Format: synthetic stand-in for an audio file (opus, 48 kHz, stereo); transcript and metadata only
+Duration: 00:03:00
+Captured: 2 December 2026, public webinar
+Speakers: Dev
+
+[00:00:00] Dev: Hello and welcome to the Pulse launch webinar. This session is public and will be on our website.
+[00:00:45] Dev: Pulse shows every deploy across every region on one timeline, and it can halt a bad rollout automatically.
+[00:01:40] Dev: The Python SDK adds an async client next month. Sign up on our website to get the release notes.
+[00:02:30] Dev: Thanks for watching. Questions go to the community forum.

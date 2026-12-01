@@ -2,7 +2,7 @@
 
 Branch `audit/edge-cases`. QA review of how Privora handles unusual input. **No application code was changed.** Every confirmed issue has a test in `tests/test_edge_*.py` marked `xfail(strict=True, raises=AssertionError, reason="EDGE-n: …")`, so the suite stays green until the issue is fixed. When a fix lands, its xfail starts passing and has to be removed.
 
-**Status: partial.** Areas 1–7 are done. Area 8 (start and stop scripts) has not been checked yet; see "Not yet checked".
+**Status:** areas 1–7 are done. Area 8 (start and stop scripts) was checked on macOS on 1 December 2026; Windows was reviewed by reading only (see "Area 8").
 
 ## Fixed (1 December 2026, branch `fix/edge-cases`)
 
@@ -113,9 +113,42 @@ After the fixes: 384 of 384 runs behave as expected; the same tests on the previ
 - **`extract_claims` on text that hasn't been normalised:** 59,000 spaces took 19 s. Every production caller normalises first, so this isn't reachable today.
 - **Live Sandbox → Production policy-edit check.** I didn't run it: the running Sandbox reads the **public** Render site (`POLICY_SITE_URL` in `secrets/policy-site.env`), and I didn't edit a public site. Nothing was published; the attempt stopped at TLS before logging in. The in-process two-instance test covers this.
 
-## Not yet checked
+## Area 8: start and stop scripts (1 December 2026, branch `claude/swarm-ops-docs-1ce5b2`)
 
-- **Area 8, start and stop scripts** (running start twice, Docker not running, a port in use, a path with spaces). Not tested. The stack was already running when the audit began, so I didn't restart it.
+Run on macOS (Darwin, zsh calling `bash` 3.2, no Docker installed, Homebrew PostgreSQL 17) against a copy of the repository in a folder whose path contains spaces (`…/scratchpad/Privora copy with spaces/repo`), on ports 3140–3143. A throwaway PostgreSQL cluster on port 3149 (`initdb`, trust auth) stood in for the database, so the running demo stack and its database were never touched. Windows (`start.cmd`, `stop.cmd`, `scripts/start.ps1`) was **not run**: there was no Windows machine. Its fixes mirror the macOS ones and were checked by reading only.
+
+### Issues found and fixed
+
+| ID | Severity | What happened | Fix |
+| --- | --- | --- | --- |
+| EDGE-29 | HIGH | `./stop.sh` (and the first step of `./start.sh`) stopped Privora processes that **another checkout** started: any `policy_site.app`, `privora.app` or `next` listening on 8450/8002/8001/3000, and every `privora.workload` on the machine (`pkill -f`). Running either script from a git worktree or a second clone would kill the live demo. `start.ps1` did the same on Windows. | A process is stopped only if it belongs to this checkout: its working directory is the checkout or its `frontend/`, or its command line runs this checkout's `.venv/` or `frontend/`. Exact folders only, so a worktree nested inside the main clone isn't "ours" either. Windows matches the command line against the checkout's `.venv\` and `frontend\`. |
+| EDGE-30 | MEDIUM | A PID left in `logs/running.pids` (after a crash or reboot) was killed together with its process group, even if that number now belonged to another program. | The PID is stopped only if it is still ours (same check). On Windows only a `cmd.exe` whose command line names this checkout's `logs` folder. |
+| EDGE-31 | MEDIUM | Two launches at once (double-click, or a second terminal) raced: both stopped each other's components and fought over the ports. | `start.sh` takes a lock (`logs/.start.lock`, with the holder's PID; a stale lock from a dead process is taken over). Not added to `start.ps1`. |
+| EDGE-32 | MEDIUM | Without Docker the launcher could not be used at all, and provisioning required `docker exec`. | `./start.sh --no-docker` / `.\start.cmd -NoDocker`: provisioning connects to `PRIVORA_DATABASE_ADMIN_URL` (a role that may create roles and databases) with psycopg instead of `docker exec`. On macOS the default is Homebrew's `postgresql://$USER@127.0.0.1:5432/postgres`. Values are passed as SQL literals and role names are validated; a failed connection names the user, host and port but never the password. In Docker mode an admin URL in the environment is ignored, so provisioning can't silently go to another server. |
+| EDGE-33 | LOW | Ports were fixed, so a second copy (or a test) couldn't run next to the stack. A port that was busy but not visible to `lsof` would have looked "up" to the launcher's wait loop. | `PRIVORA_DASHBOARD_PORT`, `PRIVORA_SANDBOX_PORT`, `PRIVORA_PRODUCTION_PORT`, `PRIVORA_POLICY_SITE_PORT` (defaults unchanged, validated, must differ). A moved site port writes `secrets/sandbox.local.toml` (`scripts/local_registry.py`). The port check falls back to a connect test when `lsof` is missing. |
+| EDGE-34 | LOW | `start.ps1` passed npm's path and its arguments without a space between them (`(Get-Command npm.cmd).Source'--prefix …'`). PowerShell happens to split them, so it worked, but by accident. | Space added. |
+
+### Results after the fixes (macOS, all run)
+
+| Case | Result |
+| --- | --- |
+| Docker not installed, no `--no-docker` | Exit 1 before touching anything: "Install these … Docker Desktop … (or skip Docker: start your own PostgreSQL and run ./start.sh --no-docker …)". |
+| Docker installed but not running (a fake `docker` on `PATH` whose `docker info` fails) | Exit 1: "Docker is installed but not running. Start Docker Desktop … (Or use a PostgreSQL you already run: ./start.sh --no-docker …)". |
+| `./start.sh --no-docker` from a path with spaces, first run | Exit 0. Created the venv, certificate, both workspace databases on the local PostgreSQL, started all five components on 3140–3143. The Sandbox read all four terms from `https://127.0.0.1:3143` with the certificate path containing spaces (`fetch_status: OK`, all approved). The dashboard answered 200, and the local sign-in and the `/api/ws/<workspace>/` proxy worked for both workspaces. |
+| Start twice (re-run over a running stack) | Exit 0 in 13 s: "Stopped the previous run (5 processes)", then exactly one of each component running (no duplicates). |
+| Start twice at the same time | The second run exits 1 at once: "Another ./start.sh (process N) is still starting Privora from this folder." The first finishes normally. |
+| A port in use (`python3 -m http.server 3141`) | Exit 1: "Port 3141 (needed for sandbox) is already used by '…/Python' (process N), started in …. Close it, or move Privora with PRIVORA_SANDBOX_PORT, and try again." The other program is left running. |
+| Privora from **another checkout** on our port (the policy site started from the worktree on 3143) | `./stop.sh` left it alone; `./start.sh` refused, naming the process and the folder it was started in. |
+| A manual leftover from this checkout (policy site started by hand, not in the PID file) | `./stop.sh` stopped it ("Stopped Privora (1 processes)"). |
+| A stale PID file pointing at an unrelated `sleep` | `./stop.sh` left it running. |
+| `./stop.sh` from the copy with the **default** ports while the demo stack ran on 3000/8001/8002/8450 | "Privora was not running"; the demo's four listeners and its workload were untouched. The script before this change would have stopped all of them. |
+| `./stop.sh` twice | First: "Stopped Privora (5 processes)", nothing left; second: "Privora was not running." |
+| Invalid or clashing ports (`PRIVORA_SANDBOX_PORT=abc`, two ports equal) | Exit 1 with the variable named, before anything starts. |
+| Public site unreachable, fallback to local (see `docs/DEMO_RUNBOOK.md`) | With `POLICY_SITE_URL` set to an unreachable host the Sandbox showed `FETCH_FAILED` and kept the approved decisions (grace period). After commenting the line out and re-running with `PRIVORA_POLICY_SITE_LAN=1 --sandbox-only`, the stack was back in 9 s and all four terms read `OK` from the local site within 15 s, still approved. `https://<Wi-Fi address>:3143/robots.txt` answered 200 from the network address. |
+
+Tests: `tests/test_ops_scripts.py` (18) covers the SQL the provisioning runs, refused role names and admin URLs, the password never appearing in a connection error, the Docker-missing hint, the registry copy (only loopback fixture addresses change; vault roots become absolute; odd folder names stay valid TOML), and a real provisioning run without Docker against PostgreSQL (when `TEST_DATABASE_URL` is set): role, database, migrations, and re-running keeps every secret and token.
+
+Not checked: Linux (the same script; `/proc` is used when `lsof` is missing), Windows (by reading only), and a real "Docker installed but stopped" (simulated with a fake `docker`).
 
 ## Commands run
 

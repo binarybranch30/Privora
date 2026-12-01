@@ -77,7 +77,18 @@ The rules score each staged file by its path (tests â†’ `checkpoint`, Markdown â
 
 ## README generation
 
-`readme` gathers facts from the repository: languages, dependencies from `package.json`, `pyproject.toml`, `requirements*.txt`, `go.mod` and `Cargo.toml`, HTTP routes, Next.js pages, CLI subcommands, MCP tools, install, run and test commands, top-level folders, docs, and the problem statement (`PROBLEM_STATEMENT.md`, `BRIEF.md`, `PRODUCT.md` or the files named in `.whackiest.json`). It scores the project type from those facts and the problem statement's wording, and uses that type's section plan:
+`readme` gathers facts from the repository: languages, dependencies from `package.json`, `pyproject.toml`, `requirements*.txt`, `go.mod` and `Cargo.toml`, install, run and test commands, top-level folders, docs, and the problem statement (`PROBLEM_STATEMENT.md`, `BRIEF.md`, `PRODUCT.md` or the files named in `.whackiest.json`).
+
+It also reads what the product's code says it does. Python is parsed (with `ast`), not pattern-matched:
+
+- each module's docstring says what the module is for, and these become a components table;
+- route handlers are grouped by the app that serves them and by API area (`/api/orders`), and an area is described by the module of the same name (`orders.py`);
+- MCP tools are grouped by the server they belong to (`FastMCP("...")`), each with its `title` or docstring, so agent-facing tools aren't mixed up with internal ones;
+- argparse subcommands come with their help text and how to run them (`python -m package.module command`).
+
+Tooling, tests, scripts, migrations, docs and fixture data are not the product, so they never show up as features. Add more with `exclude` in `.whackiest.json`, or force paths back in with `include`.
+
+It scores the project type from those facts and the problem statement's wording, and uses that type's section plan:
 
 | Type | Sections |
 | --- | --- |
@@ -87,12 +98,14 @@ The rules score each staged file by its path (tests â†’ `checkpoint`, Markdown â
 | Developer tool | Installation, Commands, Integrations, Configuration, How it works |
 | Security | Threat model, How enforcement works, Security boundaries, Audit and evidence, Features |
 
+Doc-backed sections (threat model, audit and evidence, compliance) summarise the matching document: each of its sections with the first sentence written under it.
+
 Planned sections the README already covers (an "Installation" or "Quick start" heading, a "Security model" section) are skipped. Rules mode writes a section only from material it found, such as the actual endpoints or the headings of `docs/SECURITY_MODEL.md`, and leaves out sections it has nothing real for. The generated section sits between `<!-- whackiest:begin -->` and `<!-- whackiest:end -->` with a fingerprint of the facts, so an unchanged repository isn't rewritten.
 
 `.whackiest.json` (optional):
 
 ```json
-{ "name": "Privora", "problem_statement": ["PRODUCT.md"], "category": "security" }
+{ "name": "Privora", "problem_statement": ["PRODUCT.md"], "exclude": ["workspaces/"], "category": "security" }
 ```
 
 ## Integrations

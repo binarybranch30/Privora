@@ -1004,3 +1004,13 @@ async def test_privacy_autopilot_preview_keeps_no_raw_text(harness):
         assert (await http.post("/api/sanitize/preview", json={"text": "hi"}, headers={"X-Privora-Live": ""})).status_code == 403
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as anonymous:
             assert (await anonymous.get("/api/sanitize/sessions")).status_code == 401
+
+
+async def test_api_docs_are_off_unless_switched_on(harness):
+    build, _, _ = harness
+    for overrides, expected in (({}, 404), ({"api_docs": True}, 200)):
+        app = build(settings_overrides=overrides)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as http:
+                for path in ("/docs", "/redoc", "/openapi.json"):
+                    assert (await http.get(path)).status_code == expected, (path, overrides)

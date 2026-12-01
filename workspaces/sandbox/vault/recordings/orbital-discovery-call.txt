@@ -1,0 +1,17 @@
+Recording: Orbital Logistics discovery call
+Format: synthetic stand-in for an audio file (opus, 48 kHz, mono); transcript and metadata only
+Duration: 00:06:40
+Captured: 19 November 2026, video call recorder
+Speakers: Rahul, Asha, Victor
+
+[00:00:00] Rahul: Thanks for joining, everyone. This call is recorded for our notes; is that all right with you?
+[00:00:09] Asha: Yes, that's fine. We want to understand how Pulse would handle sixty deploys a day.
+[00:00:41] Rahul: Pulse puts every deploy on one timeline and checks regional health after each release.
+[00:01:30] Victor: Procurement needs annual billing, net 45, and the standard MSA with a DPA before the pilot.
+[00:02:12] Rahul: Understood. For 120 seats we can offer USD 38 per seat with a 12% discount on a three-year term.
+[00:03:05] Asha: Our data has to stay in India for now. Is that guaranteed?
+[00:03:20] Rahul: Yes, customer data stays in the region you choose. I'll send the data residency note by Friday.
+[00:04:10] Victor: You can reach me directly on +1 555 0100 or at procurement@orbital.example.
+[00:04:35] Asha: We agreed to start a pilot with 20 users in January if security signs off.
+[00:05:20] Rahul: Action item: Rahul to send the security questionnaire and the DPA by Friday.
+[00:06:00] Victor: Thanks, talk next week.

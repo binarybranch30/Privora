@@ -20,6 +20,7 @@ export const SUGGESTIONS = [
   { name: "DeepL Pro", url: "https://www.deepl.com/en/pro-data-security", kind: "Data security" },
   { name: "Cursor", url: "https://cursor.com/privacy", kind: "Privacy policy" },
   { name: "Linear", url: "https://linear.app/dpa", kind: "Data processing addendum" },
+  { name: "ElevenLabs", url: "https://elevenlabs.io/privacy-policy", kind: "Privacy policy (voice data)" },
 ];
 
 const FETCH_PROBLEM: Record<string, string> = {
