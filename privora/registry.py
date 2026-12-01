@@ -50,6 +50,9 @@ class WorkspaceInfo(BaseModel):
     # Proposed, awaiting approval: move held confidential work to a workflow's pre-approved alternative
     # provider when the rule allows that provider now. Off by default: held work only waits.
     reroute: bool = False
+    # Proposed, awaiting approval: let a reviewer ask Claude for a suggested reading of unclear wording. Needs
+    # ANTHROPIC_API_KEY and the anthropic package too. Suggestions are shown only; no decision reads them.
+    reading_suggestions: bool = False
 
 
 class ConfidentialRequirements(BaseModel):

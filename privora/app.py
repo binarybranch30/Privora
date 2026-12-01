@@ -43,6 +43,8 @@ from .mcp_common import locked_service
 from .models import Actor, PolicyClaim, RuleVersion, Task, TaskEvent, Workflow, WorkloadSession
 from .policy_state import (apply_rule_change, approve_current, current_requirements, record_observation, revoke_current,
                            version_row, version_states)
+from .reading_assist import LABEL as READING_LABEL
+from .reading_assist import ReadingSuggestions
 from .registry import ConfidentialRequirements, load_registry, sync_registry, token_hash
 from .tasks import TaskError, TaskQueue, active_session, aware, delivery_view, evaluate, status_counts, task_view
 
@@ -225,7 +227,7 @@ def state_json(state):
 
 
 def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=github_text, schedule=True, discover=discover_terms,
-               alert_transport=None):
+               alert_transport=None, suggestion_client=None):
     db_factory = sessions(settings.database_url)
     lock = asyncio.Lock()
     browser_sessions = {}
@@ -893,6 +895,48 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     @app.get("/api/sanitize/sessions", dependencies=[Depends(admin)])
     async def sanitize_sessions(limit: int = 50):
         return jsonable_encoder(list(autopilot_sessions)[:max(1, min(limit, 200))])
+
+    # ------------------------------------- reading suggestions (proposed, awaiting approval)
+    suggestions = ReadingSuggestions(enabled=registry.workspace.reading_suggestions, api_key=settings.anthropic_api_key,
+                                     **({"client_factory": suggestion_client} if suggestion_client else {}))
+
+    def suggestion_view(record, service, available, why):
+        return {"available": available, "reason": why, "label": READING_LABEL, "version": service.current_version,
+                "status": record["status"] if record else None, "model": record["model"] if record else None,
+                "generated_at": record["generated_at"] if record else None,
+                "suggestions": record["suggestions"] if record else [], "discarded": len(record["discarded"]) if record else 0}
+
+    @app.get("/api/services/{service_id}/suggestions", dependencies=[Depends(admin)])
+    async def reading_suggestions(service_id: str):
+        """Model suggestions for the current version's unclear wording. Shown to reviewers only; never decides."""
+        with db_factory() as db:
+            service = db.get(Service, service_id)
+            if service is None or service_id not in catalogue(db):
+                raise HTTPException(404, "Service not found")
+            available, why = suggestions.availability()
+            return jsonable_encoder(suggestion_view(suggestions.get(service_id, service.current_version), service, available, why))
+
+    @app.post("/api/services/{service_id}/suggestions", dependencies=[Depends(mutation)])
+    async def suggest_readings(service_id: str):
+        """Ask Claude for suggested readings of the current version's unclear topics. Sends the provider's public
+        terms (and nothing else) to the Anthropic API. The result is stored in memory and changes nothing."""
+        with db_factory() as db:
+            service = db.get(Service, service_id)
+            if service is None or service_id not in catalogue(db):
+                raise HTTPException(404, "Service not found")
+            current = version_row(db, service_id, service.current_version)
+            if current is None:
+                raise HTTPException(409, "These terms haven't been read yet")
+            states = version_states(db, current)
+            text, number = current.content, current.number
+        if not any(state.status == "AMBIGUOUS" for state in states.values()):
+            raise HTTPException(409, "Nothing in the current version is unclear")
+        available, why = suggestions.availability()
+        if not available:
+            raise HTTPException(503, why)
+        record = await asyncio.to_thread(suggestions.generate, service_id, number, text, states)
+        with db_factory() as db:
+            return jsonable_encoder(suggestion_view(record, db.get(Service, service_id), True, ""))
 
     @app.get("/api/rules", dependencies=[Depends(admin)])
     async def rules():
