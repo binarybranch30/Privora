@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.robotparser import RobotFileParser
 
 import httpx
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString
 
 from .monitor import LIMIT, USER_AGENT, normalize
 
@@ -111,14 +111,48 @@ def page_text(media, body):
         for element in soup.select("script,style,nav,footer,header,noscript,aside"):
             element.decompose()
         root = soup.find("main") or soup.find("article") or soup.body or soup
-        parts = root.find_all(["p", "li", "h1", "h2", "h3", "tr"])
-        body = "\n".join(part.get_text(" ", strip=True) for part in parts) if parts else root.get_text(" ", strip=True)
+        body = block_lines(root)
     elif media not in {"text/plain", "text/markdown"}:
         raise FetchError("UNSUPPORTED_POLICY_TYPE")
     text = normalize(body)
     if len(text) < 30 or "\x00" in text:
         raise FetchError("MALFORMED_POLICY")
     return text
+
+
+# Elements that start a new line of text. Table cells stay on their row's line, so a row reads as one statement.
+BLOCK_TAGS = frozenset({
+    "html", "body", "main", "article", "section", "div", "p", "li", "ul", "ol", "dl", "dt", "dd", "blockquote", "pre",
+    "h1", "h2", "h3", "h4", "h5", "h6", "table", "caption", "tr", "figure", "figcaption", "address", "details", "summary",
+    "form", "fieldset",
+})
+
+
+def block_lines(root):
+    """Every piece of text under `root`, one line per block element and each string exactly once.
+
+    A string belongs to its nearest block ancestor, so text in a <div>, <dd> or <blockquote> is read
+    even when the page also has paragraphs, and a block's text is never repeated by its parent."""
+    lines, owner = [], None
+    for string in root.find_all(string=True):
+        if type(string) is not NavigableString:   # comments, doctype, CDATA
+            continue
+        text = " ".join(string.split())
+        if not text:
+            continue
+        block = root
+        for parent in string.parents:
+            if parent is root:
+                break
+            if parent.name in BLOCK_TAGS:
+                block = parent
+                break
+        if block is owner:
+            lines[-1].append(text)
+        else:
+            lines.append([text])
+            owner = block
+    return "\n".join(" ".join(line) for line in lines)
 
 
 TEXT_TYPES = frozenset({"text/html", "text/plain", "text/markdown"})

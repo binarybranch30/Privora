@@ -113,8 +113,6 @@ async def test_a_slow_site_ends_with_a_clear_message():
         await discover("acme.example", transport=web(pages), resolve=resolve, deadline=1)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-23: policy text in <div>, <dd>, <blockquote> or <h4> is dropped when the page also has <p> elements")
 def test_policy_text_outside_paragraphs_is_read():
     html = """<html><body><main><h1>Data Processing Addendum</h1>
     <p>We will not use Customer Content to train our models.</p>
