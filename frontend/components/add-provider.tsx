@@ -105,7 +105,7 @@ export function AddProvider({ workspace, providers, close, added }: {
 
   return <>
     <div className="scrim" onClick={close} />
-    <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="add-provider-title">
+    <aside className="drawer glass" role="dialog" aria-modal="true" aria-labelledby="add-provider-title">
       <div className="drawer-head">
         <div style={{ display: "grid", gap: 6 }}>
           <h2 id="add-provider-title" style={{ fontSize: 22 }}>Watch a provider’s terms</h2>

@@ -33,6 +33,8 @@ export const REASONS: Record<string, string> = {
   POLICY_CONFLICTS_WITH_RULE: "Terms conflict with the rule",
   POLICY_REVIEW_REQUIRED: "New terms need review",
   POLICY_APPROVED: "Approved by a reviewer",
+  RULE_CHANGED: "The rule changed and these terms no longer meet it",
+  APPROVAL_REVOKED: "A reviewer withdrew the approval",
 };
 
 export function reason(code: string | null | undefined) {
