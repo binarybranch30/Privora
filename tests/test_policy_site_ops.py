@@ -20,7 +20,8 @@ TRAINING = "\nWe may use customer content to train and improve our AI models.\n"
 def make_site(tmp_path, monkeypatch):
     def make(**env):
         settings = {"POLICY_SITE_DB": str(tmp_path / "data" / "site.db"), "POLICY_SITE_PASSCODE": PASSCODE} | env
-        for name in ("POLICY_SITE_RESET_PASSCODE", "POLICY_SITE_JUDGE_SESSIONS", "POLICY_SITE_PUBLIC_URL", "POLICY_SITE_JUDGE_SESSION_HOURS"):
+        for name in ("POLICY_SITE_RESET_PASSCODE", "POLICY_SITE_JUDGE_SESSIONS", "POLICY_SITE_PUBLIC_URL", "POLICY_SITE_JUDGE_SESSION_HOURS",
+                     "POLICY_SITE_BEHIND_PROXY", "POLICY_SITE_PROXY_HOPS"):
             monkeypatch.delenv(name, raising=False)
         for name, value in settings.items():
             monkeypatch.setenv(name, value)
@@ -145,7 +146,82 @@ async def test_wrong_passcodes_are_limited_per_client(make_site):
         for _ in range(site.FAILED_LIMIT):
             assert (await http.post("/login", data={"passcode": "guess"})).status_code == 401
         assert (await http.post("/login", data={"passcode": PASSCODE})).status_code == 429   # even the right one, for now
+        # Reset has its own counter: guessing the editor passcode doesn't lock the operator out of reset.
+        assert (await http.post("/api/reset", headers={"Authorization": f"Bearer {PASSCODE}"})).status_code == 200
+        for _ in range(site.FAILED_LIMIT):
+            assert (await http.post("/api/reset", headers={"Authorization": "Bearer guess"})).status_code == 401
         assert (await http.post("/api/reset", headers={"Authorization": f"Bearer {PASSCODE}"})).status_code == 429
+        assert (await http.post("/reset", data={"passcode": PASSCODE})).status_code == 429   # page and API share the reset counter
+
+
+def proxied(site, visitor):
+    """A client whose requests arrive through Render's proxy, which appends the visitor's address."""
+    transport = httpx.ASGITransport(app=site.app, client=("10.0.0.7", 443))   # every request comes from the proxy
+    return httpx.AsyncClient(transport=transport, base_url="http://policies.example",
+                             headers={"x-forwarded-for": visitor, "x-forwarded-proto": "https"})
+
+
+async def test_behind_a_proxy_one_visitor_cannot_lock_out_another(make_site):
+    site = make_site(POLICY_SITE_BEHIND_PROXY="1")
+    # The attacker also writes a fake left-most entry; only the proxy's own (right-most) entry counts.
+    async with proxied(site, "1.2.3.4, 203.0.113.9") as attacker, proxied(site, "198.51.100.20") as judge:
+        for _ in range(site.FAILED_LIMIT):
+            assert (await attacker.post("/login", data={"passcode": "guess"})).status_code == 401
+            assert (await attacker.post("/api/reset", headers={"Authorization": "Bearer guess"})).status_code == 401
+        assert (await attacker.post("/login", data={"passcode": PASSCODE})).status_code == 429
+        assert (await judge.post("/login", data={"passcode": PASSCODE})).status_code == 303
+        assert (await judge.post("/api/reset", headers={"Authorization": f"Bearer {PASSCODE}"})).status_code == 200
+    # Changing the forged left-most part doesn't give the attacker a fresh counter.
+    async with proxied(site, "9.9.9.9, 203.0.113.9") as same_attacker:
+        assert (await same_attacker.post("/login", data={"passcode": PASSCODE})).status_code == 429
+
+
+async def test_without_proxy_mode_forwarded_addresses_are_ignored(make_site):
+    site = make_site()
+    async with client(site) as http:
+        for number in range(site.FAILED_LIMIT):
+            headers = {"x-forwarded-for": f"203.0.113.{number}"}   # a different claimed address every time
+            assert (await http.post("/login", data={"passcode": "guess"}, headers=headers)).status_code == 401
+        assert (await http.post("/login", data={"passcode": PASSCODE}, headers={"x-forwarded-for": "198.51.100.1"})).status_code == 429
+
+
+def test_proxy_hops_and_bad_headers(make_site):
+    from starlette.requests import Request
+
+    def request(forwarded, host="10.0.0.7"):
+        headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded is not None else []
+        return Request({"type": "http", "headers": headers, "client": (host, 1)})
+
+    site = make_site(POLICY_SITE_BEHIND_PROXY="1", POLICY_SITE_PROXY_HOPS="2")
+    assert site.client_key(request("1.1.1.1, 203.0.113.9, 172.16.0.2")) == "203.0.113.9"
+    assert site.client_key(request("203.0.113.9")) == "10.0.0.7"          # fewer entries than trusted hops
+    assert site.client_key(request("not-an-ip, 172.16.0.2")) == "10.0.0.7"
+    assert site.client_key(request(None)) == "10.0.0.7"
+    assert make_site().client_key(request("203.0.113.9")) == "10.0.0.7"  # proxy mode off
+
+
+def test_failure_tracking_stays_bounded(make_site, monkeypatch):
+    from starlette.requests import Request
+
+    site = make_site()
+    monkeypatch.setattr(site, "MAX_TRACKED", 50)
+    for number in range(200):
+        with pytest.raises(Exception):
+            site.check_passcode(Request({"type": "http", "headers": [], "client": (f"203.0.113.{number}", 1)}), "guess", PASSCODE, "login")
+    assert len(site._failures) <= 51
+
+
+async def test_editor_cookie_is_secure_behind_the_proxy(make_site):
+    site = make_site(POLICY_SITE_BEHIND_PROXY="1")
+    async with proxied(site, "198.51.100.20") as judge:   # plain HTTP between the proxy and the site
+        response = await judge.post("/login", data={"passcode": PASSCODE})
+        assert "secure" in response.headers["set-cookie"].lower()
+    plain = make_site()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=plain.app), base_url="http://127.0.0.1:8450") as local:
+        assert "secure" not in (await local.post("/login", data={"passcode": PASSCODE})).headers["set-cookie"].lower()
+    public = make_site(POLICY_SITE_PUBLIC_URL="https://sandbox.example.org")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=public.app), base_url="http://127.0.0.1:8450") as http:
+        assert "secure" in (await http.post("/login", data={"passcode": PASSCODE})).headers["set-cookie"].lower()
 
 
 async def test_status_api_says_what_is_live(make_site):

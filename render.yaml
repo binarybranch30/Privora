@@ -17,3 +17,6 @@ services:
         value: /tmp/policy-site.db
       - key: POLICY_SITE_PASSCODE
         sync: false
+      # Render's proxy forwards every request: count wrong passcodes per visitor (X-Forwarded-For), mark cookies Secure.
+      - key: POLICY_SITE_BEHIND_PROXY
+        value: "1"
