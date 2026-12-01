@@ -22,7 +22,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from mcp.server.fastmcp import Context, FastMCP
-from pydantic import BaseModel, Field, SecretStr, StringConstraints
+from pydantic import BaseModel, Field, SecretStr, StringConstraints, field_validator
 from sqlalchemy import func, select
 from starlette.responses import JSONResponse
 
@@ -54,7 +54,16 @@ class Login(BaseModel):
 
 class ReviewInput(BaseModel):
     version: Annotated[int, Field(ge=1)]
-    evidence: Annotated[str, Field(min_length=10, max_length=2000)]
+    evidence: Annotated[str, Field(max_length=2000)]
+
+    @field_validator("evidence")
+    @classmethod
+    def real_evidence(cls, value):
+        # Whitespace is not evidence: strip first, then require real text.
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("Evidence must be at least 10 characters")
+        return value
 
 
 def same_rule(left, right):
