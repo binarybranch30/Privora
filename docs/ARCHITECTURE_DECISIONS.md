@@ -362,3 +362,14 @@ The user explicitly approved these four decisions in the project conversation.
   - A wrong or missing key gets 404.
   - Calendar apps can't send headers, so the key travels in the address. Anyone with the address can read the dates; rotate the token to revoke it.
   - A calendar service in the cloud (Google, Outlook.com) can only reach it through a public address, such as the tunnel in docs/INTEGRATIONS_SETUP.md.
+
+## MCP endpoint reachable through a tunnel (LIVE_MCP_PUBLIC_HOSTS) · Proposed, awaiting approval 2026-12-02
+
+- **Why:** claude.ai custom connectors, ChatGPT and OpenAI-hosted MCP tools call servers from the vendor's cloud, so they can't reach `127.0.0.1`. The MCP library's DNS-rebinding protection refuses any non-loopback `Host` header (421), so even a tunnel fails today.
+- **The setting:** `LIVE_MCP_PUBLIC_HOSTS=<host>[,<host>]` (plain host names, validated) adds those hosts and their `https://` origins to the allowed list. Loopback stays allowed. Unset, nothing changes.
+- **Still enforced:** every MCP request still needs an actor's bearer token.
+- **Not done:** OAuth, which ChatGPT requires. claude.ai also needs it, unless the organisation has the Request-headers beta.
+- **Security notes:**
+  - Expose only `/mcp/` through the tunnel. The same port serves the dashboard API.
+  - On Team/Enterprise a Request-headers credential is shared by everyone, so they would all appear as one actor.
+- **Docs:** `integrations/clients/README.md`.

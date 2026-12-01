@@ -14,6 +14,9 @@ with its **own actor token** as `Authorization: Bearer <token>`. Tokens are in t
 | LangChain / LangGraph (`langchain-mcp-adapters`) | [`langchain_privora.py`](langchain_privora.py) | Not verified (package not installed; not a project dependency). |
 | OpenAI Agents SDK | [`openai_agents_privora.py`](openai_agents_privora.py) | Not verified (package not installed; needs an OpenAI key). |
 | n8n MCP Client Tool | backlog I3.7 (Integrations A lane) | Not in this lane. |
+| claude.ai / Claude Desktop **custom connector** | (no file: Settings → Connectors) | Not verified. Needs a public HTTPS address on port 443; see below. |
+| ChatGPT (developer mode / custom MCP) | (no file) | **Not possible yet**: ChatGPT authenticates MCP servers only with OAuth, and Privora uses bearer tokens. See below. |
+| OpenAI Responses API `mcp` tool / Agents SDK `HostedMCPTool` | (no file) | Not verified. Called from OpenAI's servers: needs a public HTTPS address; the bearer token can go in `headers`. |
 
 What an agent sees: `list_my_workflows`, `check_transfer` (dry run: `WOULD_SEND`, `WOULD_WAIT`, `WOULD_BLOCK`),
 `submit_task`, `get_task_status`, `list_my_tasks`. A held task waits as `WAITING_POLICY` and resumes on its own; the
@@ -31,3 +34,43 @@ uv run python integrations/clients/scratch_instance.py --port 3162 --dir /tmp/pr
 It writes its admin secret and actor tokens (`riya`, `ben`) to `<dir>/secrets.env`. To see a hold, change
 `<dir>/terms/coder.txt` to say `We may use customer content to train and improve our models.` and refresh CodePilot
 (dashboard, or wait for the 30-second check). Never point it at real documents.
+
+## Clients that run in the cloud (claude.ai connectors, ChatGPT, OpenAI-hosted tools)
+
+Checked against the vendors' documentation on 2 December 2026; none of this was tried with a real account.
+
+These clients call MCP servers **from the vendor's servers**, so `127.0.0.1` is out of reach. Claude Code, Claude
+Desktop's config file (through `mcp-remote`), the Python SDK and the OpenAI Agents SDK's local `MCPServerStreamableHttp`
+all run on your machine and need nothing below.
+
+| Client | Reaches localhost? | How it authenticates | What Privora needs |
+| --- | --- | --- | --- |
+| claude.ai / Desktop / mobile custom connector | No: public internet, **port 443** only | OAuth, "No sign-in", or **Request headers** (beta, limited organisations; on Team/Enterprise one shared credential for everyone) | A tunnel, `LIVE_MCP_PUBLIC_HOSTS`, and a Request-headers `authorization: Bearer <token>` or OAuth |
+| ChatGPT developer mode / custom MCP app | No: public HTTPS, or OpenAI's Secure MCP Tunnel | **OAuth only** (no bearer or custom header option) | A tunnel, `LIVE_MCP_PUBLIC_HOSTS`, **and OAuth 2.1 mapped to actors** (not built). `submit_task` is a write: Business or Enterprise/Edu plans |
+| OpenAI Responses API `type: "mcp"` / `HostedMCPTool` | No: public internet, or Secure MCP Tunnel | `headers` (bearer works) or an OAuth `authorization` token | A tunnel and `LIVE_MCP_PUBLIC_HOSTS` |
+
+**Steps, once a tunnel is up** (Cloudflare Tunnel or ngrok, pointing at the Sandbox instance's port, **routing only
+`/mcp/`**: the same port also serves the dashboard API):
+
+1. In the workspace env file, set `LIVE_MCP_PUBLIC_HOSTS=<tunnel host>`, for example `privora-demo.example.com`, and restart.
+   Without it the MCP library refuses any non-loopback `Host` header (421, DNS-rebinding protection). Every request still
+   needs an actor's token. This setting is proposed, awaiting the product owner's approval.
+2. **claude.ai (Pro/Max):** Settings → Connectors → Add custom connector. Use URL `https://<tunnel host>/mcp/` and
+   authentication **No sign-in**. Under Request headers, add `authorization` = `Bearer <actor token>` (only if your
+   account shows that section). On Team/Enterprise an Owner adds it under Organization settings → Connectors.
+3. **OpenAI Responses API:**
+   `{"type": "mcp", "server_label": "privora", "server_url": "https://<tunnel host>/mcp/", "headers": {"Authorization": "Bearer <token>"}, "require_approval": {"never": {"tool_names": ["list_my_workflows", "check_transfer", "get_task_status", "list_my_tasks"]}}}`.
+   `submit_task` keeps the default approval.
+4. **ChatGPT:** wait for OAuth support in Privora. It would need:
+   - a protected-resource metadata document;
+   - a `WWW-Authenticate` header with `resource_metadata`;
+   - an authorization server with PKCE;
+   - a mapping from the signed-in person to a Privora actor.
+
+Sources:
+- https://code.claude.com/docs/en/mcp
+- https://claude.com/docs/connectors/custom/remote-mcp
+- https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp
+- https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt
+- https://developers.openai.com/apps-sdk/build/auth
+- https://developers.openai.com/api/docs/guides/tools-connectors-mcp

@@ -49,6 +49,9 @@ class LiveSettings:
     elevenlabs_api_key: str = field(default="", repr=False)   # ELEVENLABS_API_KEY (reported as configured, used by voice)
     # LIVE_CALENDAR_TOKEN (proposed, awaiting approval): lets a calendar app subscribe to /api/calendar/feed.ics?key=...
     calendar_token: str = field(default="", repr=False)
+    # LIVE_MCP_PUBLIC_HOSTS (proposed, awaiting approval): extra host names the MCP endpoint answers to, for a tunnel
+    # such as privora-demo.example.com, so claude.ai or ChatGPT connectors can reach /mcp/. Empty: loopback only.
+    mcp_public_hosts: tuple = ()
 
     @classmethod
     def load(cls):
@@ -83,6 +86,8 @@ class LiveSettings:
             smtp_url=(values.get("LIVE_SMTP_URL") or "").strip(),
             elevenlabs_api_key=(values.get("ELEVENLABS_API_KEY") or "").strip(),
             calendar_token=(values.get("LIVE_CALENDAR_TOKEN") or "").strip(),
+            mcp_public_hosts=tuple(item.strip().lower() for item in (values.get("LIVE_MCP_PUBLIC_HOSTS") or "").split(",")
+                                   if item.strip()),
         )
         settings.validate()
         return settings
@@ -110,6 +115,9 @@ class LiveSettings:
                 parse_imap_url(self.notice_imap_url)
         if not 30 <= self.notice_imap_seconds <= 86400:
             raise ValueError("LIVE_NOTICE_IMAP_SECONDS must be between 30 and 86400")
+        for host in self.mcp_public_hosts:
+            if not re.fullmatch(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host):
+                raise ValueError("LIVE_MCP_PUBLIC_HOSTS must be host names such as privora-demo.example.com (no scheme, port or path)")
         if self.calendar_token and (len(self.calendar_token) < 24 or self.calendar_token in
                                     (self.admin_secret, self.mcp_secret, *self.actor_tokens.values())):
             raise ValueError("LIVE_CALENDAR_TOKEN must be at least 24 characters and differ from every other secret")

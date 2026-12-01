@@ -228,6 +228,19 @@ def state_json(state):
             "quotes": list(state.quotes), "ambiguous": list(state.ambiguous)}
 
 
+def mcp_transport_security(public_hosts=()):
+    """DNS-rebinding protection for /mcp/: loopback always, plus any host named in LIVE_MCP_PUBLIC_HOSTS (a tunnel that
+    lets a cloud client such as a claude.ai or ChatGPT connector reach this instance). Each request still needs an
+    actor's bearer token."""
+    from mcp.server.transport_security import TransportSecuritySettings
+    hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+    origins = ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
+    for host in public_hosts:
+        hosts += [host, f"{host}:*"]
+        origins += [f"https://{host}", f"https://{host}:*"]
+    return TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=hosts, allowed_origins=origins)
+
+
 def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=github_text, schedule=True, discover=discover_terms,
                alert_transport=None, suggestion_client=None):
     db_factory = sessions(settings.database_url)
@@ -323,7 +336,8 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         alerts = queue.alerts = integrations.alerts
 
     # ----------------------------------------------------------------- MCP
-    mcp = FastMCP("Privora", stateless_http=True, json_response=True, streamable_http_path="/")
+    mcp = FastMCP("Privora", stateless_http=True, json_response=True, streamable_http_path="/",
+                  transport_security=mcp_transport_security(settings.mcp_public_hosts))
 
     def caller(ctx: Context):
         request = ctx.request_context.request
