@@ -1,55 +1,85 @@
 @import "tailwindcss";
 
-/* Privora design tokens. Neutral surfaces; colour is reserved for state:
-   ok = delivered / meets the rule, warn = held / needs review, bad = blocked / breaks the rule. */
+/* Privora design tokens, two themes (from Astitva's redesign). Colour is reserved for state:
+   ok = delivered / meets the rule, warn = held / needs review, bad = blocked / breaks the rule.
+   Light is "paper": off-white, slate blue for Privora itself, sage, ochre and brick for states.
+   Dark is "obsidian": near-black with Privora green. data-theme is set before first paint
+   (lib/theme-script.ts) from the viewer's choice, or the system setting until they choose. */
 :root {
-  --bg: #f7f7f8;
-  --panel: #ffffff;
-  --subtle: #f1f1f3;
-  --hover: #ececef;
-  --border: #e3e3e7;
-  --border-strong: #d0d0d6;
-  --fg: #17171c;
-  --muted: #5b5b66;
-  --faint: #8a8a96;
-  --accent: #3b4fd8;
+  --bg: #f4f2ec;
+  --panel: #fdfcf8;
+  --subtle: #efede5;
+  --hover: #e8e5dc;
+  --border: #e3dfd4;
+  --border-strong: #cfcabb;
+  --fg: #1e2533;
+  --muted: #4a5466;
+  --faint: #737c8e;
+  --accent: #4d6990;
   --accent-fg: #ffffff;
-  --accent-soft: #eceffd;
-  --ok: #157f3d;
-  --ok-soft: #e7f5ec;
-  --warn: #a15c00;
-  --warn-soft: #fdf1dd;
-  --bad: #c0262d;
-  --bad-soft: #fde8e8;
-  --ins: #d9f2df;
-  --del: #fbdcdc;
+  --accent-soft: #e2e8f1;
+  --ok: #3f6b48;
+  --ok-soft: #e2ece0;
+  --warn: #8a5f1b;
+  --warn-soft: #f5ead3;
+  --bad: #a4463a;
+  --bad-soft: #f4dfda;
+  --ins: #dde9da;
+  --del: #f2dbd5;
+  /* Ambient background and glass. */
+  --blob-1: color-mix(in oklab, #4d6990 30%, transparent);
+  --blob-2: color-mix(in oklab, #5f8f68 26%, transparent);
+  --blob-3: color-mix(in oklab, #93a8c2 26%, transparent);
+  --grid-dot: color-mix(in oklab, #1e2533 8%, transparent);
+  --vignette: rgb(196 190 172 / 22%);
+  --grain-blend: multiply;
+  --grain-opacity: .045;
+  --tint-a: rgb(77 105 144 / 12%);
+  --tint-b: rgb(95 143 104 / 11%);
+  --glass: rgb(251 250 246 / 66%);
+  --glass-line: rgb(255 255 255 / 65%);
+  --brand-from: #3f5a80;
+  --brand-to: #6f8f7a;
+  --shadow: 0 1px 2px rgb(30 37 51 / 5%), 0 8px 24px -12px rgb(30 37 51 / 16%);
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0e0f12;
-    --panel: #16171b;
-    --subtle: #1c1d22;
-    --hover: #23242a;
-    --border: #2a2b31;
-    --border-strong: #3a3b43;
-    --fg: #ececf0;
-    --muted: #a3a3ae;
-    --faint: #73737e;
-    --accent: #8b9cff;
-    --accent-fg: #0e0f12;
-    --accent-soft: #1f2340;
-    --ok: #4cc47a;
-    --ok-soft: #13281b;
-    --warn: #f0a93b;
-    --warn-soft: #2d2212;
-    --bad: #ff6b6b;
-    --bad-soft: #321718;
-    --ins: #173a24;
-    --del: #45191b;
-    color-scheme: dark;
-  }
+:root[data-theme="dark"] {
+  --bg: #090b0a;
+  --panel: #121614;
+  --subtle: #181e1b;
+  --hover: #1f2622;
+  --border: #252e29;
+  --border-strong: #34403a;
+  --fg: #e8eee9;
+  --muted: #a8b5ad;
+  --faint: #7d8b83;
+  --accent: #3ddc97;
+  --accent-fg: #03140c;
+  --accent-soft: rgb(61 220 151 / 12%);
+  --ok: #6fd49a;
+  --ok-soft: rgb(111 212 154 / 12%);
+  --warn: #e6ad4f;
+  --warn-soft: rgb(230 173 79 / 13%);
+  --bad: #ee7a6a;
+  --bad-soft: rgb(232 112 95 / 14%);
+  --ins: rgb(111 212 154 / 16%);
+  --del: rgb(232 112 95 / 18%);
+  --blob-1: rgb(61 220 151 / 16%);
+  --blob-2: rgb(20 120 104 / 22%);
+  --blob-3: rgb(104 70 190 / 11%);
+  --grid-dot: rgb(160 255 210 / 6%);
+  --vignette: rgb(0 0 0 / 55%);
+  --grain-blend: overlay;
+  --grain-opacity: .08;
+  --tint-a: rgb(61 220 151 / 9%);
+  --tint-b: rgb(79 209 197 / 7%);
+  --glass: rgb(16 20 18 / 62%);
+  --glass-line: rgb(255 255 255 / 5%);
+  --brand-from: #3ddc97;
+  --brand-to: #4fd1c5;
+  --shadow: 0 1px 0 rgb(255 255 255 / 3%) inset, 0 12px 30px -14px rgb(0 0 0 / 75%);
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -126,8 +156,6 @@ a { color: inherit; text-decoration: none; }
 
 /* ---------- Motion and emphasis. Every animation here marks something real happening;
    all of it is switched off for people who ask for reduced motion. ---------- */
-:root { --brand-from: #4f46e5; --brand-to: #0ea5e9; --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px -12px rgb(0 0 0 / 0.12); }
-@media (prefers-color-scheme: dark) { :root { --brand-from: #818cf8; --brand-to: #38bdf8; --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -16px rgb(0 0 0 / 0.6); } }
 
 @layer components {
   .card { box-shadow: var(--shadow); }
@@ -189,3 +217,84 @@ a { color: inherit; text-decoration: none; }
 .blast-agent { fill: var(--panel); stroke: var(--border-strong, var(--border)); }
 .blast-agent-label { fill: var(--fg); font-size: 11px; font-weight: 500; }
 @media (prefers-reduced-motion: reduce) { .blast-ring.ring-0 { animation: none; opacity: .5; } .blast-node { opacity: 1; animation: none; } }
+
+/* ---------- Astitva's look: ambient background, glass shell, command menu, typewriter, motion settings. ---------- */
+body { overflow-x: hidden; }
+::selection { background: color-mix(in oklab, var(--accent) 25%, transparent); }
+
+.ambient { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.ambient .blob { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(100px); will-change: transform; transition: background .8s ease; }
+.ambient .b1 { left: -20vmax; top: -32vmax; background: radial-gradient(circle, var(--blob-1), transparent 65%); animation: drift-a 34s ease-in-out infinite alternate; }
+.ambient .b2 { right: -26vmax; top: -10vmax; background: radial-gradient(circle, var(--blob-2), transparent 62%); animation: drift-b 40s ease-in-out infinite alternate; }
+.ambient .b3 { left: 20vmax; bottom: -42vmax; background: radial-gradient(circle, var(--blob-3), transparent 62%); animation: drift-c 46s ease-in-out infinite alternate; }
+.ambient .sheen { position: absolute; inset: -30%; opacity: 0; background: conic-gradient(from 0deg at 60% 40%, transparent 0deg, rgb(120 255 200 / 5%) 60deg, transparent 120deg, rgb(140 120 255 / 4%) 220deg, transparent 300deg); animation: sheen-turn 90s linear infinite; transition: opacity .8s; }
+[data-theme="dark"] .ambient .sheen { opacity: 1; }
+.ambient .veil { position: absolute; inset: 0; background: radial-gradient(ellipse 120% 90% at 50% 30%, transparent 55%, var(--vignette)); }
+.ambient .grid { position: absolute; inset: 0; opacity: .6; background-image: radial-gradient(var(--grid-dot) 1px, transparent 1.2px); background-size: 22px 22px; mask-image: radial-gradient(ellipse 80% 55% at 50% 0%, #000 15%, transparent 75%); }
+.ambient .grain { position: absolute; inset: -50%; opacity: var(--grain-opacity); mix-blend-mode: var(--grain-blend);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+html, body { background: var(--bg); }
+body { background: transparent; }
+html { background: var(--bg); }
+
+/* Cards sit on the ambient background as slightly translucent paper. */
+.card { background: color-mix(in oklab, var(--panel) 92%, transparent); }
+
+.glass-rail {
+  background: radial-gradient(130% 42% at 0% 0%, var(--tint-a), transparent 70%), radial-gradient(120% 38% at 100% 100%, var(--tint-b), transparent 70%), var(--glass);
+  backdrop-filter: blur(20px) saturate(150%); -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+.glass-rail::after { content: ""; position: absolute; top: 0; right: -1px; width: 1px; height: 100%; pointer-events: none; opacity: .7;
+  background: linear-gradient(transparent, var(--accent), var(--ok), transparent) no-repeat 0 -40% / 100% 35%; animation: rail-beam 8s ease-in-out infinite; }
+.glass-bar {
+  background: linear-gradient(90deg, var(--tint-a), transparent 38%, transparent 62%, var(--tint-b)), color-mix(in oklab, var(--bg) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(150%); -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+.glass-bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none; opacity: .8;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--ok), transparent) no-repeat -40% 0 / 35% 100%; animation: hairline 7s ease-in-out infinite; }
+
+.search-trigger, .icon-btn { display: inline-flex; align-items: center; gap: 8px; height: 32px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--glass); color: var(--muted); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 var(--glass-line); cursor: pointer; font-size: 13px; transition: border-color .2s, color .2s; }
+.search-trigger { min-width: 280px; padding: 0 8px 0 11px; }
+.icon-btn { width: 32px; justify-content: center; }
+.search-trigger:hover, .icon-btn:hover { border-color: var(--border-strong); color: var(--fg); }
+
+.palette-scrim { position: fixed; inset: 0; z-index: 40; background: rgb(0 0 0 / 22%); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fade-in .2s ease; }
+.palette { position: fixed; z-index: 41; left: 50%; top: 14vh; width: min(640px, calc(100vw - 32px)); transform: translateX(-50%); border-radius: 18px; overflow: hidden;
+  border: 1px solid var(--border); background: var(--panel); box-shadow: var(--shadow), 0 40px 100px -30px rgb(0 0 0 / 40%); animation: palette-in .45s cubic-bezier(.34, 1.4, .64, 1); }
+.palette-input { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.palette-input input { flex: 1; border: 0; outline: 0; background: transparent; color: var(--fg); font-size: 15px; }
+.palette-list { max-height: 52vh; overflow-y: auto; padding: 8px; display: grid; gap: 2px; }
+.palette-group { padding: 10px 12px 4px; font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .09em; }
+.palette-item { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; cursor: pointer; color: var(--muted); border: 0; background: none; text-align: left; width: 100%; }
+.palette-item[aria-selected="true"] { background: var(--accent-soft); color: var(--fg); }
+.palette-item[aria-selected="true"] svg { color: var(--accent); }
+.palette-item .hint { margin-left: auto; font-size: 12px; color: var(--faint); }
+.palette-foot { display: flex; gap: 14px; padding: 9px 16px; border-top: 1px solid var(--border); font-size: 12px; color: var(--faint); }
+
+/* Typewriter titles */
+.type-text .caret { display: inline-block; width: max(2px, .06em); height: 1em; margin-left: .06em; vertical-align: -.12em; background: var(--accent); border-radius: 1px; animation: cursor 1s steps(1) infinite; }
+.type-text.done .caret { animation: cursor 1s steps(1) 2, caret-out .35s 2s forwards; }
+
+/* Switching theme: a circle reveal (View Transitions) or, without it, a colour cross-fade. */
+.theme-fade, .theme-fade * { transition: background-color .45s ease, color .45s ease, border-color .45s ease, fill .45s ease, stroke .45s ease !important; }
+html[data-vt="theme"]::view-transition-old(root), html[data-vt="theme"]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+@keyframes drift-a { to { transform: translate(14vmax, 10vmax) scale(1.12); } }
+@keyframes drift-b { to { transform: translate(-12vmax, 14vmax) scale(.92); } }
+@keyframes drift-c { to { transform: translate(-16vmax, -10vmax) scale(1.15); } }
+@keyframes sheen-turn { to { transform: rotate(360deg); } }
+@keyframes rail-beam { 0% { background-position: 0 -40%; } 100% { background-position: 0 140%; } }
+@keyframes hairline { 0% { background-position: -40% 0; } 100% { background-position: 140% 0; } }
+@keyframes palette-in { from { transform: translateX(-50%) translateY(-14px) scale(.97); opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes cursor { 50% { opacity: 0; } }
+@keyframes caret-out { to { opacity: 0; width: 0; margin-left: 0; } }
+
+/* Calm motion: chosen in the top bar or the command menu, or by the system's reduced-motion setting. */
+[data-motion="calm"] *, [data-motion="calm"] *::before, [data-motion="calm"] *::after {
+  animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+[data-motion="calm"] .ambient .blob, [data-motion="calm"] .ambient .sheen { animation: none !important; }
+[data-motion="calm"] .blast-node { opacity: 1; }
+[data-motion="calm"]::view-transition-group(*), [data-motion="calm"]::view-transition-old(*), [data-motion="calm"]::view-transition-new(*) { animation: none !important; }

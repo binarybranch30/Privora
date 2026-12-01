@@ -1,12 +1,15 @@
 "use client";
 
-import { FileDiff, Home, ListChecks, Menu, Scale, Server, X } from "lucide-react";
+import { FileDiff, Home, ListChecks, Menu, Moon, Scale, Search, Server, Sparkles, Sun, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, WORKSPACES } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
+import { setCalm, useCalm } from "@/lib/motion";
+import { setTheme, useTheme } from "@/lib/theme";
 import { useWorkspace } from "@/lib/workspace";
+import { CommandPalette } from "./command";
 import { Toasts } from "./toasts";
 import { ErrorText } from "./ui";
 
@@ -23,6 +26,16 @@ export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const theme = useTheme();
+  const calm = useCalm();
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPalette(value => !value); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const section = pathname.slice(base.length).match(/^\/[^/]*/)?.[0] ?? "";
   const needsReview = overview ? [...overview.providers, ...(overview.sources ?? [])].filter(p => p.status !== "APPROVED").length : 0;
   const held = overview?.waiting ?? 0;
@@ -63,19 +76,33 @@ export function Shell({ children }: { children: ReactNode }) {
     </div>
   </nav>;
 
-  return <div className="min-h-screen md:grid md:grid-cols-[232px_1fr]">
-    <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-panel px-4 py-2 md:hidden">
+  return <div className="relative min-h-screen md:grid md:grid-cols-[232px_1fr]">
+    <div className="ambient" aria-hidden><div className="blob b1" /><div className="blob b2" /><div className="blob b3" /><div className="sheen" /><div className="grid" /><div className="grain" /><div className="veil" /></div>
+    <header className="glass-bar sticky top-0 z-20 flex items-center gap-3 border-b border-line px-4 py-2 md:hidden">
       <button type="button" className="btn btn-sm" onClick={() => setOpen(true)} aria-label="Open menu"><Menu size={15} /></button>
       <Logo /><span className="brand-text font-semibold">Privora</span><span className="truncate text-muted">{label}</span>
     </header>
-    <aside className={`fixed inset-y-0 left-0 z-30 w-[260px] border-r border-line bg-panel md:sticky md:top-0 md:z-auto md:block md:h-screen md:w-auto ${open ? "block" : "hidden"}`}>{nav}</aside>
+    <aside className={`glass-rail fixed inset-y-0 left-0 z-30 w-[260px] border-r border-line md:sticky md:top-0 md:z-auto md:block md:h-screen md:w-auto ${open ? "block" : "hidden"}`}>{nav}</aside>
     {open && <div className="fixed inset-0 z-20 bg-black/30 md:hidden" onClick={() => setOpen(false)} aria-hidden />}
-    <main className="min-w-0 px-4 py-6 md:px-8">
-      <div className="mx-auto max-w-[1200px]">
+    <main className="min-w-0 px-4 pb-6 md:px-8">
+      <div className="glass-bar sticky top-0 z-10 -mx-4 mb-6 hidden items-center justify-between gap-3 border-b border-line px-4 py-2.5 md:-mx-8 md:flex md:px-8">
+        <span className="truncate text-[13px] text-muted">{label}{overview && <> · <span className="text-fg">{NAV.find(item => item.path === section)?.label ?? "Home"}</span></>}</span>
+        <div className="flex items-center gap-2">
+          <button type="button" className="search-trigger" onClick={() => setPalette(true)} aria-label="Open the command menu">
+            <Search size={14} aria-hidden /><span className="flex-1 text-left">Search or jump to…</span><span className="kbd">Ctrl K</span>
+          </button>
+          <button type="button" className="icon-btn" aria-label={calm ? "Turn full motion on" : "Calm the motion down"} title={calm ? "Motion: calm" : "Motion: full"}
+            aria-pressed={calm} onClick={() => setCalm(!calm)}><Sparkles size={15} className={calm ? "opacity-40" : ""} /></button>
+          <button type="button" className="icon-btn" aria-label={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"} title={theme === "dark" ? "Light theme" : "Dark theme"}
+            onClick={event => setTheme(theme === "dark" ? "light" : "dark", { x: event.clientX, y: event.clientY })}>{theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}</button>
+        </div>
+      </div>
+      <div className="mx-auto max-w-[1200px] pt-6 md:pt-0">
         {auth === "needed" ? <SignIn /> : !overview ? <Connecting error={error} label={label} /> : <div key={pathname} className="page-enter">{children}</div>}
       </div>
     </main>
     <Toasts />
+    {palette && <CommandPalette workspace={workspace} base={base} overview={overview} nav={NAV} calm={calm} theme={theme} close={() => setPalette(false)} />}
   </div>;
 }
 
