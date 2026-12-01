@@ -32,7 +32,7 @@ def test_baseline_meets_the_rule():
 
 
 def edge(number, reason):
-    return pytest.mark.xfail(strict=True, reason=f"EDGE-{number}: {reason}")
+    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"EDGE-{number}: {reason}")
 
 
 # A forbidden practice added to SAFE. The policy must stop meeting the rule.
