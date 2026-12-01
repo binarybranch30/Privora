@@ -41,8 +41,6 @@ def home(links):
     return f"<html><head><title>Acme</title></head><body><main><p>Welcome to Acme.</p></main><footer>{anchors}</footer></body></html>"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-21: on user-content hosts missing from SHARED_SUFFIXES, another tenant's page is in scope and chosen")
 async def test_another_tenants_page_on_a_shared_host_is_never_chosen():
     pages = {
         "acme.gitbook.io/": home([("https://someone-else.gitbook.io/legal/dpa", "Data Processing Addendum")]),
@@ -52,8 +50,6 @@ async def test_another_tenants_page_on_a_shared_host_is_never_chosen():
     assert found.chosen is None or found.chosen.url.startswith("https://acme.gitbook.io/"), found.chosen.url
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-22: between two dated copies of one document, the first linked (archived) copy is chosen")
 async def test_the_latest_dated_copy_is_chosen_over_an_archived_one():
     pages = {
         "acme.example/": home([("/legal/dpa/2019-03", "Data Processing Addendum"),
@@ -117,8 +113,6 @@ async def test_a_slow_site_ends_with_a_clear_message():
         await discover("acme.example", transport=web(pages), resolve=resolve, deadline=1)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-23: policy text in <div>, <dd>, <blockquote> or <h4> is dropped when the page also has <p> elements")
 def test_policy_text_outside_paragraphs_is_read():
     html = """<html><body><main><h1>Data Processing Addendum</h1>
     <p>We will not use Customer Content to train our models.</p>
