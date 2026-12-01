@@ -120,3 +120,12 @@ Branch `naitik/offline-polish`.
 ## Adversarial policy rewrites (1 December 2026)
 
 Branch `naitik/offline-polish`. `tests/test_adversarial_policies.py`: 385 passed (48 rewrites × 4 baselines × rendered and plain text, plus the baselines); with the previous `privora/claims.py` restored, 84 failed. Full `pytest -q`: **623 passed**. `python -m workspaces.sandbox.check_baselines`: all four `ambiguous: 0`. Re-reading the stored current terms of all Production and Sandbox providers with the old and new reader (through each instance's API): no reading changed. Details in `docs/EDGE_CASES.md` → Adversarial rewrites. The running instances use the new reader after their next restart.
+
+## wHACKiest tooling (1 December 2026)
+
+Branch `brownie/whackiest-tooling`, from `master` at `4b14ecb`.
+
+- `pytest -q tools/whackiest/tests`: **32 passed**; the full suite on this branch: **655 passed**. The tests build real git repositories in temporary folders: each of the nine categories, a mixed change reported with its secondary category and split, the installed hooks end to end (a `-m` message gets its prefix, a conventional message is kept, `--no-verify` bypasses, an existing hook still runs), the editor template, `commit-msg` rejection, Claude answers used when valid and ignored when not (mocked), and README plans for web app, AI/ML, fintech and developer-tool repositories, including preserved hand-written sections and no rewrite when nothing changed.
+- The CLI was run with macOS's system Python 3.9 (`/usr/bin/python3`). On this repository `readme --profile` found the routes, the nine MCP tools, the stack and the docs, and classified Privora as a security project; the generated section adds only what the README lacked (project profile, how enforcement works, features).
+- The branch's own four commits were made through the installed hooks: `pre-commit` printed its suggestion and `commit-msg` accepted each reviewed message.
+- Not exercised: the Claude path against the live API (no key on this machine; covered with a mocked response), and the Action on GitHub until this branch is pushed.

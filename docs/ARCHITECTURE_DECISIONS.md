@@ -126,3 +126,10 @@ The user explicitly approved these four decisions in the project conversation.
 - Every MCP tool now has a title and annotations (`readOnlyHint`, `idempotentHint`, `openWorldHint`, and for `submit_task` `destructiveHint: false`). Refusals name the next step for the agent. No change to who may call what.
 - Considered and not approved for now: an agent-side `cancel_task`, a waiting `get_task_status`, and hiding `get_workload_session` in Production.
 - On branch `naitik/offline-polish` the dashboard is the earlier UI again (the command centre merge is reverted there), now with withdraw, rule editing, audit export and cancel. `master` still has the command centre; merging this branch into `master` would replace it.
+
+## wHACKiest commit classification and README Action (Brownie Challenge 1) · Requested 2026-12-01
+
+- Requested by the team for wHACKiest Brownie Challenge 1. Developer tooling only, in `tools/whackiest/`; it does not touch Privora's gateway, engine, database or security boundaries.
+- Git hooks (`pre-commit`, `prepare-commit-msg`, `commit-msg`) classify staged changes into the wHACKiest prefixes and suggest a message to review in the editor; `commit-msg` enforces `<prefix>: <description>`. Hooks are installed per clone (`whackiest.py install`), never forced on teammates; an existing hook is kept and still runs first.
+- A composite GitHub Action (`tools/whackiest/action.yml`) and `.github/workflows/whackiest-readme.yml` keep a generated, marked section of `README.md` specific to the project type, and propose changes as a pull request. Text outside the markers is never changed.
+- No new runtime dependency: the tool is standard-library Python 3.8+. With an `ANTHROPIC_API_KEY` secret and the `anthropic` package (installed only inside the Action), Claude (`claude-opus-5-5`, structured JSON output, server-side refusal fallback) writes messages and sections; its output is validated and deterministic rules are the fallback. This is the only place an LLM is used, and it never takes part in authorization.
