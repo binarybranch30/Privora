@@ -1140,8 +1140,9 @@ a.tl:hover { background: var(--surface-2); }
 .ap-decision.hold { border-color: color-mix(in oklab, var(--hold) 45%, var(--line)); background: var(--hold-soft); color: var(--hold-deep); }
 .ap-decision.block { border-color: color-mix(in oklab, var(--block) 45%, var(--line)); background: var(--block-soft); color: var(--block-deep); }
 .ap-findings { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.ap-finding { border: 1px solid var(--line); border-left: 3px solid var(--ap-personal); border-radius: 10px; background: var(--surface-solid); }
-.ap-finding.credential { border-left-color: var(--ap-credential); } .ap-finding.confidential { border-left-color: var(--ap-confidential); } .ap-finding.infrastructure { border-left-color: var(--ap-infrastructure); }
+.ap-finding { --ap-dot: var(--ap-personal); border: 1px solid var(--line); border-radius: 10px; background: var(--surface-solid); }
+.ap-finding.credential { --ap-dot: var(--ap-credential); } .ap-finding.confidential { --ap-dot: var(--ap-confidential); } .ap-finding.infrastructure { --ap-dot: var(--ap-infrastructure); }
+.ap-finding-what .faint::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--ap-dot); }
 .ap-finding.on { box-shadow: 0 0 0 2px var(--brand-soft); }
 .ap-finding-main { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 10px; align-items: center; padding: 9px 12px; border: 0; background: none; text-align: left; cursor: pointer; font: inherit; color: inherit; }
 .ap-finding-what { display: grid; min-width: 0; font-size: 13px; }
