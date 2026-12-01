@@ -474,3 +474,92 @@ async def mcp_tool_descriptions(app):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 return {tool.name: tool.description or "" for tool in (await session.list_tools()).tools}
+
+
+async def test_reviewer_can_withdraw_an_approval(harness):
+    build, policies, db_factory = harness
+    app = build(auto_authorize=False)
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app), admin_client(app) as http:
+        await refresh("coder")
+        await refresh("helpdesk")
+        evidence = {"version": 1, "evidence": "Enterprise agreement section 4 excludes our data from training."}
+        reason = {"reason": "Legal asked us to pause confidential work until the new DPA is signed."}
+
+        # Nothing approved yet: there is nothing to withdraw.
+        assert (await http.post("/api/services/coder/revoke", json=reason)).status_code == 409
+        assert (await http.post("/api/services/nobody/revoke", json=reason)).status_code == 404
+        assert (await http.post("/api/services/coder/revoke", json={"reason": "   too short  "})).status_code == 422
+
+        assert (await http.post("/api/services/coder/review", json=evidence)).status_code == 200
+        assert (await http.post("/api/services/helpdesk/review", json=evidence)).status_code == 200
+        queue.submit("ana", "ana-review", "secret-code", "before")
+        await drain(queue)
+        assert statuses(db_factory)["before"][0] == "DELIVERED"
+
+        # The session alone is not enough to mutate, and no session at all is refused.
+        assert (await http.post("/api/services/coder/revoke", json=reason, headers={"X-Privora-Live": ""})).status_code == 403
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as anonymous:
+            assert (await anonymous.post("/api/services/coder/revoke", json=reason, headers={"X-Privora-Live": "1"})).status_code == 401
+
+        revoked = await http.post("/api/services/coder/revoke", json=reason)
+        assert revoked.status_code == 200 and revoked.json() == {"status": "REVOKED", "version": 1}
+        assert (await http.post("/api/services/coder/revoke", json=reason)).status_code == 409   # already withdrawn
+        with db_factory() as db:
+            coder, helpdesk = db.get(Service, "coder"), db.get(Service, "helpdesk")
+            assert (coder.status, coder.approved_version, coder.reason) == ("REVIEW_REQUIRED", None, "APPROVAL_REVOKED")
+            assert (helpdesk.status, helpdesk.approved_version) == ("APPROVED", 1)    # other providers untouched
+        detail = (await http.get("/api/services/coder")).json()
+        assert [(item["action"], item["version"]) for item in detail["reviews"]] == [("REVOKED", 1), ("APPROVED", 1)]
+        assert detail["reviews"][0]["text"] == reason["reason"]
+
+        queue.submit("ana", "ana-review", "secret-code", "after")
+        queue.submit("ana", "ana-public", "public-note", "public-after")
+        queue.submit("ben", "ben-triage", "ticket", "other-provider")
+        await drain(queue)
+        state = statuses(db_factory)
+        assert state["after"][0] == "WAITING_POLICY"
+        assert state["public-after"][0] == "DELIVERED"       # public work keeps flowing
+        assert state["other-provider"][0] == "DELIVERED"     # confidential work elsewhere keeps flowing
+
+        # Re-reading the same terms does not bring the approval back.
+        await refresh("coder")
+        await drain(queue)
+        assert statuses(db_factory)["after"][0] == "WAITING_POLICY"
+
+        assert (await http.post("/api/services/coder/review", json=evidence)).status_code == 200
+        await drain(queue)
+        assert statuses(db_factory)["after"][0] == "DELIVERED"
+
+
+async def test_withdrawn_approval_is_not_restored_automatically(harness):
+    build, policies, db_factory = harness
+    app = build()                                       # Sandbox: terms that meet the rule are approved automatically
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app), admin_client(app) as http:
+        await refresh("coder")
+        await refresh("helpdesk")
+        reason = {"reason": "Pausing CodePilot while we check its new subprocessor list."}
+        assert (await http.post("/api/services/coder/revoke", json=reason)).status_code == 200
+
+        policies["coder"] = REWORDED                    # same meaning, new words: no carry-forward, no auto-approval
+        observed = await refresh("coder")
+        assert observed["changed"]
+        with db_factory() as db:
+            assert (db.get(Service, "coder").status, db.get(Service, "coder").reason) == ("REVIEW_REQUIRED", "APPROVAL_REVOKED")
+            assert db.get(Service, "helpdesk").approval_origin == "AUTO"
+        queue.submit("ana", "ana-review", "secret-code", "c1")
+        queue.submit("ben", "ben-triage", "ticket", "t1")
+        await drain(queue)
+        assert statuses(db_factory)["c1"][0] == "WAITING_POLICY" and statuses(db_factory)["t1"][0] == "DELIVERED"
+
+        approved = await http.post("/api/services/coder/review",
+                                   json={"version": 2, "evidence": "Checked the subprocessor list; nothing changed."})
+        assert approved.status_code == 200
+        await drain(queue)
+        assert statuses(db_factory)["c1"][0] == "DELIVERED"
+
+        policies["coder"] = SAFE                        # after the new approval, the same meaning carries forward again
+        assert (await refresh("coder"))["changed"]
+        with db_factory() as db:
+            assert db.get(Service, "coder").status == "APPROVED"

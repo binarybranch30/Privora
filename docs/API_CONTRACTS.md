@@ -36,11 +36,12 @@ Sign in with `POST /api/session {"secret": ...}` and header `X-Privora-Live: 1`;
 | `GET /api/tasks?status=&provider=&actor=&limit=` | Tasks, newest first, with receipts |
 | `GET /api/tasks/{id}` | One task with its events and decision traces |
 | `GET /api/events?after=&limit=` | Task events after an ID (drives the gateway animation) |
-| `GET /api/services`, `GET /api/services/{id}` | Monitored services; detail adds versions, full text, claims, changes, workflows |
+| `GET /api/services`, `GET /api/services/{id}` | Monitored services; detail adds versions, full text, claims, changes, workflows and `reviews` (newest first: `version`, `action` `APPROVED` or `REVOKED`, `text`, `at`) |
 | `GET /api/changes`, `GET /api/changes/{id}` | Observed policy changes (enabled services); detail adds passages, affected workflows, held tasks, trace |
 | `GET /api/rules` | Rule versions |
 | `POST /api/services/{id}/refresh` | Read a service's terms now |
 | `POST /api/services/{id}/review {"version", "evidence"}` | Approve the current version with written evidence (at least 10 characters) |
+| `POST /api/services/{id}/revoke {"reason"}` | Withdraw the approval of the current version (reason 10–2000 characters, recorded like a review). The service returns to `REVIEW_REQUIRED` with reason `APPROVAL_REVOKED`: confidential work to it waits again, public work and other services are unaffected. Versions with the same meaning are marked `REVOKED`, so the approval is not carried forward or re-approved automatically; a new review restores it. `409` when the current version is not approved. |
 | `POST /api/providers {"address", "name"?, "exact"?}` | Production only. A homepage runs discovery: `status: "OK"` when Privora is sure and now tracks the chosen page, or `status: "NEEDS_CHOICE"` with the candidates and nothing tracked. A full page address, or `exact: true`, tracks that page. A tracked provider that can't be read is added with its fetch error as `status`. |
 | `DELETE /api/providers/{id}` | Production only, dashboard-added providers only. Stops monitoring; history is kept and resumes if the address is added again. |
 | `POST /api/tasks/{id}/cancel` | Cancel a queued or waiting task |

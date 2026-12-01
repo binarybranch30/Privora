@@ -19,7 +19,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from mcp.server.fastmcp import Context, FastMCP
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, StringConstraints
 from sqlalchemy import func, select
 from starlette.responses import JSONResponse
 
@@ -33,7 +33,7 @@ from .live_fetch import FetchError, SiteScope, fetch_live_policy, fixture_url, p
 from .live_models import LiveIdentity, LiveResource, LiveReview, LiveSource
 from .mcp_common import locked_service
 from .models import Actor, PolicyClaim, RuleVersion, Task, TaskEvent, Workflow, WorkloadSession
-from .policy_state import approve_current, record_observation, version_row, version_states
+from .policy_state import approve_current, record_observation, revoke_current, version_row, version_states
 from .registry import load_registry, sync_registry, token_hash
 from .tasks import TaskError, TaskQueue, active_session, aware, evaluate, status_counts, task_view
 
@@ -50,6 +50,10 @@ class Login(BaseModel):
 class ReviewInput(BaseModel):
     version: Annotated[int, Field(ge=1)]
     evidence: Annotated[str, Field(min_length=10, max_length=2000)]
+
+
+class RevokeInput(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)]
 
 
 class ProviderInput(BaseModel):
@@ -452,8 +456,13 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                        "text": describe(c.dimension, c.value) if c.value else "unclear wording"}
                       for c in db.scalars(select(PolicyClaim).where(PolicyClaim.version_id == current.id))] if current else []
             changes = [change_brief(db, c) for c in db.scalars(select(Change).where(Change.service_id == service_id).order_by(Change.id.desc()).limit(50))]
+            reviews = [{"version": r.version, "action": "REVOKED" if r.applicability == "REVOKED" else "APPROVED",
+                        "text": r.agreement, "at": r.reviewed_at}
+                       for r in db.scalars(select(LiveReview).where(LiveReview.service_id == service_id)
+                                           .order_by(LiveReview.id.desc()).limit(50))]
             return jsonable_encoder(provider_summary(db, service, config) | {
                 "versions": versions, "content": current.content if current else None, "claims": claims, "changes": changes,
+                "reviews": reviews,
                 "workflows": [w.model_dump() for w in registry.workflows if w.provider == service_id],
             })
 
@@ -599,6 +608,22 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 approve_current(db, service)
             queue.reconcile_waiting()
         return {"status": "APPROVED"}
+
+    @app.post("/api/services/{service_id}/revoke", dependencies=[Depends(mutation)])
+    async def revoke(service_id: str, body: RevokeInput):
+        """Withdraw the approval of a service's current version. Confidential work to it waits again."""
+        async with lock:
+            with db_factory.begin() as db:
+                service = locked_service(db, service_id)
+                if service is None or service_id not in catalogue(db):
+                    raise HTTPException(404, "Service not found")
+                if service.current_version is None or service.approved_version != service.current_version:
+                    raise HTTPException(409, "This service's current version is not approved, so there is nothing to withdraw")
+                version = revoke_current(db, service)
+                db.add(LiveReview(service_id=service_id, version=version.number, applicability="REVOKED",
+                                  agreement=body.reason, opt_out="REVOKED", no_training=False))
+            queue.reconcile_waiting()
+        return {"status": "REVOKED", "version": version.number}
 
     @app.post("/api/tasks/{task_id}/cancel", dependencies=[Depends(mutation)])
     async def cancel(task_id: str):

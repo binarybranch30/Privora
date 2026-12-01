@@ -78,3 +78,9 @@ The user explicitly approved these four decisions in the project conversation.
 - Until an Anthropic API key is configured, delivery goes to Privora's local stand-in receiving service; the provider's description says so. A real Anthropic receiver is a separate, later change.
 - Anthropic's terms are not approved automatically: confidential work waits until a reviewer approves the current version with evidence. Public work is delivered.
 - The Overview shows the gateway animation only in the Sandbox; Production keeps the policy board.
+
+## Reviewers can withdraw an approval · Requested 2026-12-01
+
+- Requested by the product owner in the backend task brief: `POST /api/services/{id}/revoke` with a written reason, behind the admin session and the mutation header like reviews. No schema change: the withdrawal is a `live_reviews` row with applicability `REVOKED`, next to the approvals it withdraws.
+- The service's current version stops being approved (`approved_version` cleared, status `REVIEW_REQUIRED`, reason `APPROVAL_REVOKED`). Confidential work to that provider waits again and resumes only after a new review; public work and every other provider are unaffected. Work already admitted may complete, as with any other change.
+- Every version of that provider with the same meaning (`claims_digest`) is marked `authorized_by = "REVOKED"`. Carry-forward and the Sandbox's automatic approval skip a meaning whose latest mark is `REVOKED`, so rewording or re-reading the terms can't silently restore what a reviewer withdrew. Approving again works as before, and from then on that approval carries forward normally.
