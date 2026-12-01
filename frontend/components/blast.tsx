@@ -69,9 +69,15 @@ export function BlastRadius({ workspace, serviceId, version, mode }: { workspace
 
     {confidential === 0 && <p className="faint">{mode === "change" ? `No confidential document reached ${name} under version ${version}. Nothing to follow up.` : `No confidential document has reached ${name} yet.`}</p>}
 
-    {entries.map(item => item.documents.length > 0 && <div key={String(item.version)} style={{ display: "grid", gap: 8 }}>
-      {mode === "service" && <h4 className="faint" style={{ fontSize: 13, fontWeight: 500 }}>Terms version {item.version ?? "unknown"} · {day(item.from)} to {day(item.until)}{item.version === data.approved_version ? " · approved now" : ""}</h4>}
-      <table className="table">
+    {entries.map((item, index) => item.documents.length > 0 && <details key={String(item.version)} open={mode === "change" ? item.confidential_deliveries > 0 : index === 0}
+      style={{ display: "grid", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+      <summary style={{ cursor: "pointer", fontSize: 13.5, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "baseline" }}>
+        <strong style={{ fontWeight: 600 }}>{mode === "service" ? `Terms version ${item.version ?? "unknown"}` : "What was sent"}</strong>
+        {mode === "service" && <span className="faint">{day(item.from)} to {day(item.until)}{item.version === data.approved_version ? " · approved now" : ""}</span>}
+        <span style={{ color: item.confidential_deliveries ? "var(--block)" : "var(--ink-3)" }}>{item.confidential_deliveries} confidential</span>
+        <span className="faint">· {item.deliveries - item.confidential_deliveries} public · {item.documents.length} document{item.documents.length === 1 ? "" : "s"}</span>
+      </summary>
+      <table className="table" style={{ marginTop: 8 }}>
         <thead><tr><th>Document</th><th>Sent</th><th className="hide-sm">By</th><th className="hide-sm" style={{ textAlign: "right" }}>Last sent</th></tr></thead>
         <tbody>{item.documents.slice(0, 12).map(doc => <tr key={doc.id}>
           <td><span style={{ display: "grid", gap: 3 }}>{doc.title}<span><Classification value={doc.classification} /></span></span></td>
@@ -81,7 +87,7 @@ export function BlastRadius({ workspace, serviceId, version, mode }: { workspace
         </tr>)}</tbody>
       </table>
       {item.documents.length > 12 && <span className="faint" style={{ fontSize: 13 }}>and {item.documents.length - 12} more in the CSV</span>}
-    </div>)}
+    </details>)}
 
     {data.held.documents.length > 0 && <div style={{ display: "grid", gap: 6 }}>
       <strong style={{ fontSize: 14 }}>Stopped by Privora</strong>
