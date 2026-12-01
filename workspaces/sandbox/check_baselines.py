@@ -4,7 +4,11 @@ from privora.engine import requirement_steps
 from privora.monitor import normalize
 REQ = {"training": ["PROHIBITED", "OPT_IN"], "retention_max_days": 30, "sharing": ["NONE", "SERVICE_PROVIDERS_ONLY"], "human_review": ["NONE", "ABUSE_ONLY"]}
 ok = True
-for path in sorted(pathlib.Path(r"D:\privora\policy_site\baselines").glob("*.md")):
+BASELINES = pathlib.Path(__file__).resolve().parents[2] / "policy_site" / "baselines"
+paths = sorted(BASELINES.glob("*.md"))
+if not paths:
+    sys.exit(f"No baselines found in {BASELINES}")
+for path in paths:
     text = normalize(path.read_text(encoding="utf-8"))
     claims = extract_claims(text)
     states = summarize(claims)

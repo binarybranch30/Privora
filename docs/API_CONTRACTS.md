@@ -37,11 +37,11 @@ Sign in with `POST /api/session {"secret": ...}` and header `X-Privora-Live: 1`;
 | `GET /api/tasks/{id}` | One task with its events and decision traces |
 | `GET /api/events?after=&limit=` | Task events after an ID (drives the live traffic map) |
 | `GET /api/activity?minutes=&provider=` | Decisions per minute for the last 5–180 minutes (`buckets`: `at`, `delivered`, `held`, `blocked`) and the policy changes observed in that window (`changes`) |
-| `GET /api/services`, `GET /api/services/{id}` | Monitored services; detail adds versions, full text, claims, changes, workflows and `reviews` (newest first: `version`, `action` `APPROVED` or `REVOKED`, `text`, `at`) |
+| `GET /api/services`, `GET /api/services/{id}` | Monitored services; detail adds versions, full text, claims, changes, workflows and `reviews` (newest first: `version`, `action` `APPROVED` or `REVOKED`, `text`, `at`). Every provider view also has `extended_dimensions` (below); detail adds `extended_claims` (same shape as `claims`, extended topics only). `dimensions` and `claims` list only the four original topics. |
 | `GET /api/changes`, `GET /api/changes/{id}` | Observed policy changes (enabled services); detail adds passages, affected workflows, held tasks, `held_groups` (held tasks grouped by workflow and document with counts), trace |
 | `POST /api/changes/{id}/cancel-held` | Cancel every task this change is holding, each like `POST /api/tasks/{id}/cancel`. Returns `{"cancelled": n}` |
 | `GET /api/rules` | Rule versions, newest first: `version`, `summary`, `requirements`, `created_at`, `reason`, `created_by` (`config` or `dashboard`), `current` |
-| `POST /api/rules {"training", "retention_max_days", "sharing", "human_review", "public_allowed"?, "summary"?, "reason"}` | Create the next rule version (values checked like the registry file's; `reason` 10–2000 characters). Earlier versions never change. Automatic approvals that no longer meet the new rule are withdrawn (reason `RULE_CHANGED`), reviewer approvals stay, and with automatic approval on, providers that now meet it are approved; held work is re-checked. Returns `version`, `approvals_withdrawn`, `providers_approved`, `held_work_released`. `409` if identical to the current version. |
+| `POST /api/rules {"training", "retention_max_days", "sharing", "human_review", "residency"?, "secondary_use"?, "deletion"?, "opt_out"?, "public_allowed"?, "summary"?, "reason"}` | Create the next rule version (values checked like the registry file's; `reason` 10–2000 characters). Earlier versions never change. Automatic approvals that no longer meet the new rule are withdrawn (reason `RULE_CHANGED`), reviewer approvals stay, and with automatic approval on, providers that now meet it are approved; held work is re-checked. Returns `version`, `approvals_withdrawn`, `providers_approved`, `held_work_released`. `409` if identical to the current version. |
 | `GET /api/audit/export?format=csv` or `format=json` | Admin session. A download (`Content-Disposition: attachment; filename="privora-<workspace>-audit-<YYYY-MM-DD>.<format>"`) with one row per task, newest first, at most 10,000 (`X-Privora-Export-Truncated: true` when there were more). Columns: `task_id`, `created_at`, `updated_at`, `actor_id`, `actor_name`, `workflow_id`, `workflow_name`, `document_id`, `document_title`, `classification`, `provider_id`, `provider_name`, `policy_version`, `rule_version`, `status`, `decision`, `reason`, `delivered_at`, `handled_by` (times in ISO 8601 UTC). CSV is UTF-8 with a byte-order mark and CRLF line endings so Excel opens it cleanly; a cell starting with `=`, `+`, `-` or `@` is prefixed with `'` so it can't run as a formula. JSON is `{"workspace", "exported_at", "count", "limit", "truncated", "tasks"}`, and each task also has its `events` with their decision traces. |
 | `POST /api/services/{id}/refresh` | Read a service's terms now |
 | `POST /api/services/{id}/review {"version", "evidence"}` | Approve the current version with written evidence (at least 10 characters) |
@@ -50,6 +50,23 @@ Sign in with `POST /api/session {"secret": ...}` and header `X-Privora-Live: 1`;
 | `DELETE /api/providers/{id}` | Production only, dashboard-added providers only. Stops monitoring; history is kept and resumes if the address is added again. |
 | `POST /api/tasks/{id}/cancel` | Cancel a queued or waiting task |
 | `POST /api/workload/session`, `DELETE /api/workload/session` | Sandbox only: start or pause the employees' workload. Enforcement is always on. |
+
+### Extended policy topics (proposed, awaiting approval)
+
+Residency, secondary use, deletion on request and opt-out scope are read from every version and shown, but enforced only when the current rule version lists accepted values for them, and a rule may list them only when the workspace has `extended_dimensions = true` (`GET /api/workspace` and `GET /api/overview` report the flag under `workspace`). Otherwise `POST /api/rules` with any of the four fields returns `422`.
+
+Each provider view (`/api/overview`, `/api/services`, `/api/services/{id}`) carries:
+
+```json
+"extended_dimensions": [
+  {"dimension": "residency", "label": "Data residency", "status": "RESOLVED", "value": "CUSTOMER_SELECTED,EU",
+   "text": "stored and processed only in the region the customer selects or the EU/EEA",
+   "quotes": ["..."], "ambiguous": [], "check": null, "enforced": false},
+  {"dimension": "secondary_use", ...}, {"dimension": "deletion", ...}, {"dimension": "opt_out", ...}
+]
+```
+
+`check` is `PASS`, `FAIL`, `AMBIGUOUS`, `MISSING` or `OVERRIDDEN` only when `enforced` is true. Values: `residency` a comma-joined set of `EU`, `UK`, `CH`, `EUROPE`, `US`, `CA`, `AU`, `IN`, `JP`, `SG`, `BR`, `KR`, `CUSTOMER_SELECTED`, or `GLOBAL`; `secondary_use` `NONE`, `WITH_CONSENT`, `AGGREGATED`, `PERMITTED`, `ADVERTISING`; `deletion` `VERIFIED`, `UNVERIFIED`, `NOT_COMMITTED`; `opt_out` `ACCOUNT`, `PER_USER`, `NONE`. A rule's `residency` requirement lists the accepted places (a reading passes when every place in it is listed); the others list accepted values. New hold reasons: `RESIDENCY_OUTSIDE_ALLOWED_REGIONS`, `SECONDARY_USE_ALLOWED`, `DELETION_COMMITMENT_MISSING`, `OPT_OUT_TOO_NARROW`, and `AMBIGUOUS_<TOPIC>` / `MISSING_<TOPIC>` as for the original topics. A change's `dimensions` include an extended topic only when it is enforced.
 
 Errors are JSON `{"detail": "..."}` written for people: `401` sign in, `403` not allowed here, `404` not found, `409` conflict (for example already watching, or a review of an outdated version), `422` invalid input, `429` limit reached.
 

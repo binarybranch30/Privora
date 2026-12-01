@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 
+from .claims import EXTENDED_DIMENSIONS, REGIONS
 from .db import Rule, Service
 from .live_models import LiveIdentity, LiveResource, LiveSource
 from .models import Actor, RuleVersion, Workflow
@@ -24,6 +25,11 @@ DIMENSION_VALUES = {
     "training": {"PROHIBITED", "OPT_IN", "OPT_OUT", "PERMITTED"},
     "sharing": {"NONE", "SERVICE_PROVIDERS_ONLY", "PARTNERS", "SALE"},
     "human_review": {"NONE", "ABUSE_ONLY", "PERMITTED"},
+    # Extended topics (proposed, awaiting approval; off unless workspace.extended_dimensions = true).
+    "residency": set(REGIONS),
+    "secondary_use": {"NONE", "WITH_CONSENT", "AGGREGATED", "PERMITTED", "ADVERTISING"},
+    "deletion": {"VERIFIED", "UNVERIFIED", "NOT_COMMITTED"},
+    "opt_out": {"ACCOUNT", "PER_USER", "NONE"},
 }
 PROCESSORS = {"code_findings", "invoice_fields", "ticket_classify", "contract_review", "summarize", "word_count"}
 VAULT_SUFFIXES = {".md", ".txt", ".py", ".js", ".ts", ".sql", ".csv", ".json", ".eml"}
@@ -38,6 +44,9 @@ class WorkspaceInfo(BaseModel):
     check_seconds: int = Field(900, ge=2, le=86_400)
     stale_seconds: int = Field(3600, ge=30, le=604_800)
     task_ttl_minutes: int = Field(240, ge=1, le=10_080)
+    # Proposed, awaiting approval: allow rule versions to set requirements on residency, secondary use,
+    # deletion and opt-out scope. Off by default; with it off such a rule is refused and nothing changes.
+    extended_dimensions: bool = False
 
 
 class ConfidentialRequirements(BaseModel):
@@ -45,14 +54,32 @@ class ConfidentialRequirements(BaseModel):
     retention_max_days: int = Field(ge=0)
     sharing: list[str]
     human_review: list[str]
+    # Extended topics: absent means not enforced. A list names the readings that meet the rule.
+    residency: list[str] | None = None
+    secondary_use: list[str] | None = None
+    deletion: list[str] | None = None
+    opt_out: list[str] | None = None
 
     @model_validator(mode="after")
     def known_values(self):
-        for name in ("training", "sharing", "human_review"):
-            unknown = set(getattr(self, name)) - DIMENSION_VALUES[name]
+        for name in ("training", "sharing", "human_review", *EXTENDED_DIMENSIONS):
+            values = getattr(self, name)
+            if values is None:
+                continue
+            if not values:
+                raise ValueError(f"{name} needs at least one accepted value, or leave it out to not enforce it")
+            unknown = set(values) - DIMENSION_VALUES[name]
             if unknown:
                 raise ValueError(f"Unknown {name} values: {sorted(unknown)}")
         return self
+
+    def extended(self):
+        return [name for name in EXTENDED_DIMENSIONS if getattr(self, name) is not None]
+
+    def as_requirements(self):
+        """The CONFIDENTIAL map stored in a rule version. Topics that aren't enforced are left out, so a rule
+        without extended requirements is stored exactly as before they existed."""
+        return self.model_dump(exclude_none=True)
 
 
 class RuleConfig(BaseModel):
@@ -63,7 +90,7 @@ class RuleConfig(BaseModel):
     public_allowed: bool = True
 
     def requirements(self):
-        return {"CONFIDENTIAL": self.confidential.model_dump(), "PUBLIC": {"allow": self.public_allowed}}
+        return {"CONFIDENTIAL": self.confidential.as_requirements(), "PUBLIC": {"allow": self.public_allowed}}
 
 
 class SourceConfig(BaseModel):
@@ -134,6 +161,9 @@ class Registry(BaseModel):
 
     @model_validator(mode="after")
     def consistent(self):
+        if self.rule.confidential.extended() and not self.workspace.extended_dimensions:
+            raise ValueError(f"The rule sets requirements on {', '.join(self.rule.confidential.extended())}, which need "
+                             "workspace.extended_dimensions = true (proposed, awaiting approval)")
         ids = [item.id for group in (self.sources, self.providers) for item in group]
         if len(ids) != len(set(ids)):
             raise ValueError("Source and provider IDs must be unique")
