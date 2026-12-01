@@ -44,6 +44,11 @@ def test_effective_dates_are_read_only_from_effective_wording(text, expected):
         assert quote and quote in " ".join(text.split())
 
 
+def test_the_quote_is_the_sentence_alone():
+    found, quote = extract_effective_date("Our updated terms take effect on January 1, 2027. https://x.example/terms", RECEIVED)
+    assert found == date(2027, 1, 1) and quote == "Our updated terms take effect on January 1, 2027."
+
+
 def test_strong_wording_wins_over_a_bare_from():
     text = "From November 30, 2026 you can preview the changes. They take effect on January 10, 2027."
     assert extract_effective_date(text, RECEIVED)[0] == date(2027, 1, 10)
