@@ -26,7 +26,17 @@ Right, so we do it at the HTTP layer. Each employee's agent has its own bearer t
 | `list_my_workflows` | An agent discovers what it is allowed to do. It sees only its own workflows and documents. |
 | `submit_task(workflow_id, resource_id, client_task_id)` | The agent sends **IDs only**, so it can't lie about how sensitive a document is or where it goes: classification, document location and destination come from the registry. `client_task_id` makes retries safe. |
 | `get_task_status` / `list_my_tasks` | Work is asynchronous. A held task reports "waiting", never a fake success or a hard failure. |
+| `check_transfer(workflow_id, resource_id)` | A dry run: "would this go through right now, and why?" It runs the same evaluation the worker uses and returns `WOULD_SEND`, `WOULD_WAIT` or `WOULD_BLOCK` with the full trace. It creates no task and sends nothing, and it is only advice: the provider's terms, an approval or the rule can change before `submit_task` is processed. |
 | `get_workload_session` | Sandbox only: lets the simulated employees know whether the organization is "working". |
+
+**What do the tool annotations say?**
+MCP lets a tool declare hints so a client knows how careful to be. The five reading tools are `readOnlyHint` and closed-world (they change nothing and reach nothing outside Privora). `submit_task` is not read-only, not destructive, `idempotentHint` (the same `client_task_id` returns the same task) and `openWorldHint` (it can send a document off this machine). Hints are for clients; Privora's own checks never rely on them.
+
+**What happens when an agent gets something wrong?**
+The tool returns an MCP error (`isError`) that says what to do next, for example "Workflow not available to this actor: call list_my_workflows" or "use a new client_task_id for a new request". Another agent's task looks exactly like a task that doesn't exist, so IDs can't be probed.
+
+**What can an agent deliberately not do?**
+Choose a document's classification, location or destination; approve a provider; change the rule; see another agent's tasks; cancel a task (a reviewer does that); or learn the outcome of a delivery that never produced a receipt. Those belong to the registry, reviewers and the receiving service.
 
 **Why not proxy the provider's API call straight through?**
 A synchronous proxy can only say yes or no on the spot. With tasks, work that isn't allowed right now *waits* (`WAITING_POLICY`) and resumes on its own when the terms are acceptable again. That is how blocking avoids breaking pipelines.
