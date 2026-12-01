@@ -969,3 +969,35 @@ async def test_blast_radius_says_exactly_what_left_under_each_version(harness):
         assert (await http.get("/api/services/nobody/blast-radius")).status_code == 404
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as anonymous:
             assert (await anonymous.get("/api/services/coder/blast-radius")).status_code == 401
+
+
+async def test_privacy_autopilot_preview_keeps_no_raw_text(harness):
+    build, _, _ = harness
+    app = build()
+    text = "Customer John Smith, email john.smith@gmail.com, password is Hunter2pass, account 482917."
+    async with app.router.lifespan_context(app), admin_client(app) as http:
+        config = (await http.get("/api/sanitize/config")).json()
+        assert config["enforcement"] == "preview" and {a["id"] for a in config["agents"]} >= {"ana", "ben"}
+        assert {d["id"] for d in config["destinations"]} >= {"crm", "external-ai"}
+
+        result = (await http.post("/api/sanitize/preview", json={"text": text, "agent": "ana", "destination": "external-ai"})).json()
+        assert result["decision"] == "BLOCK"                        # a password never leaves
+        assert "Hunter2pass" not in result["sanitised"] and "[EMAIL_01]" in result["sanitised"]
+        assert result["session"]["enforcement"] == "preview"
+
+        allowed = (await http.post("/api/sanitize/preview", json={"text": "Public release notes for 2.1.", "record": False})).json()
+        assert allowed["decision"] == "ALLOW"
+
+        history = await http.get("/api/sanitize/sessions")
+        sessions = history.json()
+        assert len(sessions) == 1 and sessions[0]["decision"] == "BLOCK" and sessions[0]["findings"] == 4
+        # Metadata only: neither the text nor any detected value is kept.
+        for secret in ("John Smith", "john.smith@gmail.com", "Hunter2pass", "482917", "Customer"):
+            assert secret not in history.text
+
+        assert (await http.post("/api/sanitize/preview", json={"text": "x" * 20001})).status_code == 422
+        assert (await http.post("/api/sanitize/preview", json={"text": "hi", "destination": "mars"})).status_code == 422
+        assert (await http.post("/api/sanitize/preview", json={"text": "hi", "rules": {"personal": "launch"}})).status_code == 422
+        assert (await http.post("/api/sanitize/preview", json={"text": "hi"}, headers={"X-Privora-Live": ""})).status_code == 403
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as anonymous:
+            assert (await anonymous.get("/api/sanitize/sessions")).status_code == 401

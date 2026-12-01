@@ -13,6 +13,7 @@ import re
 import secrets
 import time
 import unicodedata
+from collections import deque
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -28,6 +29,7 @@ from pydantic import BaseModel, Field, SecretStr, StringConstraints, field_valid
 from sqlalchemy import func, select
 from starlette.responses import JSONResponse
 
+from . import sanitize as autopilot
 from .alerts import HoldAlerts
 from .claims import DIMENSIONS, LABELS, describe
 from .db import Change, Receipt, Rule, Service, Version, now, sessions
@@ -101,6 +103,26 @@ class RuleInput(BaseModel):
     public_allowed: bool = True
     summary: Annotated[str, Field(max_length=500)] = ""
     reason: Annotated[str, Field(min_length=10, max_length=2000)]
+
+
+class SanitizeOverride(BaseModel):
+    category: Literal["credential", "financial", "personal", "confidential", "infrastructure"]
+    action: Literal["allow", "redact", "tokenise", "mask", "review", "block"]
+    destination: Annotated[str, Field(max_length=40)] | None = None
+    agent: Annotated[str, Field(max_length=80)] | None = None
+
+
+class SanitizeInput(BaseModel):
+    """A payload to preview. The text is used for this request only and never stored or logged."""
+    text: Annotated[str, Field(min_length=1, max_length=20000)]
+    agent: Annotated[str, Field(max_length=80)] | None = None
+    destination: Annotated[str, Field(max_length=40)] | None = None
+    rules: dict[Literal["credential", "financial", "personal", "confidential", "infrastructure"],
+                Literal["allow", "redact", "tokenise", "mask", "review", "block"]] = {}
+    overrides: Annotated[list[SanitizeOverride], Field(max_length=40)] = []
+    keywords: Annotated[list[Annotated[str, Field(max_length=60)]], Field(max_length=40)] = []
+    reviewed: Annotated[dict[Annotated[str, Field(pattern=r"^\d{1,5}:\d{1,5}$")], Literal["confirm", "dismiss"]], Field(max_length=200)] = {}
+    record: bool = True
 
 
 class RevokeInput(BaseModel):
@@ -798,6 +820,42 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                "agents": sorted({(people[w.actor].name if w.actor in people else w.actor) for w in workflows}),
                                "documents": sorted(registered.values(), key=lambda item: (item["classification"] != "CONFIDENTIAL", item["title"]))},
             })
+
+    # ------------------------------------------------------ Privacy Autopilot (preview)
+    # Phase 1: the same engine the delivery path will use, run on text a person pastes. Nothing here
+    # changes a decision about real traffic. History keeps metadata only: never the text or the values.
+    autopilot_sessions: deque = deque(maxlen=200)
+
+    @app.get("/api/sanitize/config", dependencies=[Depends(admin)])
+    async def sanitize_config():
+        return {"categories": list(autopilot.CATEGORIES), "actions": list(autopilot.ACTIONS),
+                "defaults": autopilot.DEFAULT_RULES,
+                "destinations": [{"id": key, "name": value["name"], "overrides": value["overrides"]} for key, value in autopilot.DESTINATIONS.items()],
+                "agents": [{"id": actor.id, "name": actor.name, "department": actor.department} for actor in registry.actors],
+                "enforcement": "preview"}
+
+    @app.post("/api/sanitize/preview", dependencies=[Depends(mutation)])
+    async def sanitize_preview(body: SanitizeInput):
+        if body.destination and body.destination not in autopilot.DESTINATIONS:
+            raise HTTPException(422, "Unknown destination")
+        result = autopilot.assess(body.text, rules=body.rules, destination=body.destination, agent=body.agent,
+                                  overrides=[item.model_dump() for item in body.overrides], keywords=body.keywords,
+                                  reviewed=body.reviewed)
+        session = {"id": "AP-" + uuid4().hex[:10].upper(), "at": now(), "agent": body.agent, "destination": body.destination,
+                   "characters": len(body.text), "findings": result.summary["findings"],
+                   "transformations": result.summary["transformations"], "high_risk": result.summary["high_risk"],
+                   "by_category": result.summary["by_category"], "by_severity": result.summary["by_severity"],
+                   "actions": sorted({item["action"] for item in result.findings}), "decision": result.decision,
+                   "rules": result.rules, "enforcement": "preview"}
+        if body.record:
+            autopilot_sessions.appendleft(session)
+        return jsonable_encoder({"session": session, "findings": result.findings, "sanitised": result.sanitised,
+                                 "transformations": result.transformations, "decision": result.decision,
+                                 "reasons": result.reasons, "rules": result.rules, "summary": result.summary})
+
+    @app.get("/api/sanitize/sessions", dependencies=[Depends(admin)])
+    async def sanitize_sessions(limit: int = 50):
+        return jsonable_encoder(list(autopilot_sessions)[:max(1, min(limit, 200))])
 
     @app.get("/api/rules", dependencies=[Depends(admin)])
     async def rules():
