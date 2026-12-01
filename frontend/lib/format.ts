@@ -28,13 +28,13 @@ export const REASONS: Record<string, string> = {
   SOURCE_OR_RECEIVER_RETRY: "Retrying after a connection problem",
   SOURCE_OR_RECEIVER_UNAVAILABLE: "Source or service unavailable",
   CANCELLED_BY_REVIEWER: "Cancelled by a reviewer",
+  APPROVAL_REVOKED: "A reviewer withdrew the approval of these terms",
+  RULE_CHANGED: "The rule changed and these terms no longer meet it",
   POLICY_APPROVAL_CARRIED_FORWARD: "Same meaning as an approved version",
   CLAIMS_MEET_REQUIREMENTS: "Terms meet every requirement",
   POLICY_CONFLICTS_WITH_RULE: "Terms conflict with the rule",
   POLICY_REVIEW_REQUIRED: "New terms need review",
   POLICY_APPROVED: "Approved by a reviewer",
-  RULE_CHANGED: "The rule changed and these terms no longer meet it",
-  APPROVAL_REVOKED: "A reviewer withdrew the approval",
 };
 
 export function reason(code: string | null | undefined) {
@@ -58,12 +58,7 @@ export function tone(status: string | null | undefined): "allow" | "hold" | "blo
 
 export function ago(value: string | null | undefined, now = Date.now()) {
   if (!value) return "never";
-  const delta = Math.round((now - new Date(value).getTime()) / 1000);
-  if (delta < -5) {
-    const ahead = -delta;
-    return ahead < 60 ? `in ${ahead}s` : ahead < 3600 ? `in ${Math.floor(ahead / 60)}m` : ahead < 86400 ? `in ${Math.floor(ahead / 3600)}h` : `in ${Math.floor(ahead / 86400)}d`;
-  }
-  const seconds = Math.max(0, delta);
+  const seconds = Math.max(0, Math.round((now - new Date(value).getTime()) / 1000));
   if (seconds < 5) return "just now";
   if (seconds < 60) return `${seconds}s ago`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
@@ -111,91 +106,4 @@ export function valueText(dimension: string, value: string | null) {
   if (dimension === "human_review" && value === "NONE") return "no human access";
   if (dimension === "sharing" && value === "NONE") return "not shared";
   return VALUE_TEXT[value] ?? value;
-}
-
-export const TOPIC: Record<string, string> = { training: "AI training", retention: "Data retention", sharing: "Third-party sharing", human_review: "Human access" };
-export const DIMENSIONS = ["training", "retention", "sharing", "human_review"] as const;
-
-const FETCH_PROBLEM: Record<string, string> = {
-  ROBOTS_DENIED: "the site's robots.txt doesn't allow automated reading of this page",
-  ROBOTS_UNAVAILABLE: "the site's robots.txt couldn't be read, so Privora won't fetch the page",
-  URL_NOT_ALLOWLISTED: "the page redirects to a different website, which Privora doesn't follow",
-  NONPUBLIC_ADDRESS: "the address doesn't resolve to a public server",
-  POLICY_UNAVAILABLE: "the page wasn't found",
-  MALFORMED_POLICY: "the page has no readable text (it may need JavaScript to render)",
-  RESPONSE_TOO_LARGE: "the page is larger than 4 MB",
-  UNSUPPORTED_POLICY_TYPE: "the address isn't a web page",
-  UNSUPPORTED_CONTENT_ENCODING: "the site sent the page in an encoding Privora doesn't accept",
-  TOO_MANY_REDIRECTS: "the page redirects too many times",
-  FETCH_FAILED: "the site didn't answer",
-};
-
-export function fetchProblem(status: string) {
-  return FETCH_PROBLEM[status] ?? status.replaceAll("_", " ").toLowerCase();
-}
-
-/** Whether a service's terms are being read successfully. PENDING means not read yet; INTERNAL means not a watched page. */
-export function readable(fetchStatus: string) {
-  return fetchStatus === "OK" || fetchStatus === "INTERNAL";
-}
-
-/** What the rule requires for one topic, in words. */
-export function ruleText(dimension: string, requirements: { training: string[]; retention_max_days: number; sharing: string[]; human_review: string[] } | undefined) {
-  if (!requirements) return "";
-  if (dimension === "retention") return `at most ${requirements.retention_max_days} days`;
-  const allowed = requirements[dimension as "training" | "sharing" | "human_review"] ?? [];
-  return allowed.map(value => valueText(dimension, value)).join(" or ");
-}
-
-/** A short headline for what a change did, e.g. "now may train models" or "reworded; same meaning". */
-export function changeHeadline(change: { relevance: string; dimensions: { dimension: string; before: { value: string | null; status: string } | null; after: { value: string | null; status: string } }[]; previous_version: number | null }) {
-  if (change.previous_version === null) return "First reading of the terms";
-  if (change.relevance === "UNRELATED" || change.dimensions.length === 0) return "Reworded; nothing about your data changed";
-  const word = (dimension: string, reading: { value: string | null; status: string }) =>
-    reading.status === "AMBIGUOUS" && reading.value === null ? "unclear wording" : valueText(dimension, reading.value);
-  return change.dimensions.map(item => `${TOPIC[item.dimension]}: ${item.before ? word(item.dimension, item.before) + " → " : ""}${word(item.dimension, item.after)}`).join(" · ");
-}
-
-/** Split two passages into word-level runs marking what was removed and added. */
-export function wordDiff(before: string, after: string) {
-  const a = before.split(/(\s+)/), b = after.split(/(\s+)/);
-  if (a.length * b.length > 400_000) return { before: [{ text: before, changed: true }], after: [{ text: after, changed: true }] };
-  const table: number[][] = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
-    table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
-  const left: { text: string; changed: boolean }[] = [], right: { text: string; changed: boolean }[] = [];
-  const push = (list: typeof left, text: string, changed: boolean) => {
-    const last = list[list.length - 1];
-    if (last && last.changed === changed) last.text += text; else list.push({ text, changed });
-  };
-  let i = 0, j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) { push(left, a[i], false); push(right, b[j], false); i++; j++; }
-    else if (table[i + 1][j] >= table[i][j + 1]) push(left, a[i++], true);
-    else push(right, b[j++], true);
-  }
-  while (i < a.length) push(left, a[i++], true);
-  while (j < b.length) push(right, b[j++], true);
-  return { before: left, after: right };
-}
-
-export function dateTime(value: string | null | undefined) {
-  return value ? new Date(value).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
-}
-
-export function plural(count: number, word: string, many = `${word}s`) {
-  return `${count.toLocaleString()} ${count === 1 ? word : many}`;
-}
-
-const SHORT: Record<string, Record<string, string>> = {
-  training: { PROHIBITED: "never", OPT_IN: "opt-in only", OPT_OUT: "unless opted out", PERMITTED: "may train" },
-  sharing: { NONE: "none", SERVICE_PROVIDERS_ONLY: "service providers", PARTNERS: "partners", SALE: "may sell" },
-  human_review: { NONE: "none", ABUSE_ONLY: "abuse review only", PERMITTED: "staff may read" },
-};
-
-/** A compact value for table cells whose column header already names the topic. */
-export function shortValue(dimension: string, value: string | null) {
-  if (value === null) return "not stated";
-  if (dimension === "retention") return value === "INDEFINITE" ? "indefinite" : value === "0" ? "none" : `${value} days`;
-  return SHORT[dimension]?.[value] ?? valueText(dimension, value);
 }

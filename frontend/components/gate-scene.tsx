@@ -12,12 +12,11 @@
 // RESUMED work comes back out of the tray. Nothing moves on a timer of its own.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type Overview, type Task } from "@/lib/api";
-import type { StreamEvent } from "@/lib/workspace";
+import { api, type Overview, type StreamEvent, type Task } from "@/lib/api";
 import { useEvents } from "@/lib/events";
 import { initials, reason } from "@/lib/format";
 import { useCalm } from "@/lib/motion";
-import { Rolling } from "./rolling";
+import { Rolling } from "./ui";
 
 // ------------------------------------------------------------------ geometry
 const W = 1240;
@@ -95,23 +94,20 @@ export function GateScene({ workspace, overview }: { workspace: string; overview
   // Document titles come from the task list; events only carry the resource ID.
   const titles = useRef<Record<string, string>>({});
   const [titleMap, setTitles] = useState<Record<string, string>>({});
-  // Document titles, for the cards. Read once on open, then again only when an event names a document
-  // whose title isn't known yet, at most every 15 s and only the latest 40 tasks. (Polling 200 tasks every
-  // few seconds kept the backend busy for most of each second and made the whole dashboard lag.)
-  const lastTitleLoad = useRef(0);
-  const loadTitles = useCallback(async (limit: number) => {
-    lastTitleLoad.current = Date.now();
-    try {
-      const tasks = await api<Task[]>(workspace, `tasks?limit=${limit}`);
-      for (const task of tasks) titles.current[task.resource.id] = task.resource.title;
-      setTitles({ ...titles.current });
-    } catch { /* titles fall back to the resource ID */ }
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const tasks = await api<Task[]>(workspace, "tasks?limit=200");
+        if (!alive) return;
+        for (const task of tasks) titles.current[task.resource.id] = task.resource.title;
+        setTitles({ ...titles.current });
+      } catch { /* titles fall back to the resource ID */ }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => { alive = false; window.clearInterval(timer); };
   }, [workspace]);
-  useEffect(() => { void loadTitles(100); }, [loadTitles]);
-  useEvents(workspace, events => {
-    if (Date.now() - lastTitleLoad.current < 15000) return;
-    if (events.some(event => !(event.resource_id in titles.current))) void loadTitles(40);
-  });
 
   const calm = useCalm();
   const quiet = useRef(calm);

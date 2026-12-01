@@ -146,10 +146,9 @@ Branch `integrate/offline-final` = `master` + Sarthak's `redo-frontend` (PR #2, 
 - Blast radius checked in headless Chrome against a copy of the live databases (separate Postgres container, separate ports): the CodePilot service page showed the map, 1,771 confidential deliveries of 3 documents by one agent, 5.0 MB, and all 14 terms versions; the v13 → v14 change page showed "nothing to follow up" (no confidential delivery under v13).
 - Brownie hooks on Windows: a plain commit message became `checkpoint: handle an empty cart`; a `feat:` prefix was replaced by the classified `scribble:`. The README generator (rules only) classified Privora as a security project.
 
-## Astitva's look and live gateway on the task-led dashboard (1 December 2026)
+## Dashboard: blast-radius UI merged with Astitva's redesign (1 December 2026)
 
-- `npm --prefix frontend run lint` clean; `npm --prefix frontend run build` compiled with TypeScript. `pytest -q` re-run on the same commit (backend unchanged).
-- Headless Chrome against a copy of the Sandbox database (separate Postgres container and ports): home, service and command menu screenshotted in both themes; no page errors. With the simulated team running, cards moved through the gate (up to three at once) and the board recorded "Sent → Checked → Delivered" only after receipts.
-- Responsiveness: with the gateway's original 200-task poll every 5 s, API calls from the open page took 4–7 s (a single `/api/tasks?limit=200` takes about 1.8 s on the Sandbox and blocks the instance meanwhile). After the change, the same calls took 0.65–1.35 s on a production build. In `next dev` everything is slower again because pages compile on demand; use a production build to judge speed.
-- Finding while testing: each admin sign-in holds one of 32 in-memory sessions per instance for 8 hours; many fresh test browsers exhaust them (HTTP 429 "Too many sessions") until the instance restarts. Normal use never comes close.
-
+- `npm --prefix frontend run lint` clean; `npm --prefix frontend run build` compiled with TypeScript; `pytest -q` re-run (backend unchanged).
+- Headless Chrome against a copy of the Sandbox database (separate Postgres container and ports): overview with the gate scene, and the CodePilot service page with the blast radius map, in both themes. The map, totals and per-version history follow the theme; no page errors.
+- While porting the redesign onto the task-led UI earlier the same evening, its gate scene was found to poll 200 tasks every 5 seconds (about 1.8 s per call on the Sandbox, blocking the instance); that port was not kept. In `next dev` all pages are slower because they compile on demand; judge speed on a production build.
+- Each admin sign-in holds one of 32 in-memory sessions per instance for 8 hours; many fresh test browsers exhaust them (HTTP 429 "Too many sessions") until the instance restarts.

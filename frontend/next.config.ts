@@ -15,6 +15,8 @@ function workspacePorts() {
 
 const config: NextConfig = {
   poweredByHeader: false,
+  // Keep the dev badge off the rail's motion and theme controls.
+  devIndicators: { position: "bottom-right" },
   async rewrites() {
     return workspacePorts().map(({ id, port }) => ({
       source: `/api/ws/${id}/:path*`, destination: `http://127.0.0.1:${port}/api/:path*`,

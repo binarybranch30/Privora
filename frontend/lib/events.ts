@@ -5,8 +5,7 @@
 // moves when the backend has recorded something. Nothing here runs on a fake timer.
 
 import { useEffect, useRef } from "react";
-import { api } from "./api";
-import type { StreamEvent } from "./workspace";
+import { api, type StreamEvent } from "./api";
 
 type Listener = (events: StreamEvent[], history: boolean) => void;
 type Stream = { listeners: Set<Listener>; timer: number; cursor: number | null; busy: boolean; history: StreamEvent[] };
