@@ -128,7 +128,7 @@ The client sends only IDs. Classification, document location and destination alw
 claude mcp add --transport http privora http://127.0.0.1:8001/mcp/ --header "Authorization: Bearer <token>"
 ```
 
-Then ask Claude Code in plain words, for example *"Use privora to send the order service code for code review."* Production's documents are in `workspaces/production/vault/`; they go to Anthropic API workflows, processed by Privora's local stand-in until an API key is configured.
+Then ask Claude Code in plain words, for example *"Use privora to send the order service code for code review."* Production's documents are in `workspaces/production/vault/`; they go to Anthropic API workflows. Without a key, Privora's local stand-in processes them. To send allowed work to the real Anthropic API, add `ANTHROPIC_API_KEY=...` (and optionally `ANTHROPIC_MODEL`, default `claude-sonnet-5-5`) to the git-ignored `.env.production` and restart. Every delivered task reports who actually processed it (`delivery.handled_by`) and whether it left the machine.
 
 ## Verification
 

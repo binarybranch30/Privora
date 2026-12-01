@@ -625,3 +625,41 @@ async def test_audit_export_for_auditors(harness, monkeypatch):
             capped = await http.get("/api/audit/export?format=json")
             assert capped.headers["x-privora-export-truncated"] == "true"
             assert [item["task_id"] for item in json.loads(capped.content)["tasks"]] == [delivered["id"]]
+
+
+async def test_anthropic_receiver_without_a_key_falls_back_and_says_so(harness):
+    build, _, db_factory = harness
+
+    def anthropic_coder(registry):
+        registry.providers[0].receiver = "anthropic"
+
+    app = build(environment="production", registry_edit=anthropic_coder)   # no ANTHROPIC_API_KEY: nothing is sent out
+    queue = app.state.queue
+    async with app.router.lifespan_context(app):
+        await app.state.refresh("coder")
+        task = queue.submit("ana", "ana-public", "public-note", "p1")
+        await drain(queue)
+        status = await mcp_call(app, TOKENS["ana"], "get_task_status", {"task_id": task["id"]})
+        assert status.structuredContent["status"] == "DELIVERED"
+        assert status.structuredContent["delivery"] == {"provider": "Coder", "left_this_machine": False,
+                                                        "handled_by": "Privora local stand-in (Anthropic unavailable)"}
+        with db_factory() as db:
+            result = db.get(Receipt, task["id"]).result
+        assert result["kind"] == "summary" and result["fallback_reason"] == "no API key configured"
+
+
+def test_anthropic_settings_come_from_the_workspace_env_file(monkeypatch, tmp_path):
+    config = tmp_path / "ws.env"
+    monkeypatch.setenv("PRIVORA_LIVE_CONFIG", str(config))
+    base = (f"LIVE_ADMIN_SECRET={ADMIN}\nLIVE_MCP_SECRET={MCP}\nLIVE_WORKSPACE=sandbox\n"
+            "LIVE_DATABASE_URL=postgresql+psycopg://privora_sandbox:x@localhost/privora_sandbox\n")
+    config.write_text(base)
+    settings = LiveSettings.load()
+    assert settings.anthropic_api_key == "" and settings.anthropic_model == "claude-sonnet-5-5"
+    config.write_text(base + "ANTHROPIC_API_KEY=sk-test-not-a-real-key\nANTHROPIC_MODEL=claude-opus-5-5\n")
+    settings = LiveSettings.load()
+    assert (settings.anthropic_api_key, settings.anthropic_model) == ("sk-test-not-a-real-key", "claude-opus-5-5")
+    assert "sk-test-not-a-real-key" not in repr(settings)
+    config.write_text(base + "ANTHROPIC_MODEL=not a model\n")
+    with pytest.raises(ValueError, match="ANTHROPIC_MODEL"):
+        LiveSettings.load()

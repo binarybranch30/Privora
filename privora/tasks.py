@@ -7,6 +7,7 @@ crash is never resent.
 """
 import asyncio
 import logging
+import os
 import sys
 from contextlib import AsyncExitStack
 from datetime import timedelta, timezone
@@ -29,6 +30,10 @@ LOG = logging.getLogger(__name__)
 ACTIVE = ("QUEUED", "RUNNING", "WAITING_POLICY")
 FINAL = ("DELIVERED", "BLOCKED", "EXPIRED", "INTERRUPTED", "FAILED", "CANCELLED")
 MAX_ATTEMPTS = 3
+DELIVERY_SECONDS = 30
+# A real API receiver may take up to its own 30 s timeout, then fall back locally; leave room for both.
+REMOTE_DELIVERY_SECONDS = 75
+PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE")
 
 
 class TaskError(ValueError):
@@ -236,7 +241,7 @@ class TaskQueue:
                                     "path": resource.path, "commit": resource.commit}}
             sent = False
             try:
-                async with asyncio.timeout(30):
+                async with asyncio.timeout(self.delivery_timeout(job["provider"])):
                     body = await self.read(job["resource"])
                     receiver = await self.receiver(job["provider"])
                     sent = True
@@ -281,7 +286,18 @@ class TaskQueue:
     async def receiver(self, provider_id):
         provider = self.registry.provider(provider_id)
         args = ["-m", "privora.downstream", "analyzer", "--receiver", provider_id, "--processors", ",".join(provider.processors)]
-        return await self.pool.get(f"receiver:{provider_id}", args, {"DATABASE_URL": self.settings.database_url})
+        env = {"DATABASE_URL": self.settings.database_url}
+        if provider.receiver == "anthropic":
+            # Only this receiver gets the key. Without one it falls back to the local stand-in and says so.
+            args += ["--remote", "anthropic"]
+            env |= {"ANTHROPIC_API_KEY": getattr(self.settings, "anthropic_api_key", ""),
+                    "ANTHROPIC_MODEL": getattr(self.settings, "anthropic_model", "")}
+            env |= {name: os.environ[name] for name in PROXY_VARIABLES if os.environ.get(name)}
+        return await self.pool.get(f"receiver:{provider_id}", args, env)
+
+    def delivery_timeout(self, provider_id):
+        provider = self.registry.provider(provider_id)
+        return REMOTE_DELIVERY_SECONDS if provider is not None and provider.receiver != "local" else DELIVERY_SECONDS
 
     def reconcile_waiting(self):
         """Re-evaluate held tasks. Resume the ones that are now authorized; expire old ones."""

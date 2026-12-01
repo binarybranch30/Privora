@@ -12,6 +12,7 @@ Privora decides transfers that go through its gateway. An agent that calls a pro
 | MCP client arguments | Untrusted. An agent sends only IDs (`workflow_id`, `resource_id`, `client_task_id`); classification, document location and destination come from the registry. A workflow belongs to one actor; another actor's token can't use it. |
 | Provider terms | Untrusted text. Read by a deterministic reader; every claim carries its exact sentence. |
 | Receiver receipts | Written by the receiving service into the instance's own database |
+| Provider API responses (Anthropic receiver) | Untrusted output, stored as the task's result. Never read by the engine; it can't affect any decision |
 
 ## Authorization
 
@@ -31,7 +32,7 @@ Every request goes through `live_fetch.fetch_page`: HTTPS on port 443 only, no c
 
 ## Isolation and secrets
 
-Each workspace is a separate instance with its own database, role, admin secret, MCP secret and agent tokens. Agent tokens are stored only as SHA-256 hashes. Secrets live in git-ignored `.env.<workspace>` and `secrets/`. The dashboard's automatic local sign-in works only on loopback with `NEXT_PUBLIC_PRIVORA_LOCAL_SESSION=1`; keep it off anywhere shared.
+Each workspace is a separate instance with its own database, role, admin secret, MCP secret and agent tokens. Agent tokens are stored only as SHA-256 hashes. Secrets live in git-ignored `.env.<workspace>` and `secrets/`. `ANTHROPIC_API_KEY` is read from `.env.production` and passed only to the Anthropic receiver process's environment; it is never logged or shown in settings output. The dashboard's automatic local sign-in works only on loopback with `NEXT_PUBLIC_PRIVORA_LOCAL_SESSION=1`; keep it off anywhere shared.
 
 ## Known limits
 

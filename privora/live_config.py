@@ -6,6 +6,8 @@ from pathlib import Path
 from dotenv import dotenv_values
 from sqlalchemy.engine import make_url
 
+from .anthropic_receiver import DEFAULT_MODEL, MODEL_ID
+
 
 @dataclass(frozen=True)
 class LiveSettings:
@@ -21,6 +23,9 @@ class LiveSettings:
     workspace: str = "live"
     registry_path: str = ""
     actor_tokens: dict = field(default_factory=dict)
+    # Optional: send allowed work for providers with receiver = "anthropic" to the Anthropic API.
+    anthropic_api_key: str = field(default="", repr=False)
+    anthropic_model: str = DEFAULT_MODEL
 
     @classmethod
     def load(cls):
@@ -40,6 +45,8 @@ class LiveSettings:
             workspace=values.get("LIVE_WORKSPACE") or "live",
             registry_path=values.get("LIVE_REGISTRY") or "",
             actor_tokens=load_actor_tokens(tokens_file, base=path.parent) if tokens_file else {},
+            anthropic_api_key=(values.get("ANTHROPIC_API_KEY") or "").strip(),
+            anthropic_model=(values.get("ANTHROPIC_MODEL") or "").strip() or DEFAULT_MODEL,
         )
         settings.validate()
         return settings
@@ -53,6 +60,8 @@ class LiveSettings:
             raise ValueError(f"Workspace '{self.workspace}' requires its dedicated PostgreSQL database and role named {expected}")
         if min(len(self.admin_secret), len(self.mcp_secret)) < 24 or self.admin_secret == self.mcp_secret:
             raise ValueError("Configure distinct admin and MCP secrets of at least 24 characters")
+        if not MODEL_ID.fullmatch(self.anthropic_model):
+            raise ValueError("ANTHROPIC_MODEL must be a model ID such as claude-sonnet-5-5")
         weak = [actor for actor, token in self.actor_tokens.items() if len(token) < 24 or token in (self.admin_secret, self.mcp_secret)]
         if weak:
             raise ValueError(f"Actor tokens must be unique and at least 24 characters: {sorted(weak)}")
