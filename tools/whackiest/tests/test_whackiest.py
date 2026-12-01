@@ -302,6 +302,19 @@ def test_regeneration_replaces_only_the_block_and_is_stable(tmp_path):
     assert third.count(readme.BEGIN) == 1
 
 
+def test_a_new_fact_that_changes_nothing_shown_does_not_rewrite_the_readme(tmp_path):
+    root = make(tmp_path, {"README.md": "# Shop\n\nIntro.\n", "package.json": json.dumps({"dependencies": {"next": "16"}}),
+                           "app/page.tsx": "x", ".github/workflows/ci.yml": "name: CI\non: push\njobs: {}\n"})
+    first, _, _ = readme.generate(root, use_ai=False)
+    (tmp_path / "README.md").write_text(first)
+    before = readme.gather(root).fingerprint()
+    write(tmp_path, ".github/workflows/keep-awake.yml", "name: Keep awake\non: workflow_dispatch\njobs: {}\n")
+    run(tmp_path, "git", "add", "-A")
+    assert readme.gather(root).fingerprint() != before, "the new workflow is a fact"
+    text, _, source = readme.generate(root, use_ai=False)
+    assert source == "unchanged" and text == first, "only the fingerprint would change, so the README is left alone"
+
+
 # ---------------------------------------------------------------- understanding the code (codemap)
 
 def code_repo(tmp_path):
