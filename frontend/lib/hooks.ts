@@ -87,3 +87,31 @@ export function useNow(interval = 5000) {
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), interval); return () => window.clearInterval(timer); }, [interval]);
   return now;
 }
+
+/** Modal behaviour for drawers and the palette: Escape closes, Tab stays inside, focus returns afterwards. */
+export function useDialog<T extends HTMLElement>(close: () => void) {
+  const ref = useRef<T>(null);
+  const onClose = useRef(close);
+  useEffect(() => { onClose.current = close; });
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const node = ref.current;
+    if (node && !node.contains(document.activeElement)) {
+      const first = node.querySelector<HTMLElement>("input, textarea, select, button, [href], [tabindex]:not([tabindex='-1'])");
+      (first ?? node).focus();
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.stopPropagation(); onClose.current(); return; }
+      if (event.key !== "Tab" || !ref.current) return;
+      const items = [...ref.current.querySelectorAll<HTMLElement>("input, textarea, select, button, [href], [tabindex]:not([tabindex='-1'])")]
+        .filter(item => !item.hasAttribute("disabled") && item.offsetParent !== null);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); opener?.focus?.(); };
+  }, []);
+  return ref;
+}

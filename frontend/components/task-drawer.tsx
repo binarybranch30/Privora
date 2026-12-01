@@ -1,19 +1,15 @@
 "use client";
 
 import { X } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useState } from "react";
 import { api, type TaskDetail } from "@/lib/api";
 import { clock, reason, STATUS_LABEL, tone } from "@/lib/format";
-import { href, usePoll } from "@/lib/hooks";
+import { href, useDialog, usePoll } from "@/lib/hooks";
 import { Classification, Pill, Trace } from "./ui";
 
 export function TaskDrawer({ workspace, taskId, close }: { workspace: string; taskId: string; close: () => void }) {
   const { data, error } = usePoll(signal => api<TaskDetail>(workspace, `tasks/${taskId}`, { signal }), 2500, workspace + taskId);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
+  const ref = useDialog<HTMLElement>(close);
   const decision = data ? [...data.events].reverse().find(event => event.trace) : undefined;
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState("");
@@ -24,7 +20,7 @@ export function TaskDrawer({ workspace, taskId, close }: { workspace: string; ta
   }
   return <>
     <div className="scrim" onClick={close} />
-    <aside className="drawer" role="dialog" aria-modal="true" aria-label="Request details">
+    <aside ref={ref} className="drawer" role="dialog" aria-modal="true" aria-label="Request details">
       <div className="drawer-head">
         <div style={{ display: "grid", gap: 6 }}>
           {data ? <>
@@ -103,6 +99,14 @@ function ResultView({ result }: { result: Record<string, unknown> }) {
         {risks.length > 0 && <span className="muted"> · risks: {risks.join(", ")}</span>}</p>
       <dl className="result-grid">{Object.entries(clauses).slice(0, 6).map(([key, value]) =>
         <Fragment key={key}><dt style={{ textTransform: "capitalize" }}>{key.replaceAll("_", " ")}</dt><dd className="muted">{value}</dd></Fragment>)}</dl>
+    </div>;
+  }
+  if (kind === "provider_response") {
+    const usage = result.usage as { input_tokens?: number; output_tokens?: number } | undefined;
+    return <div style={{ display: "grid", gap: 8 }}>
+      <span className="faint" style={{ fontSize: 12 }}>{String(result.provider ?? "Provider")} · {String(result.model ?? "")}
+        {usage?.input_tokens != null && ` · ${usage.input_tokens} in / ${usage.output_tokens ?? 0} out tokens`}</span>
+      <div className="panel panel-pad muted" style={{ whiteSpace: "pre-wrap", maxHeight: 420, overflowY: "auto", fontSize: 13, lineHeight: 1.65 }}>{String(result.text ?? "")}</div>
     </div>;
   }
   if (kind === "summary") {

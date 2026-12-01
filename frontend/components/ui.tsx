@@ -1,8 +1,9 @@
 "use client";
 
 import { Check, CircleDashed, Minus, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { TraceStep } from "@/lib/api";
-import { STATUS_LABEL, tone } from "@/lib/format";
+import { initials, STATUS_LABEL, tone } from "@/lib/format";
 import { useRolling } from "@/lib/hooks";
 
 export function Pill({ status, label }: { status: string | null | undefined; label?: string }) {
@@ -18,7 +19,33 @@ export function Rolling({ value }: { value: number }) {
 }
 
 export function Avatar({ name }: { name: string }) {
-  return <span className="avatar" aria-hidden="true">{name.split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase()}</span>;
+  return <span className="avatar" aria-hidden="true">{initials(name)}</span>;
+}
+
+/** Props that make a table row or card open something by mouse or keyboard. */
+export function openable(open: () => void) {
+  return {
+    tabIndex: 0, role: "link" as const, onClick: open,
+    onKeyDown: (event: React.KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } },
+  };
+}
+
+/** A big glowing figure that bumps whenever its value goes up. */
+export function Kpi({ label, value, sub, kind, alert }: { label: string; value: number; sub?: React.ReactNode; kind: "allow" | "hold" | "block" | "neutral"; alert?: boolean }) {
+  const [bump, setBump] = useState(0);
+  const last = useRef(value);
+  useEffect(() => {
+    if (value <= last.current) { last.current = value; return; }
+    last.current = value;
+    const on = window.setTimeout(() => setBump(count => count + 1), 0);
+    return () => window.clearTimeout(on);
+  }, [value]);
+  const color = kind === "neutral" ? "var(--brand)" : `var(--${kind})`;
+  return <div className={`kpi panel spot ${kind}${alert ? " alert" : ""}${bump ? (bump % 2 ? " bump" : " bump2") : ""}`}>
+    <span className="label"><i style={{ background: color, color }} />{label}</span>
+    <span className="value"><Rolling value={value} /></span>
+    {sub && <span className="sub">{sub}</span>}
+  </div>;
 }
 
 const STEP_ICON = { allow: Check, hold: CircleDashed, block: X, neutral: Minus };
@@ -28,7 +55,7 @@ export function Trace({ steps, animate = true }: { steps: TraceStep[]; animate?:
     {steps.map((step, index) => {
       const kind = step.result === "PASS" ? "allow" : step.result === "FAIL" ? "block" : step.result === "INFO" ? "neutral" : "hold";
       const Icon = STEP_ICON[kind];
-      return <li className="step" key={step.check + index} style={{ animationDelay: animate ? `${index * 110}ms` : "0ms" }}>
+      return <li className="step" key={step.check + index} style={{ animationDelay: animate ? `${index * 140}ms` : "0ms" }}>
         <span className={"step-dot " + kind}><Icon size={13} strokeWidth={2.5} aria-hidden="true" /></span>
         <div>
           <div>{step.label}</div>
@@ -44,4 +71,17 @@ export function Trace({ steps, animate = true }: { steps: TraceStep[]; animate?:
 
 export function Empty({ title, children }: { title: string; children?: React.ReactNode }) {
   return <div className="empty"><strong>{title}</strong>{children}</div>;
+}
+
+/** A terminal-style frame for live decision tables. */
+export function Terminal({ path, prompt, children }: { path: React.ReactNode; prompt: string; children: React.ReactNode }) {
+  return <div className="panel terminal">
+    <div className="term-bar">
+      <span className="dots" aria-hidden="true"><i /><i /><i /></span>
+      <span className="path">{path}</span>
+      <span className="live"><span className="live-dot" aria-hidden="true" />live</span>
+    </div>
+    <div className="table-wrap">{children}</div>
+    <div className="term-prompt" aria-hidden="true"><span className="ps">$</span>{prompt}<span className="cursor" /></div>
+  </div>;
 }

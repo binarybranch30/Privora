@@ -21,7 +21,7 @@ export function ReviewView({ workspace, openTask }: { workspace: string; openTas
     <div style={{ display: "grid", gap: 18 }}>
       {[...groups.values()].map(tasks => {
         const first = tasks[0];
-        return <section key={first.id} className="panel panel-pad" style={{ display: "grid", gap: 14 }}>
+        return <section key={first.id} className="panel panel-pad spot" style={{ display: "grid", gap: 14 }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 16, flexWrap: "wrap", alignItems: "center" }}>
             <div style={{ display: "grid", gap: 4 }}>
               <h2>{tasks.length} {tasks.length === 1 ? "request" : "requests"} for {first.provider.name}</h2>

@@ -142,7 +142,7 @@ function Investigation({ workspace, id, openTask }: { workspace: string; id: num
 
 function Stat({ value, label, tone }: { value: number; label: string; tone: "allow" | "hold" }) {
   return <div style={{ display: "grid", gap: 2 }}>
-    <span className="num" style={{ fontSize: 28, fontWeight: 600, color: value ? `var(--${tone})` : "var(--ink-3)" }}>{value}</span>
+    <span className="num" style={{ fontSize: 28, fontWeight: 600, color: value ? `var(--${tone}-deep)` : "var(--ink-3)" }}>{value}</span>
     <span className="faint" style={{ fontSize: 13, maxWidth: 180 }}>{label}</span>
   </div>;
 }

@@ -120,3 +120,15 @@ Branch `naitik/offline-polish`.
 ## Adversarial policy rewrites (1 December 2026)
 
 Branch `naitik/offline-polish`. `tests/test_adversarial_policies.py`: 385 passed (48 rewrites × 4 baselines × rendered and plain text, plus the baselines); with the previous `privora/claims.py` restored, 84 failed. Full `pytest -q`: **623 passed**. `python -m workspaces.sandbox.check_baselines`: all four `ambiguous: 0`. Re-reading the stored current terms of all Production and Sandbox providers with the old and new reader (through each instance's API): no reading changed. Details in `docs/EDGE_CASES.md` → Adversarial rewrites. The running instances use the new reader after their next restart.
+
+## Frontier control-room redesign (1 December 2026)
+
+Branch `astitva/new-ui`, run on macOS with `uv` and npm (the `.\…` commands in `AGENTS.md` are the Windows equivalents).
+
+- `uv run pytest -q`: **623 passed** (no backend change). `npm --prefix frontend run lint`: clean. `npm --prefix frontend run build`: compiled, TypeScript passed.
+- The running `next dev` dashboard on 127.0.0.1:3000 recompiled the changes without errors and served `/` (200).
+- Not verified: no browser was available to the agent, so the new UI was not seen or clicked through, and no screenshots were taken. The look, the animations, the ⌘K menu, toasts, the banner, focus trapping in the drawers and phone width still need a manual pass in a browser.
+
+Revision (light theme and rebuilt gate scene), same branch: `npm --prefix frontend run lint` clean; `npm --prefix frontend run build` compiled; the running dashboard on 127.0.0.1:3000 served `/` (200) with no errors in `logs/dashboard.log`. Backend untouched since the `pytest` run above. Still not seen in a browser by the agent: the card journeys, door and tray states, held and blocked animations and the colour contrast need a manual look with the Sandbox team running.
+
+Second revision (request-by-request board, 1.3× faster cards, terminal-style decision tables, cards queue at a busy door instead of overlapping, three-line service cards): `npm --prefix frontend run lint` clean; `npm --prefix frontend run build` compiled; the dashboard on 127.0.0.1:3000 served `/` (200) with no errors in `logs/dashboard.log`. Not looked at in a browser by the agent.

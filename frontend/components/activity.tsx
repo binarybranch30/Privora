@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, type Task } from "@/lib/api";
 import { ago, reason } from "@/lib/format";
 import { useNow, usePoll } from "@/lib/hooks";
-import { Avatar, Classification, Empty, Pill } from "./ui";
+import { Avatar, Classification, Empty, openable, Pill, Terminal } from "./ui";
 
 const FILTERS = [
   { id: "", label: "Everything" },
@@ -31,9 +31,9 @@ export function ActivityView({ workspace, openTask }: { workspace: string; openT
     </header>
     {error && !data && <p className="message error">{error.message}</p>}
     {data && data.length === 0 && <div className="panel"><Empty title="Nothing here yet" /></div>}
-    {data && data.length > 0 && <table className="table">
+    {data && data.length > 0 && <Terminal path={<><b>privora</b>@{workspace} ~ audit --last 100{filter ? ` --status ${filter.toLowerCase()}` : ""}</>} prompt="new requests appear at the top"><table className="table">
       <thead><tr><th>Who</th><th>Document</th><th className="hide-sm">Service</th><th>Outcome</th><th className="hide-sm">Result</th><th className="hide-sm" style={{ textAlign: "right" }}>When</th></tr></thead>
-      <tbody>{data.map(task => <tr key={task.id + task.status} className="enter" onClick={() => openTask(task.id)}>
+      <tbody>{data.map(task => <tr key={task.id + task.status} className="enter" {...openable(() => openTask(task.id))}>
         <td><span className="who"><Avatar name={task.actor.name} /><span>{task.actor.name}</span></span></td>
         <td><span style={{ display: "grid", gap: 3 }}>{task.resource.title}<span><Classification value={task.resource.classification} /></span></span></td>
         <td className="hide-sm">{task.provider.name}</td>
@@ -42,7 +42,7 @@ export function ActivityView({ workspace, openTask }: { workspace: string; openT
         <td className="hide-sm muted">{summary(task)}</td>
         <td className="hide-sm faint num" style={{ textAlign: "right" }}>{ago(task.updated_at, now)}</td>
       </tr>)}</tbody>
-    </table>}
+    </table></Terminal>}
   </div>;
 }
 
@@ -50,11 +50,12 @@ function summary(task: Task) {
   const result = task.receipt?.result as Record<string, unknown> | undefined;
   if (!result) return "";
   switch (result.kind) {
-    case "code_review": { const s = result.summary as Record<string, number>; return `${s.high} high, ${s.medium} medium findings`; }
-    case "invoice": return `${result.currency} ${(result.totals as Record<string, string>).total ?? "?"} · ${result.status}`;
+    case "code_review": { const s = result.summary as Record<string, number> | undefined; return s ? `${s.high ?? 0} high, ${s.medium ?? 0} medium findings` : "Reviewed"; }
+    case "invoice": return `${result.currency ?? ""} ${(result.totals as Record<string, string> | undefined)?.total ?? "?"} · ${result.status ?? ""}`;
     case "ticket": return `${String(result.category).replace("_", " ")} · ${result.priority}`;
     case "contract": return String(result.recommendation);
-    case "summary": return `${(result.action_items as unknown[]).length} action items`;
+    case "summary": return `${(result.action_items as unknown[] | undefined)?.length ?? 0} action items`;
+    case "provider_response": return `Answered by ${String(result.provider ?? "the provider")}`;
     default: return "";
   }
 }
