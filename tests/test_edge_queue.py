@@ -1,7 +1,6 @@
 """Edge cases for the durable work queue (privora/tasks.py)."""
 from datetime import timedelta
 
-import pytest
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
