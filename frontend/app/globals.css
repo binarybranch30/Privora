@@ -1172,3 +1172,22 @@ a.tl:hover { background: var(--surface-2); }
 @media (max-width: 1100px) { .ap-work, .ap-cols { grid-template-columns: minmax(0, 1fr); } .ap-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .ap-pickers { grid-template-columns: 1fr; } .ap-finding-main { grid-template-columns: auto minmax(0, 1fr) auto; } .ap-masked, .ap-conf { display: none; } }
 [data-motion="calm"] .ap-pipe:hover { transform: none; }
+
+/* Privacy Autopilot: gate-style flow graph, file drop and long files */
+.ap-flow { margin-bottom: 18px; }
+.ap-flow .ap-pipe-caption { padding: 0 20px 14px; }
+.ap-spot { fill: var(--ap-personal); stroke: var(--surface-solid); stroke-width: 1.2; transition: fill .45s ease, r .3s ease; }
+.ap-spot.credential { fill: var(--ap-credential); } .ap-spot.confidential { fill: var(--ap-confidential); } .ap-spot.infrastructure { fill: var(--ap-infrastructure); }
+.ap-spot.kept { fill: var(--ink-3); }
+.ap-spot.clean { fill: var(--allow); }
+.ap-drop { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px; margin-bottom: 12px; border: 1.5px dashed var(--line-strong);
+  border-radius: var(--radius); background: color-mix(in oklab, var(--brand-soft) 45%, transparent); color: var(--ink-2); transition: border-color .2s, background .2s; }
+.ap-drop svg { color: var(--brand); flex: none; }
+.ap-drop-note { flex-basis: 100%; font-size: 12px; }
+.ap-editor.dragging .ap-drop { border-color: var(--brand); background: var(--brand-soft); }
+.ap-editor.dragging { box-shadow: 0 0 0 3px var(--brand-soft), var(--shadow); }
+.ap-file { display: inline-flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+.ap-file b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
+.ap-file .icon-btn { width: 26px; height: 26px; }
+.ap-preview { max-height: 460px; overflow: auto; }
+.ap-input { max-height: 460px; }

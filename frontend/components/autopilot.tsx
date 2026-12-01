@@ -4,11 +4,12 @@
 // instance, which runs the same deterministic engine the delivery path will use (privora/sanitize.py)
 // and keeps nothing but counts and categories. Nothing here changes a decision about real traffic.
 
-import { ClipboardCopy, Download, Eraser, FileText, RotateCcw, ScanSearch, ShieldCheck, ShieldX, Sparkles } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { ClipboardCopy, Download, Eraser, FileText, FileUp, RotateCcw, ScanSearch, ShieldCheck, ShieldX, Sparkles, X } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { ago } from "@/lib/format";
 import { useNow, usePoll } from "@/lib/hooks";
+import { useCalm } from "@/lib/motion";
 import { Empty, Kpi } from "./ui";
 
 type Category = "credential" | "financial" | "personal" | "confidential" | "infrastructure";
@@ -19,6 +20,7 @@ type Finding = { id: string; start: number; end: number; category: Category; sub
   label: string; replacement: string | null; preview: string };
 type Transformation = { finding: string; start: number; end: number; new_start: number; new_end: number; replacement: string };
 type Session = { id: string; at: string; agent: string | null; destination: string | null; characters: number; findings: number;
+  source?: "text" | "file"; file_type?: string | null;
   transformations: number; high_risk: number; by_category: Record<Category, number>; by_severity: Record<string, number>;
   actions: Action[]; decision: Decision; rules: Record<Category, Action>; enforcement: string };
 type Result = { session: Session; findings: Finding[]; sanitised: string; transformations: Transformation[]; decision: Decision;
@@ -39,6 +41,15 @@ const ACTION_NAME: Record<Action, string> = { allow: "Allow", redact: "Redact", 
 const DECISION_TEXT: Record<Decision, { title: string; kind: string }> = {
   ALLOW: { title: "Allow", kind: "allow" }, SANITISE: { title: "Sanitise and send", kind: "allow" },
   REVIEW: { title: "Hold for review", kind: "hold" }, BLOCK: { title: "Block", kind: "block" } };
+// Text formats only: the browser reads the file and sends its text. PDF and Word would need new libraries.
+const ACCEPT = ".txt,.md,.csv,.tsv,.json,.log,.eml,.xml,.html,.yaml,.yml,.toml,.ini,.cfg,.conf,.env,.sql,.py,.js,.ts,.tsx,.jsx,.java,.go,.rb,.php,.cs,.c,.cpp,.sh";
+const MAX_CHARS = 200000;
+type LoadedFile = { name: string; size: number; ext: string; lines: number };
+
+function bytes(value: number) {
+  return value < 1024 ? `${value} B` : value < 1048576 ? `${(value / 1024).toFixed(1)} KB` : `${(value / 1048576).toFixed(1)} MB`;
+}
+
 const SEVERITIES = ["critical", "high", "medium", "info"] as const;
 
 /** The text with each finding (or replacement) wrapped in a coloured, focusable span. */
@@ -60,47 +71,129 @@ function Marked({ text, spans, selected, onSelect, sanitised }: {
   return <div className="ap-text">{parts}</div>;
 }
 
-/** Agent → Privora → service. It plays the recorded decision: through, sanitised, held or stopped. */
-function Pipeline({ result, agent, destination, busy }: { result?: Result; agent: string; destination: string; busy: boolean }) {
+type Phase = "start" | "travel" | "check" | "allow" | "onward" | "arrived" | "hold" | "tray" | "block";
+const FLOW_W = 1000, FLOW_H = 270, GATE = 500, ROW_Y = 132;
+const SPOT: Record<Phase, [number, number]> = {
+  start: [262, ROW_Y], travel: [418, ROW_Y], check: [418, ROW_Y], allow: [GATE, ROW_Y], onward: [700, ROW_Y], arrived: [700, ROW_Y],
+  hold: [418, ROW_Y], tray: [GATE, 222], block: [404, ROW_Y],
+};
+const TOKEN_PHASE: Record<Phase, string> = { start: "travel", travel: "travel", check: "check", allow: "allow", onward: "onward", arrived: "arrived",
+  hold: "hold", tray: "hold", block: "block" };
+
+function finalPhase(decision?: Decision): Phase {
+  return decision === "BLOCK" ? "block" : decision === "REVIEW" ? "tray" : decision ? "arrived" : "start";
+}
+
+/**
+ * The flow graph, drawn with the same pieces as the Overview's gate scene: the agent, the Privora gate with
+ * its door, the document card and the holding tray. The card plays the decision Privora returned: through
+ * (sensitive spots turning green when sanitised), into the tray for review, or stopped at the door. Remounted
+ * (by key) for every scan, so each scan plays from the start.
+ */
+function FlowGraph({ result, busy, title, agent, destination }: { result?: Result; busy: boolean; title: string; agent: string; destination: string }) {
+  const calm = useCalm();
   const decision = result?.decision;
-  const sensitive = result?.findings.filter(f => f.action !== "allow").length ?? 0;
-  const blocks = Array.from({ length: Math.min(8, Math.max(3, (result?.findings.length ?? 0) + 3)) }, (_, i) => i);
-  const findings = result?.findings ?? [];
-  return <figure className={`ap-pipe ${busy ? "scanning" : decision ? "d-" + decision.toLowerCase() : "idle"}`} key={result?.session.id ?? (busy ? "busy" : "idle")}
-    aria-label={decision ? `Pipeline: ${DECISION_TEXT[decision].title}` : "Pipeline: waiting for a payload"}>
-    <svg viewBox="0 0 900 210" role="img">
-      <defs>
-        <linearGradient id="apBeam" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="var(--brand)" stopOpacity="0" /><stop offset=".5" stopColor="var(--brand)" stopOpacity=".55" /><stop offset="1" stopColor="var(--brand)" stopOpacity="0" /></linearGradient>
-      </defs>
-      <path className="ap-wire" d="M 150 105 L 750 105" />
-      <g className="ap-node agent"><rect x="40" y="70" width="140" height="70" rx="16" /><text x="110" y="100" textAnchor="middle" className="ap-node-title">AI agent</text>
-        <text x="110" y="120" textAnchor="middle" className="ap-node-sub">{agent || "choose an agent"}</text></g>
-      <g className="ap-gate"><rect x="400" y="30" width="100" height="150" rx="20" className="ap-gate-body" />
-        <rect x="400" y="30" width="100" height="40" className="ap-scan" fill="url(#apBeam)" />
-        <text x="450" y="22" textAnchor="middle" className="ap-node-title">Privora</text>
-        <text x="450" y="200" textAnchor="middle" className="ap-node-sub">sanitisation gateway</text></g>
-      <g className="ap-node service"><rect x="720" y="70" width="140" height="70" rx="16" /><text x="790" y="100" textAnchor="middle" className="ap-node-title">Destination</text>
-        <text x="790" y="120" textAnchor="middle" className="ap-node-sub">{destination || "choose a service"}</text></g>
-      <g className="ap-packet">
-        {blocks.map(i => {
-          const finding = findings[i];
-          const hot = finding && finding.action !== "allow";
-          return <rect key={i} x={i * 11} y={-9} width="9" height="18" rx="2" className={`ap-bit ${hot ? "hot " + finding.category : ""}`} style={{ animationDelay: `${i * 40}ms` }} />;
-        })}
+  const [phase, setPhase] = useState<Phase>(() => (calm && !busy ? finalPhase(decision) : "start"));
+  useEffect(() => {
+    if (calm && !busy) return;
+    if (!busy && !decision) return;
+    const steps: [number, Phase][] = [[60, "travel"], [1350, "check"]];
+    if (!busy) {
+      if (decision === "BLOCK") steps.push([2500, "block"]);
+      else if (decision === "REVIEW") steps.push([2500, "hold"], [3400, "tray"]);
+      else steps.push([2500, "allow"], [3300, "onward"], [4700, "arrived"]);
+    }
+    const timers = steps.map(([at, next]) => window.setTimeout(() => setPhase(next), at));
+    return () => timers.forEach(window.clearTimeout);
+  }, [busy, decision, calm]);
+
+  const findings = (result?.findings ?? []).slice(0, 10);
+  const label = title.length > 26 ? title.slice(0, 25) + "…" : title;
+  const width = Math.max(150, Math.min(240, label.length * 7.2 + 64));
+  const half = width / 2;
+  const [x, y] = SPOT[phase];
+  const cleaned = phase === "allow" || phase === "onward" || phase === "arrived";
+  const doorOpen = decision !== "BLOCK" && decision !== "REVIEW";
+  const flash = phase === "allow" ? "open" : phase === "hold" ? "hold" : phase === "block" ? "block" : undefined;
+  const caption = phase === "check" ? (busy ? "Inspecting…" : `${result?.summary.findings ?? 0} found`)
+    : phase === "allow" ? (decision === "ALLOW" ? "Nothing to hide" : `${result?.summary.transformations} replaced`)
+    : phase === "arrived" ? (decision === "ALLOW" ? "Delivered as written" : "Delivered sanitised")
+    : phase === "hold" || phase === "tray" ? "Held for review" : phase === "block" ? "Blocked" : "";
+  const agentInitials = (agent || "AI agent").split(/\s+/).map(part => part[0]).join("").slice(0, 2).toUpperCase();
+
+  return <section className="stage ap-flow" aria-label={decision ? `Flow: ${DECISION_TEXT[decision].title}` : "Flow: waiting for a payload"}>
+    <div className="stage-scroll"><svg viewBox={`0 0 ${FLOW_W} ${FLOW_H}`} role="img">
+      <rect className="scene-zone" x={14} y={14} width={270} height={FLOW_H - 28} rx={18} />
+      <rect className="scene-zone gate" x={GATE - 75} y={14} width={150} height={FLOW_H - 28} rx={18} />
+      <rect className="scene-zone" x={716} y={14} width={FLOW_W - 730} height={FLOW_H - 28} rx={18} />
+      <text className="zone-title" x={34} y={42}>AI AGENT</text>
+      <text className="zone-sub" x={34} y={60}>sends a document</text>
+      <text className="gate-title" x={GATE} y={42} textAnchor="middle">PRIVORA</text>
+      <text className="zone-sub" x={GATE} y={60} textAnchor="middle">finds and hides</text>
+      <text className="zone-title" x={736} y={42}>DESTINATION</text>
+      <text className="zone-sub" x={736} y={60}>receives only what&apos;s allowed</text>
+
+      <path className="route" d={`M 200 ${ROW_Y} C 300 ${ROW_Y}, 360 ${ROW_Y}, ${GATE - 12} ${ROW_Y}`} />
+      <path className="route lane" d={`M ${GATE + 12} ${ROW_Y} L 740 ${ROW_Y}`} />
+
+      <g className="person" data-sending={phase === "travel" ? "" : undefined}>
+        <circle className="person-pulse" cx={160} cy={ROW_Y} r={26} />
+        <circle className="person-ring" cx={160} cy={ROW_Y} r={22} />
+        <text className="person-initials" x={160} y={ROW_Y + 4} textAnchor="middle">{agentInitials}</text>
+        <text className="person-name" x={160} y={ROW_Y + 44} textAnchor="middle">{agent || "Any agent"}</text>
       </g>
-      <g className="ap-verdict">
-        {decision === "BLOCK" && <g className="ap-x"><circle cx="450" cy="105" r="22" /><path d="M 440 95 L 460 115 M 460 95 L 440 115" /></g>}
-        {decision === "REVIEW" && <g className="ap-hold"><rect x="425" y="140" width="50" height="22" rx="6" /><text x="450" y="155" textAnchor="middle">review</text></g>}
-        {(decision === "SANITISE" || decision === "ALLOW") && <g className="ap-ok"><circle cx="790" cy="52" r="14" /><path d="M 783 52 L 788 57 L 798 47" /></g>}
+
+      <rect className="gate-wall-soft" x={GATE - 10} y={78} width={20} height={130} rx={10} />
+      <rect className="gate-wall" x={GATE - 1.5} y={78} width={3} height={130} rx={1.5} />
+      <g className={`door ${doorOpen ? "open" : "locked"}`} data-flash={flash}>
+        <circle className="door-ring" cx={GATE} cy={ROW_Y} r={20} />
+        <rect className="frame" x={GATE - 10} y={ROW_Y - 22} width={20} height={44} rx={6} />
+        <rect className="leaf top" x={GATE - 6} y={ROW_Y - 18} width={12} height={17} rx={3} />
+        <rect className="leaf bottom" x={GATE - 6} y={ROW_Y + 1} width={12} height={17} rx={3} />
       </g>
-    </svg>
-    <figcaption className="ap-pipe-caption">{busy ? "Inspecting the payload…"
-      : !decision ? "Paste a payload and scan it. The animation plays the decision Privora returns."
+      <g className="tray-group" opacity={phase === "tray" ? 1 : .4}>
+        <rect className="tray" x={GATE - 70} y={205} width={140} height={34} rx={9} />
+        <text className="tray-label" x={GATE - 60} y={226}>{phase === "tray" ? "awaiting review" : "review tray"}</text>
+      </g>
+
+      <g className={`svc ${decision && decision !== "BLOCK" && decision !== "REVIEW" ? "approved" : "review"}`} data-flash={phase === "arrived" ? "receive" : undefined}>
+        <rect className="svc-card" x={756} y={ROW_Y - 32} width={214} height={64} rx={14} />
+        <circle className="svc-dot" cx={776} cy={ROW_Y - 10} r={5} />
+        <text className="svc-name" x={790} y={ROW_Y - 5}>{destination || "Destination"}</text>
+        <text className="svc-sub" x={776} y={ROW_Y + 18}>{phase === "arrived" ? (decision === "ALLOW" ? "received the payload" : "received the sanitised payload") : decision === "BLOCK" ? "receives nothing" : decision === "REVIEW" ? "waiting" : "external service"}</text>
+      </g>
+
+      <g className="token" data-phase={TOKEN_PHASE[phase]}
+        style={{ transform: `translate(${x}px, ${y}px)`, transition: phase === "start" ? "none" : "transform 1.25s cubic-bezier(.22, 1, .36, 1)" }}>
+        <rect className="scan" x={-half - 6} y={-20} width={width + 12} height={40} rx={20} />
+        <rect className="card" x={-half} y={-14} width={width} height={28} rx={14} />
+        <path className="icon" d={`M ${-half + 11} -7 h 7 l 4 4 v 10 h -11 z M ${-half + 18} -7 v 4 h 4`} />
+        <text className="title" x={-half + 29} y={4}>{label}</text>
+        <path className="crack" d={`M ${-half * .2} -14 l 5 9 l -6 6 l 7 13`} />
+        <g className="stamp allow" transform={`translate(${half - 2} -14)`}><circle r={9} fill="var(--allow)" />
+          <path d="M -4 0 l 3 3 l 5 -6" fill="none" stroke="var(--on-state)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" /></g>
+        <g className="stamp hold" transform={`translate(${half - 2} -14)`}><circle r={9} fill="var(--hold)" />
+          <path d="M -2.5 -4 v 8 M 2.5 -4 v 8" stroke="var(--on-state)" strokeWidth={2} strokeLinecap="round" /></g>
+        <g className="stamp block" transform={`translate(${half - 2} -14)`}><circle r={9} fill="var(--block)" />
+          <path d="M -3.5 -3.5 l 7 7 M 3.5 -3.5 l -7 7" stroke="var(--on-state)" strokeWidth={2} strokeLinecap="round" /></g>
+        {/* One spot per finding: red (or its category colour) until the gate replaces it. */}
+        <g transform={`translate(${-((findings.length - 1) * 11) / 2} 22)`}>
+          {findings.map((finding, index) => <circle key={finding.id} cx={index * 11} cy={0} r={3.6}
+            className={`ap-spot ${finding.category}${cleaned && finding.replacement ? " clean" : ""}${finding.action === "allow" ? " kept" : ""}`} style={{ transitionDelay: `${index * 70}ms` }} />)}
+        </g>
+        <g transform="translate(0 -34)">
+          <rect className="caption-bg" x={-64} y={-11} width={128} height={22} rx={11} />
+          <text className="caption" x={0} y={4} textAnchor="middle">{caption}</text>
+        </g>
+      </g>
+    </svg></div>
+    <p className="ap-pipe-caption">{busy ? "Inspecting the payload…"
+      : !decision ? "Load a file or paste text and scan it. The card plays the decision Privora returns."
       : decision === "BLOCK" ? "Stopped at the gate: this payload must not leave."
-      : decision === "REVIEW" ? `Held at the gate until a person reviews ${sensitive === 1 ? "the finding" : "the findings"}.`
-      : decision === "SANITISE" ? `${result!.summary.transformations} sensitive ${result!.summary.transformations === 1 ? "value was" : "values were"} replaced inside the gate; the rest travels on unchanged.`
-      : "Nothing restricted was found by the supported patterns; the payload passes as written."}</figcaption>
-  </figure>;
+      : decision === "REVIEW" ? "Held in the review tray until a person confirms the open findings."
+      : decision === "SANITISE" ? `${result!.summary.transformations} sensitive ${result!.summary.transformations === 1 ? "value was" : "values were"} replaced at the gate; the rest travelled on unchanged.`
+      : "Nothing restricted was found by the supported patterns; the payload passed as written."}</p>
+  </section>;
 }
 
 export function AutopilotView({ workspace }: { workspace: string }) {
@@ -121,6 +214,9 @@ export function AutopilotView({ workspace }: { workspace: string }) {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [openSession, setOpenSession] = useState<string>();
+  const [file, setFile] = useState<LoadedFile | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
 
   const cfg = config.data;
   const agentName = cfg?.agents.find(item => item.id === agent)?.name ?? "";
@@ -139,7 +235,8 @@ export function AutopilotView({ workspace }: { workspace: string }) {
     setBusy(true); setError(""); setNote("");
     try {
       const body = { text, agent: agent || undefined, destination: destination || undefined, rules,
-        keywords: keywords.split(",").map(item => item.trim()).filter(Boolean).slice(0, 40), reviewed: nextReviewed };
+        keywords: keywords.split(",").map(item => item.trim()).filter(Boolean).slice(0, 40), reviewed: nextReviewed,
+        source: file ? "file" : "text", file_type: file && /^[a-z0-9]{1,10}$/.test(file.ext) ? file.ext : undefined };
       const next = await api<Result>(workspace, "sanitize/preview", { body });
       setResult(next); setScannedText(text); setSelected(undefined); setStage("inspect");
       void sessions.refresh();
@@ -153,7 +250,33 @@ export function AutopilotView({ workspace }: { workspace: string }) {
   }
 
   function load(sample: string) {
-    setText(sample); setResult(undefined); setReviewed({}); setScannedText(""); setStage("inspect"); setNote(""); setError("");
+    setText(sample); setFile(null); setResult(undefined); setReviewed({}); setScannedText(""); setStage("inspect"); setNote(""); setError("");
+  }
+
+  /** Read a text file in the browser. Nothing is sent until Scan; the file name never leaves the browser. */
+  async function open(chosen: File | undefined) {
+    if (!chosen) return;
+    setError(""); setNote("");
+    const ext = (chosen.name.split(".").pop() ?? "").toLowerCase();
+    if (chosen.size > 2 * 1024 * 1024) { setError(`${chosen.name} is ${bytes(chosen.size)}; files up to 2 MB of text are supported.`); return; }
+    if (!ACCEPT.split(",").includes("." + ext)) { setError(`.${ext || "?"} files aren't supported yet. Use a text format such as .txt, .csv, .json, .md, .eml or source code.`); return; }
+    const content = await chosen.text();
+    if (content.includes("\u0000")) { setError(`${chosen.name} looks like a binary file. Only text files can be scanned.`); return; }
+    if (content.length > MAX_CHARS) { setError(`${chosen.name} has ${content.length.toLocaleString()} characters; the limit is ${MAX_CHARS.toLocaleString()}.`); return; }
+    if (!content.trim()) { setError(`${chosen.name} is empty.`); return; }
+    setText(content); setFile({ name: chosen.name, size: chosen.size, ext, lines: content.split("\n").length });
+    setResult(undefined); setReviewed({}); setScannedText(""); setStage("inspect");
+  }
+
+  function downloadSanitised() {
+    if (!result || result.decision === "BLOCK" || result.decision === "REVIEW") return;
+    const base = file ? file.name.replace(/\.[^.]+$/, "") : "payload";
+    const ext = file?.ext || "txt";
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([result.sanitised], { type: "text/plain;charset=utf-8" }));
+    link.download = `${base}.sanitised.${ext}`;
+    link.click();
+    URL.revokeObjectURL(link.href);
   }
 
   async function copy() {
@@ -203,7 +326,8 @@ export function AutopilotView({ workspace }: { workspace: string }) {
       <Kpi kind="block" label="High-risk findings" value={totals.risk} alert={totals.risk > 0} sub="critical or high severity" />
     </section>
 
-    <Pipeline result={stale ? undefined : result} agent={agentName} destination={destinationName} busy={busy} />
+    <FlowGraph key={busy ? "busy" : stale || !result ? "idle" : result.session.id} result={stale ? undefined : result} busy={busy}
+      title={file?.name ?? (text.trim() ? "Pasted text" : "No payload yet")} agent={agentName} destination={destinationName} />
 
     <div className="ap-steps" aria-label="Steps">
       {(["Inspect", "Sanitise", "Protect"] as const).map((label, index) => {
@@ -216,9 +340,20 @@ export function AutopilotView({ workspace }: { workspace: string }) {
     {note && <p className="message success" role="status" style={{ marginBottom: 14 }}>{note}</p>}
 
     {stage === "inspect" ? <div className="ap-work">
-      <section className="panel panel-pad ap-editor">
+      <section className={"panel panel-pad ap-editor" + (dragging ? " dragging" : "")}
+        onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
+        onDrop={event => { event.preventDefault(); setDragging(false); void open(event.dataTransfer.files[0]); }}>
         <header className="ap-head"><div><h2>Outgoing AI-agent payload</h2>
-          <p className="faint">Paste or simulate an outgoing request to find sensitive information before it reaches an external service. It is checked by this workspace&apos;s Privora and never stored.</p></div></header>
+          <p className="faint">Drop in a file an agent is about to send, or paste text. It is checked by this workspace&apos;s Privora and never stored; the file name stays in your browser.</p></div></header>
+        <div className="ap-drop">
+          <FileUp size={20} aria-hidden="true" />
+          {file ? <span className="ap-file"><b>{file.name}</b><span className="faint">{bytes(file.size)} · {file.lines.toLocaleString()} lines</span>
+            <button className="icon-btn" aria-label="Remove the file" onClick={() => load("")}><X size={14} /></button></span>
+            : <span><b>Drop a text file here</b> <span className="faint">or</span></span>}
+          <button className="btn" onClick={() => picker.current?.click()}>{file ? "Choose another file" : "Choose file"}</button>
+          <input ref={picker} type="file" accept={ACCEPT} hidden onChange={event => { void open(event.target.files?.[0]); event.target.value = ""; }} />
+          <span className="faint ap-drop-note">.txt .csv .json .md .eml .log, source code · up to {MAX_CHARS.toLocaleString()} characters</span>
+        </div>
         <div className="ap-samples">{SAMPLES.map(item => <button key={item.id} className="btn" onClick={() => load(item.text)}><FileText size={14} />{item.label}</button>)}</div>
         <div className="ap-pickers">
           <label>Agent<select className="input" value={agent} onChange={event => setAgent(event.target.value)}>
@@ -228,10 +363,10 @@ export function AutopilotView({ workspace }: { workspace: string }) {
         </div>
         {result && !stale
           ? <div className="ap-preview" aria-label="Payload with findings highlighted"><Marked text={scannedText} spans={originalSpans} selected={selected} onSelect={setSelected} /></div>
-          : <textarea className="textarea ap-input" value={text} maxLength={20000} onChange={event => { setText(event.target.value); setReviewed({}); }}
+          : <textarea className="textarea ap-input" value={text} maxLength={MAX_CHARS} onChange={event => { setText(event.target.value); setReviewed({}); }}
               placeholder="e.g. Customer Priya Rao (priya@example.com) says invoice 7781 failed…" aria-label="Outgoing payload" />}
         <div className="ap-editor-foot">
-          <span className="faint">{text.length.toLocaleString()} / 20,000 characters{stale ? " · edited since the last scan" : ""}</span>
+          <span className="faint">{text.length.toLocaleString()} / {MAX_CHARS.toLocaleString()} characters{stale ? " · edited since the last scan" : ""}</span>
           <div className="ap-actions">
             {result && !stale && <button className="btn" onClick={() => { setResult(undefined); setScannedText(""); }}>Edit text</button>}
             <button className="btn" onClick={() => load("")} disabled={!text}><Eraser size={14} />Clear</button>
@@ -284,8 +419,8 @@ export function AutopilotView({ workspace }: { workspace: string }) {
         <h2>{result.decision === "REVIEW" ? "Sanitised, waiting for review" : "Protected payload"}</h2></div>
         <span className={`pill ${decision!.kind}`}>{decision!.title}</span></header>
       <div className="ap-cols">
-        <div><h3 className="ap-col-title">Original payload</h3><div className="ap-preview"><Marked text={scannedText} spans={originalSpans} selected={selected} onSelect={setSelected} /></div></div>
-        <div><h3 className="ap-col-title">Sanitised payload</h3><div className="ap-preview after"><Marked text={result.sanitised} spans={placedSpans} selected={selected} onSelect={setSelected} sanitised /></div></div>
+        <div><h3 className="ap-col-title">Original{file ? ` · ${file.name}` : " payload"}</h3><div className="ap-preview"><Marked text={scannedText} spans={originalSpans} selected={selected} onSelect={setSelected} /></div></div>
+        <div><h3 className="ap-col-title">Sanitised{file ? ` · ${file.name.replace(/\.[^.]+$/, "")}.sanitised.${file.ext}` : " payload"}</h3><div className="ap-preview after"><Marked text={result.sanitised} spans={placedSpans} selected={selected} onSelect={setSelected} sanitised /></div></div>
       </div>
       <div className="ap-diff">
         {counts.length ? counts.map(([kind, count]) => <span key={kind}>{count} {kind}{count === 1 ? "" : "s"} protected</span>) : <span>No values needed changing.</span>}
@@ -295,7 +430,9 @@ export function AutopilotView({ workspace }: { workspace: string }) {
         <button className="btn" onClick={() => setStage("inspect")}><RotateCcw size={14} />Back to editing</button>
         <button className="btn" onClick={() => void scan()}><ScanSearch size={14} />Re-run</button>
         <button className="btn" onClick={() => void copy()} disabled={result.decision === "REVIEW"} title={result.decision === "REVIEW" ? "Review the open findings first" : undefined}><ClipboardCopy size={14} />Copy sanitised</button>
-        <button className="btn primary" onClick={report}><Download size={14} />Download report</button>
+        <button className="btn" onClick={report}><Download size={14} />Download report</button>
+        <button className="btn primary" onClick={downloadSanitised} disabled={result.decision === "REVIEW"}
+          title={result.decision === "REVIEW" ? "Review the open findings first" : undefined}><Download size={14} />Download sanitised {file ? "file" : "text"}</button>
       </div>
     </section>}
 
@@ -328,7 +465,7 @@ export function AutopilotView({ workspace }: { workspace: string }) {
               <td><span className={`pill ${DECISION_TEXT[item.decision].kind}`}>{DECISION_TEXT[item.decision].title}</span></td>
             </tr>
             {openSession === item.id && <tr className="ap-history-more"><td colSpan={7}>
-              {item.characters.toLocaleString()} characters · {Object.entries(item.by_category).filter(([, n]) => n).map(([cat, n]) => `${n} ${cat}`).join(", ") || "no findings"}
+              {item.source === "file" ? `File (.${item.file_type ?? "?"})` : "Pasted text"} · {item.characters.toLocaleString()} characters · {Object.entries(item.by_category).filter(([, n]) => n).map(([cat, n]) => `${n} ${cat}`).join(", ") || "no findings"}
               {" · actions: "}{item.actions.join(", ") || "none"}{" · rules: "}{Object.entries(item.rules).map(([cat, action]) => `${cat} → ${action}`).join(", ")}
             </td></tr>}
           </Fragment>)}</tbody>
