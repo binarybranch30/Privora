@@ -41,8 +41,6 @@ def home(links):
     return f"<html><head><title>Acme</title></head><body><main><p>Welcome to Acme.</p></main><footer>{anchors}</footer></body></html>"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-21: on user-content hosts missing from SHARED_SUFFIXES, another tenant's page is in scope and chosen")
 async def test_another_tenants_page_on_a_shared_host_is_never_chosen():
     pages = {
         "acme.gitbook.io/": home([("https://someone-else.gitbook.io/legal/dpa", "Data Processing Addendum")]),

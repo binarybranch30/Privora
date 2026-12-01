@@ -33,6 +33,13 @@ SHARED_SUFFIXES = {
     "com.br", "com.mx", "com.sg", "com.hk", "co.za", "com.tr", "co.kr", "com.cn",
     "github.io", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "herokuapp.com", "notion.site", "webflow.io",
     "framer.website", "azurewebsites.net", "cloudfront.net", "appspot.com", "web.app", "firebaseapp.com", "blogspot.com",
+    # Stopgap (EDGE-21): more multi-tenant hosts, until the Public Suffix List is approved as a dependency.
+    "gitbook.io", "readthedocs.io", "gitlab.io", "bitbucket.io", "codeberg.page", "onrender.com", "fly.dev", "surge.sh",
+    "wordpress.com", "substack.com", "wixsite.com", "squarespace.com", "myshopify.com", "tumblr.com", "neocities.org",
+    "carrd.co", "glitch.me", "replit.app", "repl.co", "deno.dev", "up.railway.app", "now.sh", "hf.space", "streamlit.app",
+    "amplifyapp.com", "elasticbeanstalk.com", "amazonaws.com", "s3.amazonaws.com", "cloudfunctions.net", "run.app", "a.run.app",
+    "azurestaticapps.net", "blob.core.windows.net", "web.core.windows.net", "cloudapp.net", "trafficmanager.net", "atlassian.net",
+    "sharepoint.com", "statuspage.io", "ngrok.io", "ngrok-free.app", "pythonanywhere.com",
 }
 
 
@@ -41,7 +48,9 @@ def registrable_domain(host):
     labels = host.lower().rstrip(".").split(".")
     if len(labels) < 2:
         raise FetchError("URL_NOT_ALLOWLISTED")
-    keep = 3 if ".".join(labels[-2:]) in SHARED_SUFFIXES else 2
+    # The longest shared suffix decides (bucket.s3.amazonaws.com -> bucket.s3.amazonaws.com); otherwise two labels.
+    shared = [size for size in range(len(labels), 1, -1) if ".".join(labels[-size:]) in SHARED_SUFFIXES]
+    keep = shared[0] + 1 if shared else 2
     if len(labels) < keep:
         raise FetchError("URL_NOT_ALLOWLISTED")
     return ".".join(labels[-keep:])
