@@ -180,12 +180,10 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
 
     {data.changes.length > 0 && <section>
       <h3 style={{ marginBottom: 10 }}>History</h3>
-      <div className="timeline">{data.changes.map(change => <a key={change.id} className="tl" href={href(workspace, "changes", change.id)} style={{ textDecoration: "none", color: "inherit" }}>
-        <span className="faint">{ago(change.observed_at, now)}</span>
-        <i className={change.enforcement === "APPROVED" ? "allow" : "hold"} />
-        <span>Version {change.version}{change.previous_version ? "" : " first read"}
-          <span className="faint"> · {change.relevance === "UNRELATED" ? "wording only" : change.dimensions.map(item => item.dimension.replace("_", " ")).join(", ") || reason(change.reason)}</span></span>
-      </a>)}</div>
+      <div className="timeline">{data.changes.slice(0, 5).map(change => <HistoryRow key={change.id} workspace={workspace} change={change} now={now} />)}</div>
+      {data.changes.length > 5 && <details className="history-more"><summary>{data.changes.length - 5} earlier versions</summary>
+        <div className="timeline">{data.changes.slice(5).map(change => <HistoryRow key={change.id} workspace={workspace} change={change} now={now} />)}</div>
+      </details>}
     </section>}
 
     {data.kind === "PROVIDER" && data.status !== "APPROVED" && data.current_version && data.fetch_status === "OK" &&
@@ -201,4 +199,13 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
       {showTerms && <pre className="panel panel-pad muted" style={{ whiteSpace: "pre-wrap", marginTop: 12, maxHeight: 420, overflowY: "auto", font: "13px/1.65 var(--font)" }}>{data.content}</pre>}
     </section>}
   </div>;
+}
+
+function HistoryRow({ workspace, change, now }: { workspace: string; change: ServiceDetail["changes"][number]; now: number }) {
+  return <a className="tl" href={href(workspace, "changes", change.id)} style={{ textDecoration: "none", color: "inherit" }}>
+    <span className="faint">{ago(change.observed_at, now)}</span>
+    <i className={change.enforcement === "APPROVED" ? "allow" : "hold"} />
+    <span>Version {change.version}{change.previous_version ? "" : " first read"}
+      <span className="faint"> · {change.relevance === "UNRELATED" ? "wording only" : change.dimensions.map(item => item.dimension.replace("_", " ")).join(", ") || reason(change.reason)}</span></span>
+  </a>;
 }

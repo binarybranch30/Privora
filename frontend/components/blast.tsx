@@ -59,15 +59,18 @@ export function BlastRadius({ workspace, serviceId, version, mode }: { workspace
       {confidential > 0 && <button className="btn" onClick={() => download(data, mode === "change" ? version : null)}><Download size={14} aria-hidden="true" />Exposure list (CSV)</button>}
     </div>
 
-    <div style={{ display: "flex", gap: 34, flexWrap: "wrap" }}>
+    {mode === "change" && confidential === 0 ? <p style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 15 }}>
+      <span className="pill allow">Nothing to follow up</span>
+      <span className="muted">No confidential document reached {name} under version {version}{data.held.tasks ? `; ${data.held.tasks} held now, never sent` : ""}.</span>
+    </p> : <div style={{ display: "flex", gap: 34, flexWrap: "wrap" }}>
       <Figure value={confidential} label={mode === "change" ? "confidential deliveries under the old terms" : "confidential deliveries so far"} tone="block" />
       <Figure value={documents.size} label="distinct confidential documents" tone="block" />
       <Figure value={agents.size} label={`agents${teams.size ? ` in ${teams.size} team${teams.size === 1 ? "" : "s"}` : ""}`} tone="block" />
       <Figure value={data.held.tasks} label={`held now, never sent`} tone="hold" />
       {size > 0 && <div style={{ display: "grid", gap: 2 }}><span className="num" style={{ fontSize: 28, fontWeight: 600 }}>{bytes(size)}</span><span className="faint" style={{ fontSize: 13 }}>of confidential content</span></div>}
-    </div>
+    </div>}
 
-    {confidential === 0 && <p className="faint">{mode === "change" ? `No confidential document reached ${name} under version ${version}. Nothing to follow up.` : `No confidential document has reached ${name} yet.`}</p>}
+    {mode === "service" && confidential === 0 && <p className="faint">No confidential document has reached {name} yet.</p>}
 
     {entries.map((item, index) => item.documents.length > 0 && <details key={String(item.version)} open={mode === "change" ? item.confidential_deliveries > 0 : index === 0}
       style={{ display: "grid", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>

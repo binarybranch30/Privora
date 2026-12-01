@@ -229,6 +229,12 @@ details.quiet summary:hover { color: var(--ink-2); }
 .clause mark { color: var(--ink); background: linear-gradient(color-mix(in oklab, var(--hold) 32%, transparent), color-mix(in oklab, var(--hold) 32%, transparent)) no-repeat 0 100% / 0% 100%;
   border-radius: 3px; padding: 0 2px; animation: sweep 1.2s .25s var(--ease) forwards; }
 .clause del { color: var(--ink-3); }
+/* Removed text reads red, added text green: the diff convention, independent of whether the change is good news. */
+.clause:not(.after) mark { background-image: linear-gradient(color-mix(in oklab, var(--block) 28%, transparent), color-mix(in oklab, var(--block) 28%, transparent));
+  text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--block) 70%, transparent); }
+.clause.after mark { background-image: linear-gradient(color-mix(in oklab, var(--allow) 26%, transparent), color-mix(in oklab, var(--allow) 26%, transparent)); }
+.history-more { margin-top: 6px; }
+.history-more > summary { cursor: pointer; color: var(--ink-3); font-size: 13px; padding: 6px 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 22px; margin: 0; }
 .facts dt { color: var(--ink-3); }
 .facts dd { margin: 0; }
