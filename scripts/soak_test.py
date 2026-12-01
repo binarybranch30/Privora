@@ -77,6 +77,7 @@ class Stack:
         self.passcode = secrets.token_urlsafe(18)
         self.instance = self.site = self.workload = None
         self.restarts = 0
+        self.killed_mid_delivery = 0
 
     # ----------------------------------------------------------------- setup
     def prepare(self):
@@ -253,8 +254,15 @@ def run(args):
             if cycle.restart_during:
                 sample_until(stack, begin + half / 2, samples, cycle)
                 held_before = stack.held().get(cycle.provider, 0)
-                log(f"  killing the instance with SIGKILL ({held_before} {cycle.provider} tasks held)")
+                # Aim the crash at a delivery in flight, so recovery of an uncertain delivery is exercised.
+                running, waited = 0, time.monotonic() + 15
+                while time.monotonic() < waited and not running:
+                    running = stack.query("SELECT count(*) FROM tasks WHERE status = 'RUNNING'")[0][0]
+                    if not running:
+                        time.sleep(0.05)
+                log(f"  killing the instance with SIGKILL ({held_before} {cycle.provider} tasks held, {running} mid-delivery)")
                 stack.kill_instance()
+                stack.killed_mid_delivery += running
                 time.sleep(3)
                 stack.start_instance()
                 log(f"  instance restarted ({stack.restarts} so far)")
@@ -299,6 +307,7 @@ def run(args):
                      "restarts_planned": args.restarts},
         "elapsed_s": round(time.monotonic() - started),
         "restarts": stack.restarts,
+        "running_at_kill": stack.killed_mid_delivery,
         "totals": totals,
         "cycles": [c.__dict__ | {"broken_at": round(c.broken_at), "reverted_at": round(c.reverted_at)} for c in cycles],
         "checks": [{"check": name, "ok": ok, "detail": detail} for name, ok, detail in checks],
@@ -383,7 +392,8 @@ def verify(stack):
 
 def markdown(report):
     lines = [f"# Soak test: {'PASSED' if report['passed'] else 'FAILED'}", "",
-             f"- Settings: {report['settings']}", f"- Elapsed: {report['elapsed_s']} s, restarts: {report['restarts']}",
+             f"- Settings: {report['settings']}", f"- Elapsed: {report['elapsed_s']} s, restarts: {report['restarts']}, "
+             f"tasks mid-delivery when killed: {report.get('running_at_kill', 0)}",
              f"- Totals: {json.dumps(report['totals'], default=str)}", "", "| Check | Result | Detail |", "| --- | --- | --- |"]
     lines += [f"| {c['check']} | {'ok' if c['ok'] else 'FAILED'} | {c['detail']} |" for c in report["checks"]]
     lines += ["", "| Cycle | Service | Change | Restart during | Peak held | Released after revert (s) | Errors |",
