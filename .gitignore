@@ -15,3 +15,6 @@ next-env.d.ts
 secrets/
 certs/
 logs/
+frontend/.next-*/
+frontend/test-results/
+frontend/playwright-report/

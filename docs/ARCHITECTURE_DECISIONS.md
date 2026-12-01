@@ -162,3 +162,16 @@ The user explicitly approved these four decisions in the project conversation.
 - Text files (.txt, .csv, .json, .md, .eml, logs, source code; up to 200,000 characters) can be dropped in: the browser reads them and sends only the text for that request. The session history records that a file was used and its extension, never its name. PDF and Word would need new libraries and are not supported.
 - Phase 2, not yet approved: run the same engine in the delivery path, between reading a document and delivering it, with a per-workflow policy, and record what was removed (categories and counts, never values) in the receipt. That changes a security boundary and needs its own decision.
 
+
+## End-to-end dashboard tests with Playwright · Proposed, awaiting approval
+
+- Backlog D4. Adds `@playwright/test` (pinned, 1.60.0) as a **dev dependency only** of `frontend/`; nothing in the shipped dashboard or the backend imports it. `npm --prefix frontend run e2e` runs the suite.
+- The suite starts its own stack and never the live one: a Privora instance for a workspace named `e2e` (port 3131) with its own PostgreSQL database and role `privora_e2e` (dropped and recreated each run through `E2E_PG_ADMIN_URL`, then dropped again), the Policy Sandbox site with its own certificate, SQLite file and random passcode (3132), the Northstar workload, and a production build of the dashboard in `frontend/.next-e2e` (3130). It writes nothing to `.env.*` or `secrets/`; the registry is a copy of `workspaces/sandbox.toml` with the workspace ID and policy-site port changed, in a temporary folder.
+- `next.config.ts` reads `PRIVORA_NEXT_DIST_DIR` (only values like `.next-e2e`) so the suite's build never overwrites the normal one. Unset, nothing changes.
+- `.github/workflows/e2e.yml` runs only on `workflow_dispatch` until this is approved; after approval add `pull_request`. Screenshots, traces and the stack's logs are uploaded when it fails.
+- Undo: remove the dev dependency, `frontend/e2e/`, `frontend/playwright.config.ts`, the workflow and the `distDir` line.
+
+## Monitor health read endpoint · Proposed, awaiting approval
+
+- Backlog O2. `GET /api/monitor` (admin session, read-only, additive) reports per watched terms page: last successful read, last attempt, fetch status, a state (`OK`, `PENDING`, `FAILING`, `EXPIRED`, `UNREADABLE`, `LATE`) and the seconds of grace left, computed on the server from `check_seconds` and `stale_seconds`. It changes no decision and no stored data; the engine's own freshness check (`tasks.fresh`) is unchanged. `LATE` means no read attempt for three check intervals plus 30 s, which suggests the monitor itself stopped.
+- The dashboard shows a Monitor health page and a banner on the overview while any watched page is failing, late or past its grace period.
