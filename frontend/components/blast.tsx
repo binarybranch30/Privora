@@ -138,7 +138,7 @@ function BlastMap({ name, entries, held }: { name: string; entries: Entry[]; hel
   const agentAt = new Map(agents.map((agent, index) => [agent, { x: (W / (agents.length + 1)) * (index + 1), y: H - 22 }]));
   const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-  return <figure className="blast-map m-0">
+  return <figure className="blast-map mx-auto my-0 max-w-[760px]">
     <svg viewBox={`0 0 ${W} ${H}`} role="img" className="block h-auto w-full overflow-visible"
       aria-label={`${name} at the centre; ${sent.length} documents reached it, ${stopped.length} were held, sent by ${agents.length} agents`}>
       {[60, 105, 150].map((r, i) => <ellipse key={r} className={`blast-ring ring-${i}`} cx={cx} cy={cy} rx={r * 1.45} ry={r} />)}
