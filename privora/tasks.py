@@ -154,6 +154,8 @@ class TaskQueue:
         self.read_github = read_github
         self.last_provider = None
         self.wake = asyncio.Event()
+        self.alerts = None              # optional HoldAlerts, told about policy changes that hold work
+        self.held_changes = set()
 
     # ----------------------------------------------------------- submission
     def submit(self, actor_id, workflow_id, resource_id, client_task_id, session_id=None):
@@ -202,6 +204,8 @@ class TaskQueue:
         if ctx:
             task.policy_version, task.rule_version = ctx["policy_version"], ctx["rule_version"]
             task.policy_change_id = ctx["change_id"]
+        if status == "WAITING_POLICY" and task.policy_change_id is not None:
+            self.held_changes.add(task.policy_change_id)
         db.add(TaskEvent(task_id=task.id, status=event or status, decision=task.decision, reason=task.reason,
                          policy_change_id=task.policy_change_id, policy_version=task.policy_version,
                          rule_version=task.rule_version, trace=trace))
@@ -216,7 +220,24 @@ class TaskQueue:
         return db.scalar(select(Task).where(Task.status == "QUEUED", Task.provider_id == provider)
                          .order_by(Task.created_at).limit(1).with_for_update())
 
+    def announce_holds(self):
+        """Tell the alerts hook about policy changes that held work. Never affects the tasks themselves."""
+        changes, self.held_changes = self.held_changes, set()
+        if not changes or self.alerts is None:
+            return
+        try:
+            with self.db_factory() as db:
+                self.alerts.notify(db, changes)
+        except Exception as error:  # noqa: BLE001 - alerting must not break the worker
+            LOG.warning("Hold alert check failed (%s)", type(error).__name__)
+
     async def process_next(self):
+        try:
+            return await self._process_next()
+        finally:
+            self.announce_holds()
+
+    async def _process_next(self):
         async with self.lock:
             with self.db_factory.begin() as db:
                 task = self._next_queued(db)
@@ -301,6 +322,12 @@ class TaskQueue:
 
     def reconcile_waiting(self):
         """Re-evaluate held tasks. Resume the ones that are now authorized; expire old ones."""
+        try:
+            return self._reconcile_waiting()
+        finally:
+            self.announce_holds()
+
+    def _reconcile_waiting(self):
         resumed = 0
         with self.db_factory.begin() as db:
             cache = {}

@@ -35,6 +35,7 @@ The same code runs once per workspace (`production`, `sandbox`). Each instance h
 
 ## Dashboard and tools
 
+- `privora/alerts.py` (optional, `LIVE_ALERT_WEBHOOK`) POSTs one message the first time a policy change holds work. It runs after the queue's transactions, fire-and-forget, so it can't change a decision.
 - `privora/app.py` serves the dashboard API (admin cookie per workspace; mutations also need `X-Privora-Live: 1`) and the MCP endpoint at `/mcp/` (bearer token per actor).
 - `frontend/` is the Next.js dashboard. It proxies `/api/ws/<workspace>/*` to each instance. The gateway animation is driven by persisted task events (`/api/events`), not timers.
 - `policy_site/` is the independent Policy Sandbox website whose terms judges edit.

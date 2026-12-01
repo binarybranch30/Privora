@@ -76,14 +76,14 @@ def harness(tmp_path):
             raise policies[name]
         return target, policies[name]
 
-    def build(auto_authorize=True, environment="sandbox", settings_overrides=None, registry_edit=None):
+    def build(auto_authorize=True, environment="sandbox", settings_overrides=None, registry_edit=None, alert_transport=None):
         settings = LiveSettings(url, ADMIN, MCP, frozenset({"policy.example"}), workspace="sandbox", actor_tokens=TOKENS,
                                 **(settings_overrides or {}))
         registry = registry_for(tmp_path, auto_authorize=auto_authorize)
         registry.workspace.environment = environment
         if registry_edit:
             registry_edit(registry)
-        app = create_app(settings, registry, fetch=fetch, schedule=False)
+        app = create_app(settings, registry, fetch=fetch, schedule=False, alert_transport=alert_transport)
         return app
 
     return build, policies, sessions(url)
@@ -663,3 +663,80 @@ def test_anthropic_settings_come_from_the_workspace_env_file(monkeypatch, tmp_pa
     config.write_text(base + "ANTHROPIC_MODEL=not a model\n")
     with pytest.raises(ValueError, match="ANTHROPIC_MODEL"):
         LiveSettings.load()
+
+
+async def test_a_policy_change_that_holds_work_is_announced_once(harness):
+    import json
+
+    build, policies, db_factory = harness
+    posts = []
+
+    def webhook(request):
+        posts.append(json.loads(request.content))
+        return httpx.Response(200)
+
+    app = build(settings_overrides={"alert_webhook": "https://hooks.example/privora", "dashboard_url": "https://privora.example"},
+                alert_transport=httpx.MockTransport(webhook))
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        queue.submit("ana", "ana-review", "secret-code", "before")
+        await drain(queue)
+        await app.state.alerts.drain()
+        assert posts == []                                  # nothing held, nothing sent
+
+        policies["coder"] = TRAINING
+        change_id = (await refresh("coder"))["change_id"]
+        queue.submit("ana", "ana-review", "secret-code", "c1")
+        queue.submit("ana", "ana-public", "public-note", "p1")
+        await drain(queue)
+        await app.state.alerts.drain()
+        assert len(posts) == 1
+        message = posts[0]
+        assert message["provider"] == {"id": "coder", "name": "Coder"} and message["held_tasks"] == 1
+        assert message["change"]["id"] == change_id and message["change"]["previous_version"] == 1
+        assert [item["topic"] for item in message["change"]["what_changed"]] == ["AI training"]
+        assert message["link"] == f"https://privora.example/#/sandbox/changes/{change_id}"
+        assert "holding 1 confidential task for Coder" in message["text"]
+
+        queue.submit("ana", "ana-review", "secret-code", "c2")   # more work held by the same change: no second message
+        await drain(queue)
+        queue.reconcile_waiting()
+        await app.state.alerts.drain()
+        assert len(posts) == 1
+
+
+async def test_a_failing_webhook_never_affects_decisions(harness):
+    build, policies, db_factory = harness
+    attempts = []
+
+    def broken(request):
+        attempts.append(request)
+        raise httpx.ConnectError("unreachable", request=request)
+
+    app = build(settings_overrides={"alert_webhook": "https://hooks.example/down"}, alert_transport=httpx.MockTransport(broken))
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        policies["coder"] = TRAINING
+        await refresh("coder")
+        queue.submit("ana", "ana-review", "secret-code", "c1")
+        queue.submit("ana", "ana-public", "public-note", "p1")
+        await drain(queue)
+        await app.state.alerts.drain()
+        assert len(attempts) == 1
+        assert statuses(db_factory)["c1"] == ("WAITING_POLICY", "TRAINING_ALLOWED")
+        assert statuses(db_factory)["p1"][0] == "DELIVERED"
+        policies["coder"] = SAFE
+        await refresh("coder")
+        await drain(queue)
+        assert statuses(db_factory)["c1"][0] == "DELIVERED"
+
+
+def test_alert_webhook_must_be_https():
+    from privora.alerts import check_webhook_url
+
+    check_webhook_url("https://hooks.example/x")
+    check_webhook_url("http://127.0.0.1:9000/hook")
+    with pytest.raises(ValueError):
+        check_webhook_url("http://hooks.example/x")

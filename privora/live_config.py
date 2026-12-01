@@ -6,6 +6,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 from sqlalchemy.engine import make_url
 
+from .alerts import check_webhook_url
 from .anthropic_receiver import DEFAULT_MODEL, MODEL_ID
 
 
@@ -26,6 +27,9 @@ class LiveSettings:
     # Optional: send allowed work for providers with receiver = "anthropic" to the Anthropic API.
     anthropic_api_key: str = field(default="", repr=False)
     anthropic_model: str = DEFAULT_MODEL
+    # Optional: POST a short message here when a policy change makes work wait (the URL may hold a secret).
+    alert_webhook: str = field(default="", repr=False)
+    dashboard_url: str = "http://127.0.0.1:3000"
 
     @classmethod
     def load(cls):
@@ -47,6 +51,8 @@ class LiveSettings:
             actor_tokens=load_actor_tokens(tokens_file, base=path.parent) if tokens_file else {},
             anthropic_api_key=(values.get("ANTHROPIC_API_KEY") or "").strip(),
             anthropic_model=(values.get("ANTHROPIC_MODEL") or "").strip() or DEFAULT_MODEL,
+            alert_webhook=(values.get("LIVE_ALERT_WEBHOOK") or "").strip(),
+            dashboard_url=(values.get("LIVE_DASHBOARD_URL") or "").strip() or "http://127.0.0.1:3000",
         )
         settings.validate()
         return settings
@@ -62,6 +68,8 @@ class LiveSettings:
             raise ValueError("Configure distinct admin and MCP secrets of at least 24 characters")
         if not MODEL_ID.fullmatch(self.anthropic_model):
             raise ValueError("ANTHROPIC_MODEL must be a model ID such as claude-sonnet-5-5")
+        if self.alert_webhook:
+            check_webhook_url(self.alert_webhook)
         weak = [actor for actor, token in self.actor_tokens.items() if len(token) < 24 or token in (self.admin_secret, self.mcp_secret)]
         if weak:
             raise ValueError(f"Actor tokens must be unique and at least 24 characters: {sorted(weak)}")

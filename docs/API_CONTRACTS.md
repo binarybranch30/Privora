@@ -49,3 +49,18 @@ Sign in with `POST /api/session {"secret": ...}` and header `X-Privora-Live: 1`;
 | `POST /api/workload/session`, `DELETE /api/workload/session` | Sandbox only: start or pause the employees' workload. Enforcement is always on. |
 
 Errors are JSON `{"detail": "..."}` written for people: `401` sign in, `403` not allowed here, `404` not found, `409` conflict (for example already watching, or a review of an outdated version), `422` invalid input, `429` limit reached.
+
+## Outgoing alert (optional)
+
+With `LIVE_ALERT_WEBHOOK=https://...` in the workspace env file (`http://` is accepted only for this machine), Privora POSTs one JSON message the first time a policy change holds work: a new version of a provider's terms that is not approved (a first reading, an outage or a withdrawn approval is not announced). `LIVE_DASHBOARD_URL` (default `http://127.0.0.1:3000`) builds the link. The request has a 5-second timeout and is not retried; its failure is logged and never affects a decision. After a restart, changes that were already holding work are not announced again.
+
+```json
+{"event": "work_held", "workspace": "sandbox", "provider": {"id": "codepilot", "name": "CodePilot"},
+ "change": {"id": 42, "version": 5, "previous_version": 4, "relevance": "RELEVANT", "reason": "POLICY_CONFLICTS_WITH_RULE",
+            "what_changed": [{"topic": "AI training", "before": "...", "after": "..."}]},
+ "held_tasks": 1, "link": "http://127.0.0.1:3000/#/sandbox/changes/42",
+ "text": "Privora is holding 1 confidential task for CodePilot. AI training: ... → .... Review: http://127.0.0.1:3000/#/sandbox/changes/42"}
+```
+
+`text` makes the message readable as-is in chat tools that accept a `text` field (for example Slack incoming webhooks).
+

@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field, SecretStr, StringConstraints
 from sqlalchemy import func, select
 from starlette.responses import JSONResponse
 
+from .alerts import HoldAlerts
 from .claims import DIMENSIONS, LABELS, describe
 from .db import Change, Receipt, Rule, Service, Version, now, sessions
 from .engine import requirement_steps
@@ -120,13 +121,19 @@ def state_json(state):
             "quotes": list(state.quotes), "ambiguous": list(state.ambiguous)}
 
 
-def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=github_text, schedule=True, discover=discover_terms):
+def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=github_text, schedule=True, discover=discover_terms,
+               alert_transport=None):
     db_factory = sessions(settings.database_url)
     lock = asyncio.Lock()
     browser_sessions = {}
     background = []
     registered = registry.monitored()
     queue = TaskQueue(registry, settings, db_factory, lock, read_github=read_github)
+    alerts = None
+    if getattr(settings, "alert_webhook", ""):
+        alerts = HoldAlerts(settings.alert_webhook, workspace=registry.workspace.id,
+                            dashboard_url=settings.dashboard_url, transport=alert_transport)
+        queue.alerts = alerts
     cookie_path = f"/api/ws/{registry.workspace.id}"
 
     def url_check(url, fixture):
@@ -277,6 +284,9 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         with db_factory.begin() as db:
             sync_registry(db, registry, actor_tokens=settings.actor_tokens, url_check=url_check)
         queue.recover()
+        if alerts:
+            with db_factory() as db:
+                alerts.prime(db)
         async with mcp.session_manager.run():
             tasks = []
             if schedule:
@@ -292,11 +302,14 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                     with suppress(asyncio.CancelledError):
                         await task
                 await queue.pool.close()
+                if alerts:
+                    with suppress(Exception):
+                        await asyncio.wait_for(alerts.drain(), timeout=6)
                 db_factory.kw["bind"].dispose()
 
     app = FastAPI(title=f"Privora · {registry.workspace.name}", lifespan=lifespan)
     app.mount("/mcp", mcp_app)
-    app.state.queue, app.state.refresh, app.state.db_factory = queue, refresh, db_factory
+    app.state.queue, app.state.refresh, app.state.db_factory, app.state.alerts = queue, refresh, db_factory, alerts
 
     @app.middleware("http")
     async def authenticate_mcp(request, call_next):
