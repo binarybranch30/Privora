@@ -1,0 +1,152 @@
+{
+  "name": "Privora · vendor-notice inbox (Gmail to Privora)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "subject:(privacy OR terms OR \"data processing\" OR DPA OR subprocessor)",
+          "includeSpamTrash": false
+        },
+        "options": {}
+      },
+      "id": "40f085c8-44e0-51bd-ad4e-6f84bd823c81",
+      "name": "Privacy notice emails",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "",
+          "name": "Gmail"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b78eab9c-0eb0-5d70-9917-fbc7aae5e2cc",
+              "name": "privoraUrl",
+              "value": "http://127.0.0.1:8002",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "710b2a80-06a1-55fe-bd4f-4ef3a61a7b6a",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Shape a Gmail message as a Privora notice. Privora decides nothing from it: it re-reads the provider's\n// configured terms and previews linked terms on the provider's own domain only.\nreturn $input.all().map(item => {\n  const m = item.json;\n  const from = (m.from && m.from.value && m.from.value[0] && m.from.value[0].address) || (m.from && m.from.text) || m.from || '';\n  return { json: { notice: {\n    sender: String(from).slice(0, 320),\n    subject: String(m.subject || '').slice(0, 300),\n    body: String(m.text || m.textPlain || m.snippet || '').slice(0, 100000),\n    html: String(m.html || m.textHtml || '').slice(0, 300000),\n    received_at: m.date ? new Date(m.date).toISOString() : null,\n    message_id: String(m.messageId || m.headers?.['message-id'] || m.id || '').slice(0, 200) || null,\n  } } };\n});\n"
+      },
+      "id": "8994fbcb-629e-5efa-8a1f-bf5aa75ef060",
+      "name": "Shape notice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.privoraUrl }}/api/notices",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.notice) }}",
+        "options": {}
+      },
+      "id": "f42f134a-1698-5c5d-9a86-24552558e81d",
+      "name": "Send to Privora",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Privora notice token"
+        }
+      },
+      "notes": "Token scope: refresh. Privora answers with what it matched, the effective date and the preview outcome."
+    }
+  ],
+  "connections": {
+    "Privacy notice emails": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Shape notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape notice": {
+      "main": [
+        [
+          {
+            "node": "Send to Privora",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "privora": "integrations/n8n/06-vendor-notice-inbox.md"
+  },
+  "tags": [
+    {
+      "name": "privora"
+    },
+    {
+      "name": "notices"
+    }
+  ]
+}
