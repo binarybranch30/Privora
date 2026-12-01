@@ -249,7 +249,19 @@ top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 tool="$top/tools/whackiest/whackiest.py"
 [ -f "$tool" ] || tool="{fallback}"
 [ -f "$tool" ] || exit 0
-py="$(command -v python3 || command -v python)" || exit 0
+# The interpreter that installed the hook first; then a real python3/python (on Windows the
+# WindowsApps entries are Microsoft Store stubs that run nothing); then the Windows py launcher.
+py="{python}"
+[ -x "$py" ] || py=""
+if [ -z "$py" ]; then
+  for candidate in python3 python; do
+    found="$(command -v "$candidate" 2>/dev/null)" || continue
+    case "$found" in *WindowsApps*) continue ;; esac
+    py="$found"; break
+  done
+fi
+if [ -z "$py" ] && command -v py >/dev/null 2>&1; then exec py -3 "$tool" hook {name} "$@"; fi
+[ -n "$py" ] || exit 0
 exec "$py" "$tool" hook {name} "$@"
 """
 
@@ -279,11 +291,15 @@ def cmd_install(args) -> int:
         path = os.path.join(hooks_dir, name)
         if os.path.exists(path):
             with open(path, encoding="utf-8", errors="replace") as handle:
-                if "wHACKiest" not in handle.read():
-                    os.replace(path, path + ".pre-whackiest")
-                    say(f"Kept your existing {name} hook; it still runs first ({name}.pre-whackiest)")
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(HOOK_SCRIPT.format(name=name, fallback=fallback))
+                ours = "wHACKiest" in handle.read()
+            # Renamed only after the file is closed: Windows refuses to move a file that is still open.
+            if not ours:
+                os.replace(path, path + ".pre-whackiest")
+                say(f"Kept your existing {name} hook; it still runs first ({name}.pre-whackiest)")
+        # Shell scripts want forward slashes, also on Windows.
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(HOOK_SCRIPT.format(name=name, fallback=fallback.replace("\\", "/"),
+                                            python=sys.executable.replace("\\", "/")))
         os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     say(f"Installed pre-commit, prepare-commit-msg and commit-msg hooks in {os.path.relpath(hooks_dir, top)}")
     say("Claude suggestions: " + ("on" if ai.enabled() else "off (set ANTHROPIC_API_KEY and pip install anthropic to turn on)"))
