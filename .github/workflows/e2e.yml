@@ -28,8 +28,10 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
-      - run: npx playwright install --with-deps chromium
+      # The runner image already has Chrome's system libraries; --with-deps ran apt-get, which hung on the mirror.
+      - run: npx playwright install chromium
         working-directory: frontend
+        timeout-minutes: 10
       - run: npm run e2e
         working-directory: frontend
         env:
