@@ -17,6 +17,10 @@
 #   PRIVORA_DASHBOARD_PORT=3000 PRIVORA_SANDBOX_PORT=8002 PRIVORA_PRODUCTION_PORT=8001 PRIVORA_POLICY_SITE_PORT=8450
 # Use the same variables with ./stop.sh.
 #
+# Demo fallback when the public Policy Sandbox site is unreachable: PRIVORA_POLICY_SITE_LAN=1 also serves the local
+# site on this machine's network addresses (for example a phone hotspot), so judges can edit from their phones.
+# Privora itself still reads it over 127.0.0.1. Off by default; see docs/DEMO_RUNBOOK.md.
+#
 # Every step is idempotent: re-running after a `git pull` installs new dependencies and applies new migrations.
 # Logs are written to logs/<component>.log. Windows uses start.cmd, which does the same.
 
@@ -246,9 +250,20 @@ wait_for() {  # name pid port seconds
   exit 1
 }
 
+SITE_HOST=127.0.0.1
+LAN_URLS=""
+if [ "${PRIVORA_POLICY_SITE_LAN:-0}" = 1 ]; then
+  SITE_HOST=0.0.0.0
+  if command -v ifconfig >/dev/null 2>&1; then
+    LAN_URLS="$(ifconfig 2>/dev/null | awk '/inet / && $2 != "127.0.0.1" {print $2}' | sed "s#.*#https://&:$SITE_PORT#")"
+  elif command -v hostname >/dev/null 2>&1; then
+    LAN_URLS="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9.]+$' | sed "s#.*#https://&:$SITE_PORT#")"
+  fi
+fi
+
 step "Starting Privora"
 nohup env POLICY_SITE_PASSCODE="$(setting "$PASSCODE_FILE" POLICY_SITE_PASSCODE)" POLICY_SITE_DB="$ROOT/secrets/policy-site.db" \
-  "$PY" -m uvicorn policy_site.app:app --host 127.0.0.1 --port "$SITE_PORT" --ssl-certfile certs/policy-site.crt --ssl-keyfile certs/policy-site.key \
+  "$PY" -m uvicorn policy_site.app:app --host "$SITE_HOST" --port "$SITE_PORT" --ssl-certfile certs/policy-site.crt --ssl-keyfile certs/policy-site.key \
   > "$LOGS/policy-site.log" 2>&1 &
 site=$!; echo "$site" >> "$PIDS"
 wait_for policy-site "$site" "$SITE_PORT" 60
@@ -290,6 +305,13 @@ else
   echo "  Policy Sandbox   https://127.0.0.1:$SITE_PORT   passcode: $(setting "$PASSCODE_FILE" POLICY_SITE_PASSCODE)"
 fi
 echo "                   (your browser will warn about the local certificate; continue to the site)"
+if [ "$SITE_HOST" = 0.0.0.0 ]; then
+  echo "  On this network  (PRIVORA_POLICY_SITE_LAN=1: phones on the same Wi-Fi or hotspot can edit the local site)"
+  if [ -n "$LAN_URLS" ]; then printf '                   %s\n' $LAN_URLS; else echo "                   https://<this computer's address>:$SITE_PORT"; fi
+  if [ -n "$PUBLIC_SITE" ]; then
+    echo "                   Note: the Sandbox reads $PUBLIC_SITE, not this copy. Comment out POLICY_SITE_URL to switch."
+  fi
+fi
 echo "  Logs             logs/"
 echo "  Stop             ./stop.sh"
 TOKEN=""

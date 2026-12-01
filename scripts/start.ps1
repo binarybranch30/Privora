@@ -16,6 +16,10 @@ Ports (defaults shown) can be moved with environment variables, for example to r
     PRIVORA_DASHBOARD_PORT=3000 PRIVORA_SANDBOX_PORT=8002 PRIVORA_PRODUCTION_PORT=8001 PRIVORA_POLICY_SITE_PORT=8450
 Use the same variables with .\stop.cmd.
 
+Demo fallback when the public Policy Sandbox site is unreachable: $env:PRIVORA_POLICY_SITE_LAN = '1' also serves the
+local site on this computer's network addresses (for example a phone hotspot), so judges can edit from their phones.
+Privora itself still reads it over 127.0.0.1. Off by default; see docs\DEMO_RUNBOOK.md.
+
 Every step is idempotent: re-running after a `git pull` installs new dependencies and applies new migrations.
 Logs are written to logs\<component>.log.
 #>
@@ -219,8 +223,9 @@ function Wait-Component($name, $process, $port, $seconds) {
     exit 1
 }
 
+$siteHost = if ($env:PRIVORA_POLICY_SITE_LAN -eq '1') { '0.0.0.0' } else { '127.0.0.1' }
 Write-Step 'Starting Privora'
-$site = Start-Component 'policy-site' $python "-m uvicorn policy_site.app:app --host 127.0.0.1 --port $sitePort --ssl-certfile certs\policy-site.crt --ssl-keyfile certs\policy-site.key" @{
+$site = Start-Component 'policy-site' $python "-m uvicorn policy_site.app:app --host $siteHost --port $sitePort --ssl-certfile certs\policy-site.crt --ssl-keyfile certs\policy-site.key" @{
     POLICY_SITE_PASSCODE = (Read-Setting $passcodeFile 'POLICY_SITE_PASSCODE'); POLICY_SITE_DB = (Join-Path $root 'secrets\policy-site.db') }
 Wait-Component 'policy-site' $site $sitePort 60
 
@@ -258,6 +263,13 @@ if ($publicSite) {
     Write-Host "  Policy Sandbox   https://127.0.0.1:$sitePort   passcode: $(Read-Setting $passcodeFile 'POLICY_SITE_PASSCODE')"
 }
 Write-Host '                   (your browser will warn about the local certificate; continue to the site)'
+if ($siteHost -eq '0.0.0.0') {
+    Write-Host '  On this network  (PRIVORA_POLICY_SITE_LAN=1: phones on the same Wi-Fi or hotspot can edit the local site)'
+    Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -notlike '169.254.*' } |
+        ForEach-Object { Write-Host "                   https://$($_.IPAddress):$sitePort" }
+    if ($publicSite) { Write-Host "                   Note: the Sandbox reads $publicSite, not this copy. Comment out POLICY_SITE_URL to switch." }
+}
 Write-Host "  Logs             logs\"
 Write-Host "  Stop             .\stop.cmd"
 $agentToken = if (-not $SandboxOnly -and (Test-Path 'secrets\production-actors.env')) { Read-Setting 'secrets\production-actors.env' 'claude-code' }
