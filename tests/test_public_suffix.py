@@ -49,6 +49,7 @@ def test_registrable_domains_from_the_list(with_list, host, site):
 
 def test_new_suffixes_are_what_the_stopgap_missed(monkeypatch):
     assert "lovable.app" not in SHARED_SUFFIXES
+    monkeypatch.delenv("PRIVORA_PUBLIC_SUFFIX_LIST", raising=False)
     assert registrable_domain("acme.lovable.app") == "lovable.app"        # off: the stopgap merges every tenant
     monkeypatch.setenv("PRIVORA_PUBLIC_SUFFIX_LIST", "1")
     assert registrable_domain("acme.lovable.app") == "acme.lovable.app"
