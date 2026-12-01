@@ -28,7 +28,6 @@ async def signed_in(app):
         yield http, headers | {"Cookie": "privora_session=" + http.cookies.get("privora_session", path="/api/ws/sandbox")}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="EDGE-16: reviewer attestation carries forward to a version with different unclear wording")
 async def test_attestation_does_not_cover_new_unclear_wording(harness):
     build, policies, db_factory = harness
     policies["coder"] = UNCLEAR_A

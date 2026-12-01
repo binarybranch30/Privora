@@ -8,7 +8,9 @@ organisation's rules.
 """
 import hashlib
 import json
+import math
 import re
+import unicodedata
 from dataclasses import asdict, dataclass
 
 DIMENSIONS = ("training", "retention", "sharing", "human_review")
@@ -49,7 +51,9 @@ I = re.IGNORECASE
 # "without" is not a negation on its own ("without remuneration"); consent forms are read by OPT_IN.
 NEGATION = re.compile(r"\b(not|never|no|neither|nor|prohibit\w*|exclud\w*|refrain\w*)\b|n't\b"
                       r"|\b(?:restrict\w*|prevent\w*|bar|bars|barred)\b[^.;]{0,60}\bfrom\b", I)
-CLAUSE_SPLIT = re.compile(r";|\s+but\s+|,?\s+however,?\s+|,\s+(?:and|while|whereas)\s+(?=(?:we|our|your|customer|it|they|this|these|such|any|all)\b)", I)
+CLAUSE_SPLIT = re.compile(r";|\s+but\s+|,?\s+however,?\s+|,\s+(?:and|while|whereas)\s+(?=(?:we|our|your|customer|it|they|this|these|such|any|all)\b)"
+                          # "We do not sell customer content and we use it to train": a negation stays on its own verb.
+                          r"|\s+and\s+(?=(?:we|it|they|our)\b)", I)
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(\[0-9§])")
 SECTION_NUMBER = re.compile(r"^(?:§\s*)?\d+(?:\.\d+)*[.)]?\s+")
 
@@ -64,11 +68,11 @@ TRAINING_TOPIC = re.compile(
 )
 RETENTION_VERB = re.compile(r"\b(retain\w*|retention|stor(?:e|es|ed|ing)|keep|keeps|kept|delet\w*|purg\w*|eras\w*|destroy\w*|discard\w*)\b", I)
 RETENTION_TIME = re.compile(
-    r"\b(days?|weeks?|months?|years?|indefinite\w*|as long as|period|forever|permanent\w*|immediately|"
+    r"\b(days?|weeks?|months?|years?|hours?|decades?|yrs?|mos?|indefinite\w*|as long as|period|forever|permanent\w*|immediately|"
     r"after (?:processing|the request|completion|use|we process)|once processed|zero[- ]retention|no longer than)\b",
     I,
 )
-SHARING_VERB = re.compile(r"\b(shar(?:e|es|ed|ing)|disclos\w*|sell|sells|sold|selling|rent\w*|transfer\w*|provid(?:e|es|ed)|make available)\b", I)
+SHARING_VERB = re.compile(r"\b(shar(?:e|es|ed|ing)|disclos\w*|sell|sells|sold|selling|rent\w*|transfer\w*|provid(?:e|es|ed)|mak(?:e|es|ing)\b[^.;]{0,40}\bavailable)\b", I)
 SHARING_PARTY = re.compile(
     r"\b(third[- ]part(?:y|ies)|partners?|affiliat\w*|advertis\w*|vendors?|sub-?processors?|service providers?|"
     r"other (?:companies|organi[sz]ations|businesses)|data brokers?|marketers?|sponsors?)\b",
@@ -76,7 +80,9 @@ SHARING_PARTY = re.compile(
 )
 HUMAN_ACTOR = re.compile(
     r"\b(humans?|employees?|staff|personnel|contractors?|reviewers?|moderators?|annotators?|our team|"
-    r"team members|manual(?:ly)?)\b",
+    r"team members|manual(?:ly)?)\b"
+    # "Our trust and safety team", "the support team"; the customer's own team is excluded by CUSTOMER_SIDE.
+    r"|(?<!\w)(?!(?:your|their|customer|customers|user|users|client|clients|the customer's)\b)[a-z]+(?: and [a-z]+)? team\b",
     I,
 )
 # A claim must be about the customer's content or data, not products, people or services.
@@ -87,10 +93,48 @@ DATA_NOUN = re.compile(
 )
 # Sharing needs someone actually handing data over: "we share ...", or "... is shared".
 SHARING_ACT = re.compile(
-    r"\b(we|us|our company)\b[^.;]{0,50}\b(shar(?:e|es|ed|ing)|disclos\w*|provid(?:e|es)|transfer\w*|sell|sells|rent|make available|giv(?:e|es))\b"
+    r"\b(we|us|our company)\b[^.;]{0,50}\b(shar(?:e|es|ed|ing)|disclos\w*|provid(?:e|es)|transfer\w*|sell|sells|rent|mak(?:e|es)\b[^.;]{0,40}\bavailable|giv(?:e|es))\b"
     r"|\b(is|are|be|been|being|may be|will be)\s+(?:only\s+|never\s+|not\s+)?(shared|disclosed|provided|transferred|sold|rented|made available|given)\b",
     I,
 )
+# A party as the subject receiving the data: "Our partners may access your content", "Third parties may receive ...".
+PARTY_ACT = re.compile(
+    r"\b(?:partners?|affiliates?|third[- ]part(?:y|ies)|advertisers?|vendors?|service providers?|sub-?processors?|data brokers?|marketers?)\b"
+    r"[^.;]{0,30}\b(?:access(?:es)?|receiv(?:e|es)|obtain(?:s)?|view(?:s)?)\b",
+    I,
+)
+# Negations that don't actually rule anything out: "it is not true that we do not", "we never fail to",
+# "we cannot guarantee that ... will not", "nothing ... prevents us", "we make no commitment not to".
+HEDGED_NEGATION = re.compile(
+    r"\bnot true that\b|\bnever fail\w*\b|\b(?:can ?not|can't|do not|don't|cannot)\s+(?:guarantee|promise|ensure|warrant)\b"
+    r"|\bno (?:commitment|guarantee|promise|obligation|assurance)\b|\bnothing\b[^.;]{0,80}\bprevents?\b"
+    r"|\bnot (?:prevent|restrict|prohibit|stop)\w*\b",
+    I,
+)
+# Conditions that undo a training prohibition: "without first notifying you", "unless you are on a free plan",
+# "except to train", "we do not currently ...", "after 2026". Consent conditions are read as OPT_IN before this.
+UNDOING_CONDITION = re.compile(
+    r"\bunless\b|\bexcept\b|\bother than\b|\bcurrently\b|\bat (?:this|the moment|present)\b|\bfor now\b"
+    r"|\b(?:after|from|starting|beginning|until)\s+(?:\w+\s+)?(?:19|20)\d{2}\b"
+    r"|\bwithout\b(?!\s+(?:your\s+|the customer's\s+|customer's\s+|their\s+)?(?:prior\s+|express\s+|explicit\s+|written\s+)?"
+    r"(?:consent|permission|authori[sz]ation|instruction|agreement))",
+    I,
+)
+LATER_ALLOWANCE = re.compile(r"\bbut\b[^.;]{0,60}\b(?:may|might|could|reserve)\b", I)
+# A retention period with an open-ended extension: "30 days, or longer where required", "unless a longer period is needed",
+# "unless required for our legitimate business interests". A choice by the customer ("unless you ask us") doesn't extend it.
+OPEN_EXTENSION = re.compile(
+    r"\bor longer\b|\blonger (?:period|retention|time)\b|\bextended\b"
+    r"|\bunless\b(?![^.;]{0,30}\byou\b)[^.;]{0,80}\b(?:required|needed|necessary|neccessary|appropriate|legitimate)\b",
+    I,
+)
+# A period counted from when the account closes keeps content for as long as the account exists.
+ACCOUNT_ANCHOR = re.compile(
+    r"\baccount (?:closure|is closed|has been closed|deletion|is deleted|cancell?ation)\b|\bclos(?:e|es|ing|ure of) (?:your |the )?account\b"
+    r"|\blife(?:time)? of (?:your |the )?account\b|\bstop using\b|\b(?:delete|deletes|cancel|cancels) (?:your |the |their )?(?:account|subscription)\b",
+    I,
+)
+NOT_OPTED_OUT = re.compile(r"\bnot opted?[- ]?out\b|\bunless you (?:have )?opt(?:ed)?[- ]?out\b", I)
 # A refusal to use content for product development covers training too ("will not use Customer
 # Content to develop or improve the Services"). The positive form is too vague to read as training.
 SERVICE_IMPROVEMENT = re.compile(r"\bus(?:e|ed|es|ing)\b[^.;]{0,60}\bto (?:develop|improve|enhance|train)\b[^.;]{0,40}\b(?:services?|products?)\b", I)
@@ -162,11 +206,22 @@ NUMBER_WORDS = {
 TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 UNITS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9}
 DURATION = re.compile(
-    r"\b(\d{1,4}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?"
+    r"\b(\d{1,3}(?:,\d{3})+|\d{1,6}(?:\.\d+)?|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?"
     r"|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fourteen|fifteen|a hundred|a|an)"
-    r"\s*(?:\((\d{1,4})\)\s*)?[- ]?(day|week|month|year)s?\b",
+    r"\s*(?:\((\d{1,6})\)\s*)?[- ]?(hour|day|week|month|mo|year|yr|decade)s?\b",
     I,
 )
+SMALL_NUMBER = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+                "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+                "eighteen": 18, "nineteen": 19, "a": 1, "an": 1}
+NUMBER_WORD = r"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)"
+# "one hundred and twenty", "two thousand": rewritten to digits before durations are read.
+COMPOUND = re.compile(
+    rf"\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+(hundred|thousand)"
+    rf"(?:\s+(?:and\s+)?({NUMBER_WORD}(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?))?\b",
+    I,
+)
+LARGE_WORD = re.compile(r"\b(?:hundred|thousand|million)s?\b", I)
 
 
 def number_value(word):
@@ -177,7 +232,28 @@ def number_value(word):
     if parts and parts[0] in TENS:
         return TENS[parts[0]] + (UNITS.get(parts[1], 0) if len(parts) > 1 else 0)
     return NUMBER_WORDS.get(word)
-UNIT_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+UNIT_DAYS = {"hour": 1 / 24, "day": 1, "week": 7, "month": 30, "mo": 30, "year": 365, "yr": 365, "decade": 3650}
+
+
+def _small(word):
+    word = word.lower().replace("-", " ")
+    if word in SMALL_NUMBER:
+        return SMALL_NUMBER[word]
+    parts = word.split()
+    if parts and parts[0] in TENS:
+        return TENS[parts[0]] + (UNITS.get(parts[1], 0) if len(parts) > 1 else 0)
+    return None
+
+
+def _digits_for_compounds(text):
+    """'one hundred and twenty days' -> '120 days'. Returns (text, unreadable) where unreadable means a
+    hundred/thousand word was left that couldn't be turned into a number."""
+    def replace(match):
+        head, scale, tail = match.group(1), match.group(2).lower(), match.group(3)
+        value = _small(head) * (100 if scale == "hundred" else 1000) + (_small(tail) or 0 if tail else 0)
+        return str(value)
+    rewritten = COMPOUND.sub(replace, text)
+    return rewritten, bool(LARGE_WORD.search(rewritten))
 
 
 PLAIN = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-"})
@@ -220,7 +296,8 @@ def sentences(text):
     for line in _joined_lines(text):
         for sentence in SENTENCE_SPLIT.split(line):
             sentence = sentence.strip()
-            body = SECTION_NUMBER.sub("", sentence)
+            # Bullet markers ("- we use ...", "* ...", "• ...") are layout, not words.
+            body = re.sub(r"^[-*\u2022\u25cf\u25aa]\s+", "", SECTION_NUMBER.sub("", sentence))
             # Questions ("Does X train on my data?") ask; they don't commit.
             if body.rstrip().endswith("?"):
                 continue
@@ -233,7 +310,11 @@ def sentences(text):
             if len(body.split()) < 6 and not re.search(r"[.!?]$", body) and not statement:
                 continue
             words = body.rstrip(".").split()
-            if len(words) < 10 and sum(word[:1].isupper() for word in words) >= 0.6 * len(words):
+            # Title Case or ALL CAPS only marks a heading when there's no verb ("WE MAY USE YOUR CONTENT ..." is a claim).
+            has_verb = bool(VERB.search(plain_body.lower()) or SUBJECT_START.match(plain_body.lower())
+                            or re.search(r"\b(?:use|uses|used|share|shares|shared|sell|sells|retain|retains|keep|keeps|store|stores|train|trains)\b",
+                                         plain_body.lower()))
+            if len(words) < 10 and sum(word[:1].isupper() for word in words) >= 0.6 * len(words) and not has_verb:
                 continue
             plain = body.translate(PLAIN)
             unprefixed = re.sub(r"^note:\s*", "", plain, flags=re.IGNORECASE)
@@ -243,10 +324,10 @@ def sentences(text):
             if re.search(r"\b(?:as follows|the following|below|include|includes):$", body.rstrip()):
                 continue
             # A run of Title Case topics ("Policies and Procedures, Asset Management, ...") is a list, not a claim.
-            if len(words) >= 8 and sum(word[:1].isupper() for word in words) >= 0.5 * len(words):
+            if len(words) >= 8 and sum(word[:1].isupper() for word in words) >= 0.5 * len(words) and not has_verb:
                 continue
             # Link titles and list labels ("How your data is used to improve model performance").
-            if len(words) < 12 and not re.search(r"[.!?:;)]$", body) and not statement:
+            if len(words) < 12 and not re.search(r"[.!?:;)]$", body) and not statement and not (has_verb and SUBJECT_START.match(plain_body)):
                 continue
             yield sentence
 
@@ -268,9 +349,17 @@ def _training(clause, sentence):
     # Usage data, telemetry or de-identified data is not the customer's content.
     if NON_CONTENT.search(clause) and not CONTENT.search(clause.replace(NON_CONTENT.search(clause).group(0), "")):
         return None
+    # "only if you have not opted out" is an opt-out, whatever else it says about permission.
+    if NOT_OPTED_OUT.search(sentence):
+        return "OPT_OUT"
     # Consent conditions often sit in a neighbouring clause ("..., but you can opt out").
     if OPT_IN.search(sentence):
         return "OPT_IN"
+    # Negations that rule nothing out, or prohibitions with a condition that undoes them, can't be read with confidence.
+    if HEDGED_NEGATION.search(clause):
+        return "AMBIGUOUS"
+    if negated and (UNDOING_CONDITION.search(clause) or LATER_ALLOWANCE.search(sentence)):
+        return "AMBIGUOUS"
     # "When enabled, we will not train on your data": depends on a setting whose default isn't stated.
     if negated and re.search(r"^\W*(?:when|if|once) (?:it is |this is )?(?:enabled|turned on|toggled on|switched on)\b", clause, I):
         return "AMBIGUOUS"
@@ -297,14 +386,33 @@ def _retention(clause, sentence):
     # "aren't stored in the 30-day logs": the period describes the logs, and the content isn't in them.
     if NEGATION.search(clause) and re.search(r"\b\d{1,4}-day\b", clause) and not re.search(r"\bfor\b[^.;]{0,20}\b\d{1,4}", clause):
         return None
+    if HEDGED_NEGATION.search(clause):
+        return "AMBIGUOUS"
+    clause, unreadable = _digits_for_compounds(clause)
     days = []
     for amount, digits, unit in DURATION.findall(clause):
         # "thirty (30) days": trust the digits when both are written.
-        value = int(digits) if digits else number_value(amount)
+        if digits:
+            value = float(digits)
+        elif re.fullmatch(r"[\d,.]+", amount):
+            value = float(amount.replace(",", ""))
+        else:
+            value = number_value(amount)
         if value is not None:
-            days.append(value * UNIT_DAYS[unit.lower()])
+            days.append(math.ceil(value * UNIT_DAYS[unit.lower()]))
+    if unreadable and not days:
+        return "AMBIGUOUS"
+    # Counted from account closure, the period lasts as long as the account does.
+    if ACCOUNT_ANCHOR.search(clause):
+        return "INDEFINITE"
     if INDEFINITE.search(clause) and not (days and BOUNDED.search(clause)):
         return "INDEFINITE"
+    # "30 days, or longer where required": no real upper bound.
+    if days and OPEN_EXTENSION.search(clause):
+        return "AMBIGUOUS"
+    # A number followed by a unit the reader doesn't know ("3 fortnights", "30 business days") can't be read.
+    if not days and re.search(r"\b\d[\d,.]*\s+(?:[a-z]+\s+)?[a-z]+\b", clause, I) and re.search(r"\bfor\b|\bwithin\b|\bafter\b", clause, I):
+        return "AMBIGUOUS"
     # "At least 30 days" is a minimum with no upper bound.
     if days and re.search(r"\b(?:at least|a minimum of|minimum of|not less than|no less than)\b", clause, I):
         return "AMBIGUOUS"
@@ -316,22 +424,29 @@ def _retention(clause, sentence):
 
 
 def _sharing(clause, sentence):
-    if not (SHARING_VERB.search(clause) and SHARING_PARTY.search(clause) and SHARING_ACT.search(clause)
-            and DATA_NOUN.search(sentence)) or INBOUND.search(clause):
+    acts = (SHARING_VERB.search(clause) and SHARING_ACT.search(clause)) or PARTY_ACT.search(clause)
+    if not (acts and SHARING_PARTY.search(clause) and DATA_NOUN.search(sentence)) or INBOUND.search(clause):
         return None
-    if SALE_OPT_OUT.search(clause) or LEGAL_DISCLOSURE.search(clause):
+    exception = EXCEPTION.search(clause)
+    if LEGAL_DISCLOSURE.search(clause) or (SALE_OPT_OUT.search(clause) and not exception):
         return "NEUTRAL"
     negated = bool(NEGATION.search(clause))
+    if negated and HEDGED_NEGATION.search(clause):
+        return "AMBIGUOUS"
     if SALE.search(clause):
-        if negated:
-            # "We do not sell your data" rules out a sale but says nothing else about sharing.
+        if not negated:
+            return "SALE"
+        # "We do not sell your data" rules out a sale but says nothing else about sharing, unless it goes on to share.
+        if not exception and not re.search(r"\b(?:shar\w*|disclos\w*|provid\w*|transfer\w*)\b", clause, I):
             return "NEUTRAL"
-        return "SALE"
     if negated:
-        if EXCEPTION.search(clause) and NARROW_PARTY.search(clause):
-            return "SERVICE_PROVIDERS_ONLY"
-        if EXCEPTION.search(clause) and BROAD_PARTY.search(clause.split("except", 1)[-1]):
-            return "PARTNERS"
+        if exception:
+            # Whoever is named after "except" is who it is shared with; a broad party there wins.
+            tail = clause[exception.end():]
+            if BROAD_PARTY.search(tail):
+                return "PARTNERS"
+            if NARROW_PARTY.search(tail) or NARROW_PARTY.search(clause):
+                return "SERVICE_PROVIDERS_ONLY"
         return "NONE"
     broad = [match.group(0) for match in BROAD_PARTY.finditer(clause)]
     # "A sub-processor is a third party engaged by us": the third party is the service provider.
@@ -366,12 +481,21 @@ def _human_review(clause, _sentence):
                      r"|\b(?:customer|your|user|users'?|submitted|personal)\s+(?:\w+\s+)?(?:data|information)\b", clause, I):
         return None
     negated = bool(NEGATION.search(clause))
-    exception = bool(EXCEPTION.search(clause))
+    exception = EXCEPTION.search(clause)
+    if negated and HEDGED_NEGATION.search(clause):
+        return "AMBIGUOUS"
     if negated:
-        if exception and ABUSE_PURPOSE.search(clause):
-            return "ABUSE_ONLY"
-        if exception and IMPROVE_PURPOSE.search(clause):
-            return "PERMITTED"
+        if exception:
+            # The purposes after "except" are the ones people read content for; improvement among them means PERMITTED.
+            tail = clause[exception.end():]
+            if IMPROVE_PURPOSE.search(tail) or re.search(r"\bQA\b|quality assurance", tail):
+                return "PERMITTED"
+            if ABUSE_PURPOSE.search(tail):
+                return "ABUSE_ONLY"
+            if IMPROVE_PURPOSE.search(clause):
+                return "PERMITTED"
+            if ABUSE_PURPOSE.search(clause):
+                return "ABUSE_ONLY"
         return "NONE"
     if IMPROVE_PURPOSE.search(clause):
         return "PERMITTED"
@@ -383,9 +507,21 @@ def _human_review(clause, _sentence):
 READERS = {"training": _training, "retention": _retention, "sharing": _sharing, "human_review": _human_review}
 
 
+def _unreadable_script(line):
+    """A line that is mostly letters outside the Latin script (Hindi, Chinese, Arabic ...)."""
+    letters = [c for c in line if c.isalpha()]
+    foreign = [c for c in letters if not ("LATIN" in unicodedata.name(c, "") or ord(c) < 0x250)]
+    return len(foreign) >= 10 and len(foreign) >= 0.5 * len(letters)
+
+
 def extract_claims(text):
     """Return every claim found in the policy, each quoting its source sentence."""
     claims = []
+    # Wording in a script the reader can't read is never assumed harmless: it makes every topic unclear.
+    for line in text.splitlines():
+        line = line.strip()
+        if line and _unreadable_script(line):
+            claims.extend(Claim(dimension, None, line, "AMBIGUOUS") for dimension in DIMENSIONS)
     for sentence in sentences(text):
         found = {}
         plain_sentence = sentence.translate(PLAIN)
@@ -434,7 +570,10 @@ def summarize(claims):
 
 def claims_digest(states):
     """Fingerprint of what the policy means, independent of its wording."""
-    canonical = {name: [state.status, state.value] for name, state in sorted(states.items())}
+    # Which sentences are unclear is part of the meaning: an approval of one unclear sentence must not cover another.
+    # States without unclear wording keep exactly the fingerprint they had before.
+    canonical = {name: [state.status, state.value] + ([sorted(state.ambiguous)] if state.ambiguous else [])
+                 for name, state in sorted(states.items())}
     return hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
 
 
