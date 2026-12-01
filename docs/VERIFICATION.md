@@ -108,3 +108,11 @@ Branch `ui/command-centre` (`05fde4a`), merged into `fix/edge-cases` as `66fcac8
 - Ran the new UI with `next dev` on 127.0.0.1:3001 against the live Production (8001) and Sandbox (8002) instances, using the loopback session. Headless Chrome (Playwright, SwiftShader WebGL) captured all seven pages in both workspaces at 1440×900 and 390×844.
 - Found and fixed from those runs: the live feed and 3D pulses ignored `/api/events` (the response is `{events, cursor}`, not a list); core readouts were clipped at the canvas edge and overlapped the status text; tabs stretched full width; horizontal overflow at phone width. After the fixes a DOM probe found no element overflowing the viewport at 390 px on the pages it checked.
 - Not exercised in a browser from the new UI: approving, withdrawing, cancelling and editing the rule (same endpoints and payloads as before, covered by the backend tests). The final visual pass of the phone screenshots after the last fixes was stopped before it finished. In `next dev`, changing route while a 3D scene is mounted logs React's "synchronously unmount a root" warning (from drei's HTML labels); pages keep working.
+
+## Offline polish: MCP dry run and dashboard actions (1 December 2026)
+
+Branch `naitik/offline-polish`.
+
+- `pytest -q`: **238 passed** (two new: `test_agents_can_check_a_transfer_without_sending_it`, `test_mcp_tools_declare_what_they_do`). `npm --prefix frontend run lint` clean; `npm --prefix frontend run build` compiled.
+- Clicked through the dashboard in headless Chrome against the live Sandbox (fictional data): withdrew CodePilot's approval (it moved to review), started the simulated team for a minute, cancelled one held request from its drawer (status Cancelled), paused the team again and re-approved CodePilot with evidence (status `APPROVED`). Downloaded both audit exports through the dashboard (`attachment; filename="privora-sandbox-audit-2026-12-01.csv"` and `.json`). The rule editor's save was intercepted in the browser, so no rule version was created; the request it sent had every field `POST /api/rules` requires, with the toggled value.
+- `check_transfer` and the tool annotations are covered by the tests above; the running workspaces were started before this change and pick it up on their next restart.

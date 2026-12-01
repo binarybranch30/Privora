@@ -119,3 +119,10 @@ The user explicitly approved these four decisions in the project conversation.
 - New frontend dependencies, pinned: `three` 0.187.0, `@react-three/fiber` 9.8.2, `@react-three/drei` 10.7.9, `framer-motion` 12.43.0, `@types/three` 0.187.0 (dev). Frontend only; no backend, schema or security-boundary change.
 - Every figure comes from the existing workspace API. The 3D scenes animate only on events from `/api/events` (delivered, held, blocked), never on timers, so the delivery UI stays driven by persisted receipts. Policy explanations are the deterministic readings with their quoted sentences; no model generates text.
 - Features the backend lacks (OAuth connectors, named members, notification preferences, per-agent switches) are shown with a Demo tag and save nothing. Without WebGL the scenes fall back to flat views; reduced motion is respected.
+
+## Agents can dry-run a transfer · Approved 2026-12-01
+
+- Approved by the product owner after the online-round feedback on MCP design. New MCP tool `check_transfer(workflow_id, resource_id)`: the same registration checks as `submit_task`, then the worker's own `evaluate()` on the current terms, approvals and rule. Returns `WOULD_SEND`, `WOULD_WAIT` or `WOULD_BLOCK` with the trace, policy version and rule version. Read-only: no task, no event, no transfer. It is advisory; `submit_task` still decides when the task is processed.
+- Every MCP tool now has a title and annotations (`readOnlyHint`, `idempotentHint`, `openWorldHint`, and for `submit_task` `destructiveHint: false`). Refusals name the next step for the agent. No change to who may call what.
+- Considered and not approved for now: an agent-side `cancel_task`, a waiting `get_task_status`, and hiding `get_workload_session` in Production.
+- On branch `naitik/offline-polish` the dashboard is the earlier UI again (the command centre merge is reverted there), now with withdraw, rule editing, audit export and cancel. `master` still has the command centre; merging this branch into `master` would replace it.
