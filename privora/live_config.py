@@ -17,9 +17,6 @@ class LiveSettings:
     github_token: str = ""
     github_repo: str = ""
     github_policy_url: str = ""
-    chat_url: str = ""
-    chat_model: str = ""
-    chat_key: str = ""
     fixture_ca: str = ""
     workspace: str = "live"
     registry_path: str = ""
@@ -38,8 +35,7 @@ class LiveSettings:
             policy_hosts=frozenset(v.strip().lower() for v in (values.get("LIVE_POLICY_HOSTS") or "").split(",") if v.strip()),
             github_command=values.get("LIVE_GITHUB_COMMAND") or "", github_token=values.get("LIVE_GITHUB_TOKEN") or "",
             github_policy_url=values.get("LIVE_GITHUB_POLICY_URL") or "",
-            github_repo=values.get("LIVE_GITHUB_REPO") or "", chat_url=values.get("LIVE_LLM_URL") or "",
-            chat_model=values.get("LIVE_LLM_MODEL") or "", chat_key=values.get("LIVE_LLM_KEY") or "",
+            github_repo=values.get("LIVE_GITHUB_REPO") or "",
             fixture_ca=values.get("LIVE_POLICY_FIXTURE_CA") or "",
             workspace=values.get("LIVE_WORKSPACE") or "live",
             registry_path=values.get("LIVE_REGISTRY") or "",
@@ -57,8 +53,6 @@ class LiveSettings:
             raise ValueError(f"Workspace '{self.workspace}' requires its dedicated PostgreSQL database and role named {expected}")
         if min(len(self.admin_secret), len(self.mcp_secret)) < 24 or self.admin_secret == self.mcp_secret:
             raise ValueError("Configure distinct admin and MCP secrets of at least 24 characters")
-        if any((self.chat_url, self.chat_model, self.chat_key)) and not all((self.chat_url, self.chat_model, self.chat_key)):
-            raise ValueError("Complete the optional LLM configuration")
         weak = [actor for actor, token in self.actor_tokens.items() if len(token) < 24 or token in (self.admin_secret, self.mcp_secret)]
         if weak:
             raise ValueError(f"Actor tokens must be unique and at least 24 characters: {sorted(weak)}")

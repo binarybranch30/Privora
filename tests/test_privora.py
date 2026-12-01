@@ -50,3 +50,24 @@ async def test_malformed_extraction_records_failure_without_affecting_enforcemen
             "REVIEW_REQUIRED", None, "AI_TRAINING_CONFLICT",
         )
         assert db.query(Change).count() == 2
+
+
+def test_no_language_model_settings_or_extractor_remain(monkeypatch, tmp_path):
+    import dataclasses
+
+    from privora import monitor
+    from privora.live_config import LiveSettings
+
+    assert not hasattr(monitor, "ChatExtractor")
+    # What the pipeline still imports from the monitor module stays available.
+    for name in ("normalize", "changed_passages", "LIMIT", "USER_AGENT", "DRIFT", "SAFE", "observe", "MockExtractor"):
+        assert hasattr(monitor, name), name
+    assert not {f.name for f in dataclasses.fields(LiveSettings)} & {"chat_url", "chat_model", "chat_key"}
+
+    # Old LIVE_LLM_* lines in a settings file are ignored rather than validated or used.
+    config = tmp_path / "ws.env"
+    monkeypatch.setenv("PRIVORA_LIVE_CONFIG", str(config))
+    config.write_text("LIVE_ADMIN_SECRET=local-test-admin-secret-not-real\nLIVE_MCP_SECRET=local-test-mcp-secret-not-real-x\n"
+                      "LIVE_WORKSPACE=sandbox\nLIVE_DATABASE_URL=postgresql+psycopg://privora_sandbox:x@localhost/privora_sandbox\n"
+                      "LIVE_LLM_URL=https://llm.example/v1\n")
+    assert LiveSettings.load().workspace == "sandbox"

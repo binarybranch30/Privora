@@ -150,7 +150,7 @@ $env:PRIVORA_LIVE_CONFIG = ".env.production"; uv run python -m privora.live_setu
 
 - **Trust boundary.** Privora controls transfers that go through its gateway. Direct API calls, copy and paste, and other tools are outside it.
 - **Trusted metadata.** Agents cannot declare sensitivity; classification and bindings come only from the registry.
-- **Deterministic authorisation.** The decision is rule evaluation over extracted claims, with a stored trace. An optional language model may only ever propose stricter readings; it never grants access.
+- **Deterministic authorisation.** The decision is rule evaluation over extracted claims, with a stored trace. No language model reads the terms or takes part in a decision.
 - **Public terms are not your contract.** That's why Production requires a reviewer to approve each version. A reviewer's approval is an attestation and is shown as such in every trace.
 - **Data already sent can't be recalled.** Deliveries made under an earlier version are listed as review candidates.
 - **Local trust model.** This is a hackathon prototype. Receivers write receipts to the instance's own database, and the instances assume loopback with one worker each. It has not been hardened for production deployment.
