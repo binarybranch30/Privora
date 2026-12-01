@@ -23,6 +23,7 @@ TOOLS = ("status", "held_work", "last_change", "why_held", "blast_radius", "requ
 REFUSAL = ("I can only read Privora's status. I can't approve, cancel, withdraw or change anything. "
            "A reviewer signs in to the Privora dashboard and writes their evidence there.")
 PROBLEMS = {"FAIL", "AMBIGUOUS", "MISSING"}
+TOPICS = {"training", "retention", "sharing", "human_review"}
 RATE_PER_MINUTE = 120
 
 
@@ -148,13 +149,15 @@ class VoiceAgentTools:
             event = readmodel.latest_trace(db, task.id)
             rule = db.get(RuleVersion, (self.ctx.registry.rule.id, task.rule_version)) if task.rule_version else None
             steps = [step for step in (event.trace if event else []) if step.get("result") in PROBLEMS]
+            # A failed reading explains the hold; "version authorized" failing too is only its consequence.
+            steps = [step for step in steps if step.get("check") in TOPICS] or steps
             who, what, where = (clean(actor.display_name if actor else task.actor_id), clean(resource.title if resource else task.resource_id),
                                 clean(provider.name if provider else task.provider_id))
         state = "blocked" if task.status == "BLOCKED" else "held"
         say = f"{who}'s request to send {what} to {where} is {state}."
         for step in steps[:2]:
             quote = clean((step.get("quotes") or [""])[0], 300)
-            if step["check"] in {"training", "retention", "sharing", "human_review"}:
+            if step["check"] in TOPICS:
                 say += (f" {step['label']}: the rule" + (f", version {task.rule_version}," if task.rule_version else "")
                         + f" requires {step['expected']}; the terms" + (f", version {task.policy_version}," if task.policy_version else "")
                         + f" say {step['observed']}.") + (f' Their words: "{quote}"' if quote else "")

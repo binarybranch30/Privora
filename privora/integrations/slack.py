@@ -181,13 +181,13 @@ class SlackService:
         user_id = str(user.get("id") or "")
         if not SLACK_ID.fullmatch(user_id):
             raise ValueError("The click names no Slack user")
-        key = (user_id, str(action.get("action_ts") or payload.get("trigger_id") or ""), kind)
-        if key in self.seen:
-            return None
-        self.seen.append(key)
         with self.ctx.db_factory() as db:
             if db.get(Change, change_id) is None:
                 raise ValueError("Unknown policy change")
+        key = (user_id, str(action.get("action_ts") or payload.get("trigger_id") or ""), kind, change_id)
+        if key in self.seen:
+            return None
+        self.seen.append(key)
         entry = {"at": now().isoformat(), "workspace": self.settings.workspace, "change_id": change_id, "action": kind,
                  "slack_user_id": user_id, "slack_user": clean(user.get("username") or user.get("name") or "", 80),
                  "slack_team": clean((payload.get("team") or {}).get("id") or "", 20), "approved": False}
