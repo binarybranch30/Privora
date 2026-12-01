@@ -68,8 +68,6 @@ async def test_non_ascii_names_get_a_recognisable_id(tmp_path):
     assert first["id"] not in {"provider", "provider-2"} and second["id"] != "b-cher", (first["id"], second["id"])
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-26: a removed provider can still be reviewed and approved")
 async def test_a_removed_provider_cannot_be_approved(tmp_path):
     async with production(tmp_path) as (http, auth, add):
         added = (await add("https://acme.example/terms", "Acme")).json()

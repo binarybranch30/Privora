@@ -755,8 +755,11 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         async with lock:
             with db_factory.begin() as db:
                 service = locked_service(db, service_id)
+                if service is None or not service.enabled:
+                    # A removed provider is no longer watched, so it cannot be approved.
+                    raise HTTPException(404, "Service not found")
                 source = db.get(LiveSource, service_id)
-                if not service or service.current_version != body.version:
+                if service.current_version != body.version:
                     raise HTTPException(409, "Review must reference the current policy version")
                 if source and source.fetch_status != "OK":
                     raise HTTPException(409, "Refresh the policy successfully before reviewing it")
