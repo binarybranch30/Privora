@@ -72,7 +72,9 @@ export function MonitorBanner({ workspace, checkSeconds }: { workspace: string; 
         <TriangleAlert size={20} className="ico" aria-hidden="true" />
         <div style={{ display: "grid", gap: 2, minWidth: 0 }}>
           <strong>{problems.length === 1 ? `Privora can’t keep ${who}’s terms current` : `Privora can’t keep the terms of ${who} current`}</strong>
-          <span>{explain(first)}. {consequence(first, left)}</span>
+          <span>{explain(first)}. {problems.length === 1 ? consequence(first, left) : severe
+            ? "Confidential work to the services past their grace period waits until their terms are read again. Public work continues."
+            : left === null ? "" : `The last versions read keep deciding for ${duration(left)}; after that, confidential work to these services waits.`}</span>
         </div>
         <a className="btn" href={href(workspace, "monitor")}>Monitor health<ArrowRight size={14} aria-hidden="true" /></a>
       </div>;
