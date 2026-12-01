@@ -213,6 +213,54 @@ async def test_submission_rules_and_recovery(harness):
         assert statuses(db_factory)["same-id"] == ("INTERRUPTED", "DELIVERY_OUTCOME_UNKNOWN")
 
 
+async def test_agents_can_check_a_transfer_without_sending_it(harness):
+    build, _, db_factory = harness
+    app = build(auto_authorize=False)
+    async with app.router.lifespan_context(app), admin_client(app) as http:
+        await app.state.refresh("coder")
+
+        async def check(token, workflow, resource):
+            return await mcp_call(app, token, "check_transfer", {"workflow_id": workflow, "resource_id": resource})
+
+        held = (await check(TOKENS["ana"], "ana-review", "secret-code")).structuredContent
+        assert (held["decision"], held["outcome"], held["provider"]["id"]) == ("REVIEW_REQUIRED", "WOULD_WAIT", "coder")
+        assert held["resource"]["classification"] == "CONFIDENTIAL" and held["trace"] and held["policy_version"] == 1
+        assert (await check(TOKENS["ana"], "ana-public", "public-note")).structuredContent["outcome"] == "WOULD_SEND"
+        with db_factory() as db:
+            assert db.scalars(select(Task)).first() is None            # a dry run creates no task
+
+        evidence = {"version": 1, "evidence": "Enterprise agreement section 4 excludes our data from training."}
+        assert (await http.post("/api/services/coder/review", json=evidence)).status_code == 200
+        assert (await check(TOKENS["ana"], "ana-review", "secret-code")).structuredContent["outcome"] == "WOULD_SEND"
+
+        # The same registration checks as submit_task, with a next step for the agent.
+        other = await check(TOKENS["ben"], "ana-review", "secret-code")
+        assert other.isError and "list_my_workflows" in other.content[0].text
+        unregistered = await check(TOKENS["ana"], "ana-review", "public-note")
+        assert unregistered.isError and "resources each workflow accepts" in unregistered.content[0].text
+        reused = await mcp_call(app, TOKENS["ana"], "submit_task", {"workflow_id": "ana-review", "resource_id": "secret-code", "client_task_id": "k"})
+        assert not reused.isError
+        clash = await mcp_call(app, TOKENS["ana"], "submit_task", {"workflow_id": "ana-public", "resource_id": "public-note", "client_task_id": "k"})
+        assert clash.isError and "new client_task_id" in clash.content[0].text
+
+
+async def test_mcp_tools_declare_what_they_do(harness):
+    app = harness[0]()
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), headers={"Authorization": "Bearer " + TOKENS["ana"]}, timeout=30) as client:
+            async with streamable_http_client("http://127.0.0.1:8002/mcp/", http_client=client) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+    reading = {"list_my_workflows", "check_transfer", "get_task_status", "list_my_tasks", "get_workload_session"}
+    assert set(tools) == reading | {"submit_task"}
+    assert all(tool.title for tool in tools.values())
+    for name in reading:
+        assert tools[name].annotations.readOnlyHint is True and tools[name].annotations.openWorldHint is False, name
+    submit = tools["submit_task"].annotations
+    assert (submit.readOnlyHint, submit.destructiveHint, submit.idempotentHint, submit.openWorldHint) == (False, False, True, True)
+
+
 async def test_mcp_tools_identify_the_actor(harness):
     build, _, db_factory = harness
     app = build()

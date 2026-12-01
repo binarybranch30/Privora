@@ -173,6 +173,41 @@ class TaskQueue:
                     raise
                 return existing
 
+    def _registered(self, db, actor_id, workflow_id, resource_id):
+        """The workflow and resource, if this actor may submit that resource to that workflow."""
+        actor = db.get(Actor, actor_id)
+        workflow = db.get(Workflow, workflow_id)
+        if not actor or not actor.enabled:
+            raise TaskError("Unknown or disabled actor")
+        if not workflow or not workflow.enabled or workflow.actor_id != actor_id:
+            raise TaskError("Workflow not available to this actor")
+        if resource_id not in workflow.resource_ids or not db.get(LiveResource, resource_id):
+            raise TaskError("Resource is not registered for this workflow")
+        return workflow, db.get(LiveResource, resource_id)
+
+    def check(self, actor_id, workflow_id, resource_id):
+        """What the engine would decide for this request right now. Read-only: no task, event or transfer.
+
+        Uses the same evaluation as the worker, so the answer can only differ from the real decision
+        if the provider's terms, an approval or the rule change before the task is processed.
+        """
+        with self.db_factory() as db:
+            workflow, resource = self._registered(db, actor_id, workflow_id, resource_id)
+            decision, ctx = evaluate(db, self.registry, provider_id=workflow.provider_id, resource=resource)
+            provider = db.get(Service, workflow.provider_id)
+            return {
+                "workflow": workflow.id,
+                "resource": {"id": resource.id, "title": resource.title, "classification": resource.classification},
+                "provider": {"id": workflow.provider_id, "name": provider.name if provider else workflow.provider_id},
+                "decision": decision.decision,
+                "outcome": {"ALLOW": "WOULD_SEND", "REVIEW_REQUIRED": "WOULD_WAIT", "BLOCK": "WOULD_BLOCK"}[decision.decision],
+                "reason": decision.reason,
+                "policy_version": ctx["policy_version"], "rule_version": ctx["rule_version"],
+                "trace": decision.trace_dicts(),
+                "advisory": "Nothing was sent and no task was created. submit_task makes the real decision when "
+                            "the task is processed; the provider's terms, an approval or the rule can change in between.",
+            }
+
     def _existing(self, db, actor_id, workflow_id, resource_id, client_task_id):
         existing = db.scalar(select(Task).where(Task.actor_id == actor_id, Task.client_task_id == client_task_id))
         if existing is None:
@@ -186,15 +221,7 @@ class TaskQueue:
             existing = self._existing(db, actor_id, workflow_id, resource_id, client_task_id)
             if existing:
                 return existing
-            actor = db.get(Actor, actor_id)
-            workflow = db.get(Workflow, workflow_id)
-            if not actor or not actor.enabled:
-                raise TaskError("Unknown or disabled actor")
-            if not workflow or not workflow.enabled or workflow.actor_id != actor_id:
-                raise TaskError("Workflow not available to this actor")
-            if resource_id not in workflow.resource_ids or not db.get(LiveResource, resource_id):
-                raise TaskError("Resource is not registered for this workflow")
-            resource = db.get(LiveResource, resource_id)
+            workflow, resource = self._registered(db, actor_id, workflow_id, resource_id)
             created = now()
             task = Task(id=str(uuid4()), actor_id=actor_id, client_task_id=client_task_id, workflow_id=workflow_id,
                         resource_id=resource_id, provider_id=workflow.provider_id, classification=resource.classification,

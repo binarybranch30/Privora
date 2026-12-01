@@ -23,6 +23,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from mcp.server.fastmcp import Context, FastMCP
+from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field, SecretStr, StringConstraints, field_validator
 from sqlalchemy import func, select
 from starlette.responses import JSONResponse
@@ -51,6 +52,22 @@ MUTATION_HEADER = "x-privora-live"
 
 class Login(BaseModel):
     secret: SecretStr
+
+
+# What an agent should do next when a tool refuses. The engine's messages stay short; MCP callers get the hint.
+NEXT_STEP = {
+    "Workflow not available to this actor": "call list_my_workflows for the workflows you may use",
+    "Resource is not registered for this workflow": "list_my_workflows shows the resources each workflow accepts",
+    "This client task ID was already used for a different request":
+        "use a new client_task_id for a new request; reuse one only to retry the same request",
+    "Unknown or disabled actor": "this credential's actor is not enabled in this workspace",
+}
+
+
+def agent_error(error):
+    message = str(error)
+    hint = NEXT_STEP.get(message)
+    return ValueError(f"{message}: {hint}" if hint else message)
 
 
 class ReviewInput(BaseModel):
@@ -267,7 +284,11 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             raise ValueError("This tool needs an actor credential")
         return actor_id
 
-    @mcp.tool()
+    # Hints for MCP clients. Reading tools change nothing. submit_task can send a document to a provider
+    # outside this machine (open world) and is safe to retry with the same client_task_id (idempotent).
+    reading = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
+
+    @mcp.tool(title="List my workflows", annotations=reading)
     def list_my_workflows(ctx: Context) -> dict[str, Any]:
         """List the workflows and registered resources this actor may submit."""
         actor_id = caller(ctx)
@@ -280,15 +301,33 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                               "resources": [{"id": r.id, "title": r.title, "classification": r.classification} for r in resources if r]})
         return {"actor": actor_id, "workflows": items}
 
-    @mcp.tool()
+    @mcp.tool(title="Check a transfer (dry run)", annotations=reading)
+    def check_transfer(workflow_id: str, resource_id: str, ctx: Context) -> dict[str, Any]:
+        """Ask what Privora would decide right now for sending a resource through a workflow, and why.
+
+        Read-only: nothing is sent and no task is created. `outcome` is WOULD_SEND, WOULD_WAIT
+        (held until the provider's terms meet the rule or a reviewer approves them) or WOULD_BLOCK.
+        `trace` lists every check with what the rule requires, what the terms say and the quoted
+        sentences. The answer is advisory: submit_task decides when the task is processed.
+        """
+        actor_id = caller(ctx)
+        try:
+            return jsonable_encoder(queue.check(actor_id, workflow_id, resource_id))
+        except TaskError as error:
+            raise agent_error(error) from None
+
+    @mcp.tool(title="Submit a document", annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True))
     def submit_task(workflow_id: str, resource_id: str, client_task_id: str, ctx: Context) -> dict[str, Any]:
         """Submit a registered resource to a workflow. Returns the task and its current status.
 
         A task may wait (WAITING_POLICY) if the provider's current terms do not meet the
         organisation's rules. Poll get_task_status; waiting is never reported as delivered.
+        Retrying with the same client_task_id returns the same task instead of a second one.
         """
         if not 1 <= len(client_task_id) <= 80:
-            raise ValueError("client_task_id must be 1-80 characters")
+            raise ValueError("client_task_id must be 1-80 characters: use one unique ID per request, "
+                             "and reuse it only to retry that request")
         actor_id = caller(ctx)
         with db_factory() as db:
             session = active_session(db)
@@ -296,9 +335,9 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             return jsonable_encoder(queue.submit(actor_id, workflow_id, resource_id, client_task_id,
                                                  session_id=session.id if session else None))
         except TaskError as error:
-            raise ValueError(str(error)) from None
+            raise agent_error(error) from None
 
-    @mcp.tool()
+    @mcp.tool(title="Get a task's status", annotations=reading)
     def get_task_status(task_id: str, ctx: Context) -> dict[str, Any]:
         """Return a task's status, reason and, once delivered, the receiving service's result.
 
@@ -311,10 +350,10 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         with db_factory() as db:
             task = db.get(Task, task_id)
             if task is None or task.actor_id != actor_id:
-                raise ValueError("Task not found")
+                raise ValueError("Task not found: use an id returned by submit_task or list_my_tasks")
             return jsonable_encoder(task_view(db, task, registry))
 
-    @mcp.tool()
+    @mcp.tool(title="List my tasks", annotations=reading)
     def list_my_tasks(ctx: Context, limit: int = 20) -> dict[str, Any]:
         """List this actor's most recent tasks. Delivered tasks include `delivery.handled_by`: who actually processed the document."""
         actor_id = caller(ctx)
@@ -322,7 +361,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             rows = db.scalars(select(Task).where(Task.actor_id == actor_id).order_by(Task.created_at.desc()).limit(max(1, min(limit, 100))))
             return jsonable_encoder({"tasks": [task_view(db, row, registry, with_receipt=False) for row in rows]})
 
-    @mcp.tool()
+    @mcp.tool(title="Sandbox workload status", annotations=reading)
     def get_workload_session(ctx: Context) -> dict[str, Any]:
         """Report whether the organisation's simulated workload is switched on (sandbox only)."""
         caller(ctx)
