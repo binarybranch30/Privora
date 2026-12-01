@@ -165,6 +165,8 @@ class Integrations:
 
     def session_only(self, request: Request):
         if not self.has_session(request):
+            if self.settings.automation_tokens and automation.bearer(request):
+                raise HTTPException(403, "Tokens can't read or change integration settings; sign in")
             raise HTTPException(401, "Sign in to this workspace")
 
     def session_mutation(self, request: Request):
