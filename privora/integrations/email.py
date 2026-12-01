@@ -218,8 +218,10 @@ class EmailService:
         self.deliver = deliver  # replaceable in tests
 
     # ------------------------------------------------------------ plumbing
-    def require(self):
-        if not (self.settings.email_ready and (self.settings.email_to or self.settings.email_people)):
+    def require(self, *, owners=True):
+        """Owners' mail (review requests, digests, the weekly summary) needs LIVE_EMAIL_TO; blast notices can go to
+        LIVE_EMAIL_PEOPLE alone."""
+        if not (self.settings.email_ready and (self.settings.email_to or (not owners and self.settings.email_people))):
             raise NotConfigured("Email is off. Set " + ", ".join(self.settings.email_missing() or ["LIVE_EMAIL_TO"])
                                 + " in the workspace env file.")
 
@@ -262,7 +264,7 @@ class EmailService:
     async def blast_notices(self, change_id, *, force=False):
         """One notice to the owners, and one to each agent's owner listed in LIVE_EMAIL_PEOPLE, for the documents
         that left under the version this change replaced. Nothing is sent when nothing left under it."""
-        self.require()
+        self.require(owners=False)
         key = ("blast_notice", change_id)
         if key in self.sent_keys and not force:
             return []

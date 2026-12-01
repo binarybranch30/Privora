@@ -13,8 +13,6 @@ import tempfile
 from collections import OrderedDict
 
 import httpx
-from sqlalchemy import select
-
 from ..db import Change, Service
 from .text import brief_sentence, change_sentence, event_sentence
 
@@ -101,6 +99,7 @@ class Alerts:
         self.ctx, self.speech = ctx, speech
         self.events: OrderedDict[str, dict] = OrderedDict()
         self.briefs: OrderedDict[str, str] = OrderedDict()
+        self.spoken: OrderedDict[str, str] = OrderedDict()
         self.recent = recent
 
     def on_event(self, event):
@@ -122,17 +121,22 @@ class Alerts:
         while len(self.events) > self.recent:
             self.events.popitem(last=False)
 
-    async def change_clip(self, change_id):
-        change = await self.ctx.endpoints.get("/api/changes/{change_id}", change_id=change_id)
-        return {"id": f"change-{change_id}", "kind": "policy.changed", "at": change.get("observed_at"),
-                "text": change_sentence(change), "link": f"{self.ctx.settings.dashboard_url}/#/{self.ctx.settings.workspace}/changes/{change_id}"}
+    def change_clip(self, change):
+        """A clip for a change brief. Its sentence is fixed the first time it is built, so one alert is one sentence
+        (paid for once) even as the number of held requests grows afterwards."""
+        clip = f"change-{change['id']}"
+        if clip not in self.spoken:
+            self.spoken[clip] = change_sentence(change)
+            while len(self.spoken) > 500:
+                self.spoken.popitem(last=False)
+        return {"id": clip, "kind": "policy.changed", "at": change.get("observed_at"), "text": self.spoken[clip],
+                "link": f"{self.ctx.settings.dashboard_url}/#/{self.ctx.settings.workspace}/changes/{change['id']}"}
 
     async def listing(self, limit=20):
-        with self.ctx.db_factory() as db:
-            ids = list(db.scalars(select(Change.id).join(Service, Service.id == Change.service_id)
-                                  .where(Change.previous_id.is_not(None), Service.enabled.is_(True))
-                                  .order_by(Change.id.desc()).limit(limit)))
-        items = [await self.change_clip(change_id) for change_id in ids] + list(self.events.values())
+        # One query for the list (change briefs), not one detail read per change: browsers poll this.
+        changes = await self.ctx.endpoints.get("/api/changes", limit=limit)
+        items = [self.change_clip(change) for change in changes if change.get("previous_version") is not None]
+        items += list(self.events.values())
         items.sort(key=lambda item: str(item.get("at") or ""), reverse=True)
         return items[:limit]
 
@@ -149,10 +153,13 @@ class Alerts:
         if not CLIP_ID.fullmatch(clip or ""):
             return None
         if clip.startswith("change-"):
+            if clip in self.spoken:
+                return self.spoken[clip]
             with self.ctx.db_factory() as db:
-                if db.get(Change, int(clip[7:])) is None:
+                change = db.get(Change, int(clip[7:]))
+                if change is None or change.previous_id is None:
                     return None
-            return (await self.change_clip(int(clip[7:])))["text"]
+            return self.change_clip(await self.ctx.endpoints.get("/api/changes/{change_id}", change_id=change.id))["text"]
         if clip.startswith("brief-"):
             return self.briefs.get(clip)
         item = self.events.get(clip)

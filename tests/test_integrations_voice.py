@@ -45,9 +45,16 @@ async def test_policy_change_is_spoken_once_and_cached(stack):
         assert sent.headers["xi-api-key"] == KEY
         assert json.loads(sent.content) == {"text": alert["text"], "model_id": "eleven_multilingual_v2"}
 
+        # More work held later: the alert keeps its first sentence, so it is never paid for twice.
+        from integration_harness import drain
+        app.state.queue.submit("ana", "ana-review", "secret-code", "c4")
+        await drain(app.state.queue)
+        assert (await http.get("/api/integrations/voice")).json()["alerts"][0]["text"] == alert["text"]
+        assert (await http.get(f"/api/integrations/voice/audio/{alert['id']}")).content == MP3 and len(api.requests) == 1
+
         # Concurrent requests for a new sentence pay once.
         brief = (await http.get("/api/integrations/voice/brief")).json()
-        assert brief["words"] <= BRIEF_WORD_LIMIT and "Test Co briefing." in brief["text"] and "1 confidential request is held." in brief["text"]
+        assert brief["words"] <= BRIEF_WORD_LIMIT and "Test Co briefing." in brief["text"] and "2 confidential requests are held." in brief["text"]
         results = await asyncio.gather(*[http.get(f"/api/integrations/voice/audio/{brief['id']}") for _ in range(4)])
         assert all(item.status_code == 200 for item in results) and len(api.requests) == 2
 
@@ -65,6 +72,7 @@ async def test_policy_change_is_spoken_once_and_cached(stack):
         for spoken in [item["text"] for item in (await http.get("/api/integrations/voice")).json()["alerts"]] + [brief["text"]]:
             assert not any(canary in spoken for canary in CANARIES)
 
+        assert (await http.get("/api/integrations/voice/audio/change-1")).status_code == 404       # a first reading isn't a change
         for clip in ("change-999", "event-unknown", "brief-0000000000000000", "../../etc/passwd", "change-1;rm"):
             assert (await http.get(f"/api/integrations/voice/audio/{clip}")).status_code == 404
         async with anonymous(app) as stranger:
@@ -96,8 +104,8 @@ async def test_elevenlabs_failures_are_explained_without_the_key(stack, tmp_path
         app = build(elevenlabs_api_key=KEY, voice_cache_dir=str(tmp_path / f"cache-{number}"), transport=httpx.MockTransport(api))
         async with app.router.lifespan_context(app), signed_in(app) as http:
             if number == 0:
-                await held_change(app, policies)
-            response = await http.get("/api/integrations/voice/audio/change-1")
+                change_id = await held_change(app, policies)
+            response = await http.get(f"/api/integrations/voice/audio/change-{change_id}")
             assert response.status_code == status and words in response.json()["detail"], (number, response.text)
             assert KEY not in response.text
             assert not list((tmp_path / f"cache-{number}").glob("*.mp3"))         # nothing cached after a failure

@@ -4,6 +4,7 @@ The dashboard's endpoints (`/api/overview`, `/api/changes/{id}`, blast radius, a
 inside `create_app`. Calling them in-process reuses their queries without copying them and without an HTTP hop.
 Authentication belongs to the route, not the function, so every caller here is itself behind its own check.
 """
+import asyncio
 import inspect
 import re
 import unicodedata
@@ -36,8 +37,10 @@ class Endpoints:
         return self.cache[key]
 
     async def call(self, method, path, **kwargs):
-        result = self.find(method, path)(**kwargs)
-        return await result if inspect.isawaitable(result) else result
+        endpoint = self.find(method, path)
+        if inspect.iscoroutinefunction(endpoint):
+            return await endpoint(**kwargs)
+        return await asyncio.to_thread(endpoint, **kwargs)  # FastAPI runs sync endpoints off the loop too
 
     async def get(self, path, **kwargs):
         return await self.call("GET", path, **kwargs)
