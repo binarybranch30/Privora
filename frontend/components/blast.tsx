@@ -3,6 +3,7 @@
 import { Download } from "lucide-react";
 import { api, type BlastRadius as Radius } from "@/lib/api";
 import { usePoll } from "@/lib/hooks";
+import { BlastMap } from "./blast-map";
 import { Classification } from "./ui";
 
 function bytes(value: number) {
@@ -71,6 +72,8 @@ export function BlastRadius({ workspace, serviceId, version, mode }: { workspace
     </div>}
 
     {mode === "service" && confidential === 0 && <p className="faint">No confidential document has reached {name} yet.</p>}
+
+    {(confidential > 0 || data.held.tasks > 0) && <BlastMap name={name} entries={entries} held={data.held.documents} />}
 
     {entries.map((item, index) => item.documents.length > 0 && <details key={String(item.version)} open={mode === "change" ? item.confidential_deliveries > 0 : index === 0}
       style={{ display: "grid", gap: 8, borderTop: "1px solid var(--line)", paddingTop: 10 }}>
