@@ -18,7 +18,7 @@ Settings (environment):
                                 the editor cookie is always marked Secure
     POLICY_SITE_PROXY_HOPS      how many trusted proxies append to X-Forwarded-For (default 1): the visitor is the
                                 entry that many places from the right; entries further left are the visitor's own claim
-    POLICY_SITE_JUDGE_SESSIONS  "1" turns on per-judge sessions (proposed, off by default): each sign-in gets a
+    POLICY_SITE_JUDGE_SESSIONS  per-judge sessions, on unless "0" (approved 2026-12-02): each sign-in gets a
                                 short session code that tags its edits, and a stale editor can't overwrite
                                 someone else's newer revision
 """
@@ -51,7 +51,7 @@ DB_PATH = Path(os.environ.get("POLICY_SITE_DB", HERE / "policy_site.db"))
 PASSCODE = os.environ.get("POLICY_SITE_PASSCODE", "")
 RESET_PASSCODE = os.environ.get("POLICY_SITE_RESET_PASSCODE", "") or PASSCODE
 PUBLIC_URL = os.environ.get("POLICY_SITE_PUBLIC_URL", "").strip()
-JUDGE_SESSIONS = os.environ.get("POLICY_SITE_JUDGE_SESSIONS", "").strip().lower() in {"1", "true", "yes", "on"}
+JUDGE_SESSIONS = os.environ.get("POLICY_SITE_JUDGE_SESSIONS", "1").strip().lower() not in {"0", "false", "no", "off"}
 JUDGE_SESSION_HOURS = float(os.environ.get("POLICY_SITE_JUDGE_SESSION_HOURS", "2") or 2)
 EDITOR_SESSION_HOURS = 12
 MAX_POLICY = 60_000

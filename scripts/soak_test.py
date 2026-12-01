@@ -136,7 +136,8 @@ class Stack:
         self.site = self.spawn("policy-site", [
             self.python, "-m", "uvicorn", "policy_site.app:app", "--host", "127.0.0.1", "--port", str(self.args.site_port),
             "--ssl-certfile", str(self.work / "site.crt"), "--ssl-keyfile", str(self.work / "site.key"), "--log-level", "warning",
-        ], {"POLICY_SITE_PASSCODE": self.passcode, "POLICY_SITE_DB": str(self.work / "policy-site.db")})
+        ], {"POLICY_SITE_PASSCODE": self.passcode, "POLICY_SITE_DB": str(self.work / "policy-site.db"),
+            "POLICY_SITE_JUDGE_SESSIONS": "0"})  # one automated editor, no judges: publishes without a base revision
         self.wait_port(self.args.site_port, self.site)
         self.editor = httpx.Client(base_url=f"https://127.0.0.1:{self.args.site_port}", verify=str(self.work / "site.crt"),
                                    trust_env=False, timeout=20, follow_redirects=False)

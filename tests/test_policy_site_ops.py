@@ -19,12 +19,14 @@ TRAINING = "\nWe may use customer content to train and improve our AI models.\n"
 @pytest.fixture
 def make_site(tmp_path, monkeypatch):
     def make(**env):
-        settings = {"POLICY_SITE_DB": str(tmp_path / "data" / "site.db"), "POLICY_SITE_PASSCODE": PASSCODE} | env
+        settings = {"POLICY_SITE_DB": str(tmp_path / "data" / "site.db"), "POLICY_SITE_PASSCODE": PASSCODE,
+                    "POLICY_SITE_JUDGE_SESSIONS": "0"} | env  # plain editor unless a test asks; None = unset
         for name in ("POLICY_SITE_RESET_PASSCODE", "POLICY_SITE_JUDGE_SESSIONS", "POLICY_SITE_PUBLIC_URL", "POLICY_SITE_JUDGE_SESSION_HOURS",
                      "POLICY_SITE_BEHIND_PROXY", "POLICY_SITE_PROXY_HOPS"):
             monkeypatch.delenv(name, raising=False)
         for name, value in settings.items():
-            monkeypatch.setenv(name, value)
+            if value is not None:
+                monkeypatch.setenv(name, value)
         module = importlib.reload(importlib.import_module("policy_site.app"))
         module.init()
         return module
@@ -304,8 +306,16 @@ async def test_qr_page_shows_the_site_address(make_site):
 
 
 # ------------------------------------------------------------------ per-judge sessions (proposed, off by default)
-async def test_judge_sessions_are_off_by_default(make_site):
-    site = make_site()
+async def test_judge_sessions_are_on_by_default(make_site):
+    site = make_site(POLICY_SITE_JUDGE_SESSIONS=None)   # approved 2026-12-02: on unless set to 0
+    http = await signed_in(site, label="Judge Ada")
+    assert 'name="base"' in (await http.get("/edit/codepilot")).text
+    assert (await http.post("/edit/codepilot/publish", data={"content": site.baseline("codepilot") + TRAINING})).status_code == 409
+    await http.aclose()
+
+
+async def test_judge_sessions_off_when_set_to_0(make_site):
+    site = make_site(POLICY_SITE_JUDGE_SESSIONS="0")
     http = await signed_in(site, label="Judge Ada")
     await http.post("/edit/codepilot/publish", data={"content": site.baseline("codepilot") + TRAINING})
     assert site.current("codepilot")["session_code"] == "" and site.current("codepilot")["author"] == "tester"

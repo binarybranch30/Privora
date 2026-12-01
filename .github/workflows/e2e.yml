@@ -1,11 +1,12 @@
 name: Dashboard end-to-end
-# Manual only until the product owner approves the Playwright dev dependency (docs/ARCHITECTURE_DECISIONS.md,
-# "End-to-end dashboard tests with Playwright · Proposed, awaiting approval"). After approval, add pull_request.
+# Playwright dev dependency approved 2026-12-02 (docs/ARCHITECTURE_DECISIONS.md).
 on:
+  pull_request:
   workflow_dispatch:
 jobs:
   e2e:
-    runs-on: ubuntu-latest
+    # ubuntu-latest is 26.04, where Playwright 1.60 can't install Chromium; move up with Playwright.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
       postgres:
@@ -27,8 +28,10 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
-      - run: npx playwright install --with-deps chromium
+      # The runner image already has Chrome's system libraries; --with-deps ran apt-get, which hung on the mirror.
+      - run: npx playwright install chromium
         working-directory: frontend
+        timeout-minutes: 10
       - run: npm run e2e
         working-directory: frontend
         env:
