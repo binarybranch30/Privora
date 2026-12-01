@@ -458,3 +458,39 @@ async def test_withdrawn_approval_survives_a_rule_that_adds_a_topic(harness):
             assert service.current_version == 2
             assert service.status == "REVIEW_REQUIRED" and service.reason == "APPROVAL_REVOKED"
             assert db.get(RuleVersion, ("test-rule", 2)).requirements["CONFIDENTIAL"]["residency"] == ["EU"]
+
+
+async def test_reviewer_approval_carries_forward_across_a_rule_that_adds_or_drops_a_topic(harness):
+    build, policies, db_factory = harness
+    policies["coder"] = EU_TEXT
+    app = build(auto_authorize=False, registry_edit=lambda registry: setattr(registry.workspace, "extended_dimensions", True))
+    async with app.router.lifespan_context(app):
+        refresh = app.state.refresh
+        await refresh("coder")
+        async with signed_in(app) as (http, auth):
+            assert (await http.post("/api/services/coder/review", headers=auth,
+                                    json={"version": 1, "evidence": "Our DPA with Coder covers this text."})).status_code == 200
+            body = CORE_RULE | {"residency": ["EU"], "reason": "Confidential data stays in the EU from now on."}
+            assert (await http.post("/api/rules", headers=auth, json=body)).status_code == 200
+        # Wording only: the reviewer's approval carries forward under the new rule's topics.
+        policies["coder"] = EU_TEXT + " Thank you for reading."
+        await refresh("coder")
+        with db_factory() as db:
+            service = db.get(Service, "coder")
+            assert (service.current_version, service.status, service.reason) == (2, "APPROVED", "POLICY_APPROVAL_CARRIED_FORWARD")
+        # A change on the newly enforced topic is a new meaning: it waits for a reviewer.
+        policies["coder"] = GLOBAL_TEXT
+        await refresh("coder")
+        with db_factory() as db:
+            assert db.get(Service, "coder").status == "REVIEW_REQUIRED"
+        async with signed_in(app) as (http, auth):
+            assert (await http.post("/api/services/coder/review", headers=auth,
+                                    json={"version": 3, "evidence": "Our DPA with Coder covers global processing."})).status_code == 200
+            # The rule drops residency again; a wording-only change still carries the approval forward.
+            body = CORE_RULE | {"reason": "Residency is covered by our contracts again."}
+            assert (await http.post("/api/rules", headers=auth, json=body)).status_code == 200
+        policies["coder"] = GLOBAL_TEXT + " Thank you for reading."
+        await refresh("coder")
+        with db_factory() as db:
+            service = db.get(Service, "coder")
+            assert (service.current_version, service.status) == (4, "APPROVED")

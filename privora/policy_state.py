@@ -56,6 +56,20 @@ def enforced_dimensions(requirement):
     return enforced(requirement.requirements.get("CONFIDENTIAL")) if requirement is not None else ()
 
 
+def same_meaning(db, approved, meaning, include):
+    """Whether an approved version means what `meaning` means, judged on the topics the current rule covers.
+
+    Its stored fingerprint was taken under the rule of its day. When a rule version has since added or dropped an
+    extended topic, the approved version's own readings are fingerprinted again under the current topics (reading
+    the extended topics from its stored text first if it predates them), so a wording-only change still carries
+    the approval forward and a change on a newly enforced topic does not."""
+    if approved.claims_digest == meaning:
+        return True
+    if include:
+        backfill_extended_claims(db, approved)
+    return claims_digest(version_states(db, approved), include) == meaning
+
+
 def _state_dict(state):
     return {"status": state.status, "value": state.value, "quotes": list(state.quotes), "ambiguous": list(state.ambiguous)}
 
@@ -87,7 +101,7 @@ def record_observation(db, service: Service, content: str, *, rule, auto_authori
                            quote=item.quote, status=item.status) for item in claims)
 
     approved_before = last_authorized(db, service.id)
-    carried = bool(approved_before and approved_before.claims_digest == meaning)
+    carried = bool(approved_before and same_meaning(db, approved_before, meaning, include))
     meets = bool(requirement and requirements_met(states, requirement.requirements["CONFIDENTIAL"]))
     # A withdrawn approval sticks to its meaning: a reworded version is neither carried forward
     # nor approved automatically until a reviewer approves it again.

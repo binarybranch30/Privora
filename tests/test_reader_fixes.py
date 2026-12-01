@@ -145,3 +145,27 @@ def test_every_baseline_reads_with_no_unclear_wording():
     for path in sorted(BASELINES.glob("*.md")):
         unclear = [claim for claim in extract_claims(normalize(path.read_text(encoding="utf-8"))) if claim.status == "AMBIGUOUS"]
         assert unclear == [], (path.name, [(claim.dimension, claim.quote) for claim in unclear])
+
+
+# ------------------------------------- never looser than before on the four original topics
+@pytest.mark.parametrize(("text", "dimension", "expected"), [
+    # A customer's option to delete sooner never hides a longer period in the same clause.
+    ("We retain customer content for 30 days. Backups of customer content are retained indefinitely, although you can "
+     "request deletion sooner.", "retention", "INDEFINITE"),
+    ("You can choose to delete content sooner, but we keep backups of customer content for 365 days.", "retention", "365"),
+    # "their data" is only excluded where a third party publishes its own material.
+    ("We never share your data with third parties. We sell their data to data brokers.", "sharing", "SALE"),
+    # A third party after "to" or "with" is a recipient, whatever noun follows it.
+    ("Customer content is disclosed to third-party platforms that use it for their own marketing.", "sharing", "PARTNERS"),
+    ("We share customer content with third-party services for analytics.", "sharing", "PARTNERS"),
+    ("We provide your content to third-party apps you connect.", "sharing", "PARTNERS"),
+    # A party still receives across a comma or a relative clause.
+    ("Third parties, such as advertisers, may receive your content.", "sharing", "PARTNERS"),
+    ("Third parties we work with may access your content.", "sharing", "PARTNERS"),
+    ("Partners, including advertisers, can view your data.", "sharing", "PARTNERS"),
+    # "such access" is skipped only when it adds no purpose of its own.
+    ("Our staff may access customer content to investigate abuse. In every such access our staff may also review customer content to improve our models.",
+     "human_review", "PERMITTED"),
+])
+def test_exclusions_never_loosen_the_original_topics(text, dimension, expected):
+    assert value(text, dimension) == expected
