@@ -69,6 +69,36 @@ function ReviewBox({ workspace, service, done }: { workspace: string; service: S
   </section>;
 }
 
+function WithdrawBox({ workspace, service, done }: { workspace: string; service: ServiceDetail; done: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  async function withdraw() {
+    setBusy(true);
+    setMessage("");
+    try {
+      await api(workspace, `services/${service.id}/revoke`, { body: { reason: why.trim() } });
+      setOpen(false);
+      setWhy("");
+      done();
+    } catch (failure) { setMessage((failure as Error).message); } finally { setBusy(false); }
+  }
+  return <section className="panel panel-pad" style={{ display: "grid", gap: 12, background: "var(--surface-2)" }}>
+    <h3>Withdraw the approval of version {service.current_version}</h3>
+    <p className="muted">Confidential work to {service.name} waits again until someone re-approves; public work and other services carry on. Rewording the terms won’t silently restore it.</p>
+    {open ? <>
+      <textarea className="textarea" value={why} onChange={event => setWhy(event.target.value)} maxLength={2000}
+        placeholder="Why? For example: our enterprise agreement lapsed and legal asked us to pause confidential work." aria-label="Reason for withdrawing" />
+      <div style={{ display: "flex", gap: 10 }}>
+        <button className="btn stop" disabled={busy || why.trim().length < 10} onClick={() => void withdraw()}>{busy ? "Withdrawing…" : "Withdraw approval"}</button>
+        <button className="btn" onClick={() => setOpen(false)}>Keep it</button>
+      </div>
+    </> : <div><button className="btn" onClick={() => setOpen(true)}>Withdraw approval</button></div>}
+    {message && <p className="message error" role="alert">{message}</p>}
+  </section>;
+}
+
 function RemoveProvider({ workspace, id, name }: { workspace: string; id: string; name: string }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -159,6 +189,9 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
 
     {data.kind === "PROVIDER" && data.status !== "APPROVED" && data.current_version && data.fetch_status === "OK" &&
       <ReviewBox workspace={workspace} service={data} done={refresh} />}
+
+    {data.kind === "PROVIDER" && data.status === "APPROVED" && data.approved_version === data.current_version &&
+      <WithdrawBox workspace={workspace} service={data} done={refresh} />}
 
     {data.content && <section>
       <button className="btn" onClick={() => setShowTerms(value => !value)}>{showTerms ? "Hide" : "Show"} the full text Privora read</button>

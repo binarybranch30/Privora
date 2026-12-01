@@ -20,9 +20,13 @@ export function ActivityView({ workspace, openTask }: { workspace: string; openT
   return <div className="view">
     <header className="page-head"><div><h1>Activity</h1>
       <p>Every request that reached the gateway, what Privora decided, and what the service returned.</p></div>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+      <a className="btn" href={`/api/ws/${workspace}/audit/export?format=csv`} download>Export CSV</a>
+      <a className="btn" href={`/api/ws/${workspace}/audit/export?format=json`} download title="Includes every task's history and decision traces">Export JSON</a>
       <div role="tablist" aria-label="Filter activity" className="segmented">
         {FILTERS.map(item => <button key={item.id} role="tab" aria-selected={filter === item.id}
           onClick={() => setFilter(item.id)}>{item.label}</button>)}
+      </div>
       </div>
     </header>
     {error && !data && <p className="message error">{error.message}</p>}

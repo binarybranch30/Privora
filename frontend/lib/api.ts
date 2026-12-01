@@ -103,5 +103,11 @@ export type ChangeDetail = ChangeBrief & {
   review_candidates: Task[]; held_tasks: Task[]; trace: TraceStep[] | null;
 };
 
+export type RuleInput = { training: string[]; retention_max_days: number; sharing: string[]; human_review: string[];
+  public_allowed: boolean; summary?: string; reason: string };
+
+export type RuleChangeResult = { version: number; approvals_withdrawn: number; providers_approved: number; held_work_released: number };
+
 export type RuleVersion = { rule_id: string; version: number; summary: string; current: boolean; created_at: string;
+  reason?: string | null; created_by?: string;
   requirements: { CONFIDENTIAL: { training: string[]; retention_max_days: number; sharing: string[]; human_review: string[] }; PUBLIC: { allow: boolean } } };

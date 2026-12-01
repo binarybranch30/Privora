@@ -28,6 +28,8 @@ export const REASONS: Record<string, string> = {
   SOURCE_OR_RECEIVER_RETRY: "Retrying after a connection problem",
   SOURCE_OR_RECEIVER_UNAVAILABLE: "Source or service unavailable",
   CANCELLED_BY_REVIEWER: "Cancelled by a reviewer",
+  APPROVAL_REVOKED: "A reviewer withdrew the approval of these terms",
+  RULE_CHANGED: "The rule changed and these terms no longer meet it",
   POLICY_APPROVAL_CARRIED_FORWARD: "Same meaning as an approved version",
   CLAIMS_MEET_REQUIREMENTS: "Terms meet every requirement",
   POLICY_CONFLICTS_WITH_RULE: "Terms conflict with the rule",

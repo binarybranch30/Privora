@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "lucide-react";
-import { Fragment, useEffect } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api, type TaskDetail } from "@/lib/api";
 import { clock, reason, STATUS_LABEL, tone } from "@/lib/format";
 import { href, usePoll } from "@/lib/hooks";
@@ -15,6 +15,13 @@ export function TaskDrawer({ workspace, taskId, close }: { workspace: string; ta
     return () => window.removeEventListener("keydown", onKey);
   }, [close]);
   const decision = data ? [...data.events].reverse().find(event => event.trace) : undefined;
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
+  async function cancel() {
+    setCancelling(true);
+    setCancelError("");
+    try { await api(workspace, `tasks/${taskId}/cancel`, { body: {} }); } catch (failure) { setCancelError((failure as Error).message); } finally { setCancelling(false); }
+  }
   return <>
     <div className="scrim" onClick={close} />
     <aside className="drawer" role="dialog" aria-modal="true" aria-label="Request details">
@@ -31,6 +38,11 @@ export function TaskDrawer({ workspace, taskId, close }: { workspace: string; ta
       {data && <div style={{ display: "grid", gap: 30 }}>
         {data.reason && <p style={{ fontSize: 15 }}>{reason(data.reason)}.{data.status === "WAITING_POLICY" &&
           " It is kept safely and will continue on its own once the terms meet the rule again, or when a reviewer approves them."}</p>}
+        {(data.status === "WAITING_POLICY" || data.status === "QUEUED") && <section style={{ display: "grid", gap: 8, justifyItems: "start" }}>
+          <button className="btn stop" onClick={() => void cancel()} disabled={cancelling}>{cancelling ? "Cancelling…" : "Cancel this request"}</button>
+          <span className="faint" style={{ fontSize: 12 }}>The document is never sent. The agent sees the request as cancelled.</span>
+          {cancelError && <p className="message error" role="alert">{cancelError}</p>}
+        </section>}
         {decision?.trace && <section><h3 style={{ marginBottom: 10 }}>Why Privora decided this</h3><Trace steps={decision.trace} /></section>}
         {data.receipt?.result && <section className="result"><h3>What {data.provider.name} returned</h3><ResultView result={data.receipt.result} />
           <span className="faint" style={{ fontSize: 12 }}>Receipt recorded by {data.receipt.receiver} · {data.receipt.byte_count} bytes · {clock(data.receipt.received_at)}</span></section>}
