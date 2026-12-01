@@ -3,6 +3,7 @@
 Each processor does real work on the delivered text and returns a JSON-safe result.
 They are deliberately rule-based so results are reproducible and explainable.
 """
+import hashlib
 import re
 from collections import Counter
 from decimal import Decimal, InvalidOperation
@@ -211,9 +212,284 @@ def word_count(text):
     return {"kind": "word_count", "words": len(text.split())}
 
 
+# ------------------------------------------------------------- translation
+# A glossary translation: every word the glossary knows is translated, everything else (names, numbers,
+# code, product terms) is left as written and counted, so the receipt says exactly how much was covered.
+GLOSSARY = {
+    "german": {
+        "the": "die", "a": "ein", "an": "ein", "and": "und", "or": "oder", "of": "von", "to": "zu", "for": "für", "in": "in",
+        "on": "auf", "with": "mit", "without": "ohne", "by": "von", "from": "von", "is": "ist", "are": "sind", "be": "sein",
+        "will": "wird", "we": "wir", "you": "Sie", "your": "Ihr", "our": "unser", "this": "dieses", "that": "dass", "it": "es",
+        "not": "nicht", "all": "alle", "each": "jede", "new": "neu", "customer": "Kunde", "customers": "Kunden",
+        "service": "Dienst", "services": "Dienste", "data": "Daten", "contract": "Vertrag", "agreement": "Vereinbarung",
+        "price": "Preis", "prices": "Preise", "pricing": "Preisgestaltung", "invoice": "Rechnung", "payment": "Zahlung",
+        "days": "Tage", "day": "Tag", "month": "Monat", "months": "Monate", "year": "Jahr", "years": "Jahre",
+        "team": "Team", "support": "Support", "delivery": "Lieferung", "shipment": "Sendung", "shipments": "Sendungen",
+        "warehouse": "Lager", "route": "Route", "routes": "Routen", "release": "Veröffentlichung", "product": "Produkt",
+        "products": "Produkte", "platform": "Plattform", "security": "Sicherheit", "proposal": "Angebot",
+        "discount": "Rabatt", "annual": "jährlich", "monthly": "monatlich", "total": "gesamt", "per": "pro", "seat": "Platz",
+        "seats": "Plätze", "launch": "Einführung", "faster": "schneller", "today": "heute", "now": "jetzt",
+        "available": "verfügbar", "includes": "enthält", "include": "enthalten", "including": "einschließlich",
+        "terms": "Bedingungen", "start": "Beginn", "end": "Ende", "date": "Datum", "notice": "Kündigungsfrist",
+        "renewal": "Verlängerung", "implementation": "Implementierung", "training": "Schulung", "users": "Benutzer",
+        "fleet": "Flotte", "tracking": "Verfolgung", "real-time": "Echtzeit", "dashboard": "Dashboard", "report": "Bericht",
+        "reports": "Berichte", "team's": "des Teams", "every": "jede", "more": "mehr", "less": "weniger", "than": "als",
+        "can": "kann", "help": "Hilfe", "helps": "hilft", "use": "verwenden", "uses": "verwendet", "up": "bis",
+        "first": "erste", "one": "ein", "see": "sehen", "region": "Region", "regions": "Regionen", "confidential": "vertraulich",
+        "prepared": "vorbereitet", "when": "wenn", "goes": "geht", "wrong": "schief", "minutes": "Minuten", "hours": "Stunden",
+        "click": "Klick", "back": "zurück", "teams": "Teams", "found": "fanden", "based": "basierend", "survey": "Umfrage",
+        "connects": "verbindet", "tools": "Werkzeuge", "already": "bereits", "setup": "Einrichtung", "takes": "dauert",
+        "afternoon": "Nachmittag", "stays": "bleibt", "choose": "wählen", "book": "buchen", "demo": "Demo", "own": "eigenen",
+        "deploy": "Deployment", "deploys": "Deployments", "timeline": "Zeitleiste", "alerts": "warnt", "before": "bevor",
+        "bad": "fehlerhafte", "delays": "verzögert", "summary": "Zusammenfassung", "next": "nächste", "steps": "Schritte",
+        "send": "senden", "pilot": "Pilotprojekt", "questionnaire": "Fragebogen", "processing": "Verarbeitung", "until": "bis",
+        "beta": "Beta", "page": "Seite", "website": "Website", "engineering": "Entwicklung", "leads": "Leiter",
+    },
+    "spanish": {
+        "the": "el", "a": "un", "an": "un", "and": "y", "or": "o", "of": "de", "to": "a", "for": "para", "in": "en",
+        "on": "en", "with": "con", "without": "sin", "by": "por", "from": "de", "is": "es", "are": "son", "be": "ser",
+        "will": "va a", "we": "nosotros", "you": "usted", "your": "su", "our": "nuestro", "this": "este", "that": "que",
+        "it": "lo", "not": "no", "all": "todos", "each": "cada", "new": "nuevo", "customer": "cliente", "customers": "clientes",
+        "service": "servicio", "services": "servicios", "data": "datos", "contract": "contrato", "agreement": "acuerdo",
+        "price": "precio", "prices": "precios", "invoice": "factura", "payment": "pago", "days": "días", "day": "día",
+        "month": "mes", "months": "meses", "year": "año", "years": "años", "team": "equipo", "support": "soporte",
+        "product": "producto", "products": "productos", "platform": "plataforma", "security": "seguridad",
+        "proposal": "propuesta", "discount": "descuento", "launch": "lanzamiento", "faster": "más rápido", "today": "hoy",
+        "available": "disponible", "users": "usuarios", "report": "informe", "reports": "informes", "every": "cada",
+        "more": "más", "help": "ayuda", "use": "usar",
+    },
+}
+LANGUAGE_NAMES = {"german": "de", "deutsch": "de", "de": "de", "spanish": "es", "español": "es", "espanol": "es", "es": "es"}
+PROTECTED = re.compile(r"^(?:[A-Z][a-z]+[A-Z]\w*|[A-Z]{2,}\w*|\w*\d[\w.,/%-]*|https?://\S+|\S+@\S+)$")
+
+
+def translate_text(text):
+    requested = (_field(text, ["target language", "translate to", "target"]) or "german").strip().lower()
+    code = LANGUAGE_NAMES.get(requested, "de")
+    glossary = GLOSSARY["german" if code == "de" else "spanish"]
+    body = [line for line in text.splitlines() if not re.match(r"^\s*(target language|translate to|target)\s*:", line, I)]
+    segments = [segment for segment in re.split(r"(?<=[.!?])\s+|\n+", "\n".join(body)) if segment.strip()]
+    translated, known, protected, unknown = [], 0, 0, Counter()
+    total = 0
+    for segment in segments:
+        out = []
+        for token in segment.split():
+            core = token.strip(".,;:!?()\"'*#[]")
+            if not core:
+                out.append(token)
+                continue
+            total += 1
+            target = glossary.get(core.lower())
+            if target and not PROTECTED.match(core):
+                known += 1
+                out.append(token.replace(core, target.capitalize() if core[:1].isupper() else target))
+            else:
+                if PROTECTED.match(core):
+                    protected += 1
+                elif re.search(r"[a-z]", core, I):
+                    unknown[core.lower()] += 1
+                out.append(token)
+        translated.append(" ".join(out))
+    coverage = round(100 * (known + protected) / total, 1) if total else 0.0
+    return {"kind": "translation", "source_language": "en", "target_language": code, "segments": len(segments), "words": total,
+            "translated_words": known, "kept_as_written": protected, "coverage_percent": coverage,
+            "needs_human_translator": coverage < 60,
+            "untranslated_terms": [word for word, _ in unknown.most_common(8)],
+            "preview": [line[:200] for line in translated[:3]]}
+
+
+# ------------------------------------------------------------ meeting minutes
+SPEAKER = re.compile(r"^\s*(?:\[(?P<at>\d{1,2}:\d{2}(?::\d{2})?)\]\s*)?(?P<name>[A-Z][\w.'-]*(?: [A-Z][\w.'-]*)?)\s*:\s+(?P<said>\S.*)$")
+ACTION_VERBS = r"(?:send|share|draft|prepare|review|schedule|update|fix|book|confirm|write|check|finish|circulate|chase|publish|follow up)"
+ACTION = re.compile(r"(?i:\b(?:action(?: item)?|todo|to do|follow[- ]up|next step|owner)\b\s*[:\-])"
+                    rf"|(?i:\bwill\s+{ACTION_VERBS})\b|\b[A-Z][a-z]+\s+to\s+(?i:{ACTION_VERBS})\b|\bI'll\b|\bI will\b|(?i:\bwe'll\b)(?! go with)")
+OWNER = re.compile(r"(?i:\bowner\s*:\s*)([A-Z][a-z]+)|^(?i:action(?: item)?\s*[:\-]\s*)?([A-Z][a-z]+)\s+(?:will|to)\b")
+DUE = re.compile(r"\b(?:by|before|due|on)\s+((?:next\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|"
+                 r"end of (?:day|week|month)|eod|eow)|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|"
+                 r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+\d{1,2})\b", I)
+HEADER = re.compile(r"^(?:subject|date|attendees|participants|agenda|recording|duration|speakers|format|captured)\s*:", I)
+NOT_A_SPEAKER = {"Subject", "Date", "Attendees", "Agenda", "Owner", "Action", "Decision", "Recording", "Duration", "Note", "Notes",
+                 "Meeting", "Title", "Location", "Speakers", "Format", "Language", "Sample Rate", "Channels", "Captured"}
+
+
+def _seconds(stamp):
+    parts = [int(part) for part in stamp.split(":")]
+    return sum(value * 60 ** index for index, value in enumerate(reversed(parts)))
+
+
+def meeting_actions(text):
+    attendees = [name.strip() for name in re.split(r",|;| and ", _field(text, ["attendees", "participants", "speakers"]) or "") if name.strip()]
+    words_by_speaker, actions, decisions, questions, body = Counter(), [], [], [], []
+    for raw in text.splitlines():
+        line = raw.strip(" -*•\t")
+        if not line:
+            continue
+        match = SPEAKER.match(line)
+        speaker, said = (match.group("name"), match.group("said")) if match and match.group("name") not in NOT_A_SPEAKER else (None, line)
+        if speaker:
+            words_by_speaker[speaker] += len(said.split())
+        if HEADER.match(line):
+            continue
+        if speaker or not HEADER.match(line):
+            body.append(said)
+        if ACTION.search(said):
+            named = OWNER.search(said)
+            owner = (named.group(1) or named.group(2)) if named else speaker
+            due = DUE.search(said)
+            actions.append({"owner": owner, "action": said[:200], "due": due.group(1) if due else None})
+        if re.search(r"\b(decided|agreed|decision|we'll go with|signed off)\b", said, I):
+            decisions.append(said[:200])
+        if said.rstrip().endswith("?"):
+            questions.append(said[:200])
+    for speaker in words_by_speaker:
+        if speaker not in attendees:
+            attendees.append(speaker)
+    total = sum(words_by_speaker.values())
+    return {"kind": "meeting", "attendees": attendees, "action_items": actions[:15],
+            "actions_without_owner": sum(1 for item in actions if not item["owner"]),
+            "actions_without_due_date": sum(1 for item in actions if not item["due"]),
+            "decisions": decisions[:8], "open_questions": questions[:8],
+            "talk_share": {name: round(100 * count / total) for name, count in words_by_speaker.most_common()} if total else {},
+            "summary": _top_sentences("\n".join(body), 2)}
+
+
+# ------------------------------------------------------------- vector index
+def chunk_index(text, *, target_words=80, overlap=15):
+    """Split into overlapping chunks on paragraph boundaries, as a search index would, and report what was indexed."""
+    if not 0 <= overlap < target_words:
+        raise ValueError("overlap must be at least 0 and smaller than the chunk size")
+    blocks = [" ".join(block.split()) for block in re.split(r"\n\s*\n", text) if block.strip()]
+    chunks, current, heading, started_in = [], [], None, None
+    for block in blocks:
+        if re.match(r"^#{1,6}\s", block):
+            heading = block.lstrip("# ").strip()[:80]
+        words = block.split()
+        while words:
+            if len(current) <= overlap:
+                started_in = heading
+            room = target_words - len(current)
+            current.extend(words[:room])
+            words = words[room:]
+            if len(current) >= target_words:
+                chunks.append((started_in, current))
+                current = current[len(current) - overlap:]   # not current[-overlap:], which keeps everything at 0
+    if current and (not chunks or len(current) > overlap):
+        chunks.append((started_in, current))
+    seen, records, duplicates = set(), [], 0
+    for number, (section, words) in enumerate(chunks):
+        body = " ".join(words)
+        digest = hashlib.sha256(body.lower().encode()).hexdigest()[:16]
+        if digest in seen:
+            duplicates += 1
+        seen.add(digest)
+        terms = Counter(w for w in re.findall(r"[a-z][a-z'-]+", body.lower()) if w not in STOP and len(w) > 3)
+        records.append({"chunk": number, "section": section, "words": len(words), "id": digest,
+                        "terms": [w for w, _ in terms.most_common(4)]})
+    vocabulary = {w for w in re.findall(r"[a-z][a-z'-]+", text.lower()) if w not in STOP}
+    sizes = [record["words"] for record in records]
+    return {"kind": "index", "chunks": len(records), "duplicate_chunks": duplicates,
+            "words": len(text.split()), "vocabulary": len(vocabulary),
+            "average_chunk_words": round(sum(sizes) / len(sizes), 1) if sizes else 0,
+            "chunk_words": {"target": target_words, "overlap": overlap},
+            "sections": sorted({record["section"] for record in records if record["section"]}),
+            "records": records[:20]}
+
+
+# ------------------------------------------------------------ marketing copy
+UNSUPPORTED_CLAIMS = re.compile(r"\b(best|#1|number one|world[- ]class|guaranteed?|100%|unbeatable|revolutionary|leading|"
+                                r"fastest|cheapest|never fails?|zero risk|risk[- ]free|instantly)\b", I)
+REGULATED = re.compile(r"\b(cures?|clinically proven|fda[- ]approved|hipaa[- ]compliant|gdpr[- ]certified|bank[- ]grade|military[- ]grade|"
+                       r"unhackable|free forever)\b", I)
+CALL_TO_ACTION = re.compile(r"\b(sign up|start (?:your )?(?:free )?trial|book a demo|get started|contact (?:us|sales)|learn more|try it|"
+                            r"register|download|request (?:a )?(?:demo|quote))\b", I)
+NUMBER_CLAIM = re.compile(r"\b\d+(?:\.\d+)?\s*(?:%|x|times)\s+(?:faster|cheaper|more|less|fewer|better)\b", I)
+
+
+def _syllables(word):
+    word = word.lower()
+    groups = re.findall(r"[aeiouy]+", word)
+    count = len(groups) - (1 if word.endswith("e") and len(groups) > 1 else 0)
+    return max(1, count)
+
+
+def marketing_check(text):
+    prose = "\n".join(line for line in text.splitlines() if not re.match(r"^\s*(?:#|brand|audience|channel|campaign)\b", line, I))
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", " ".join(prose.split())) if len(s.split()) >= 3]
+    words = re.findall(r"[A-Za-z][A-Za-z'-]*", prose)
+    reading_ease = (206.835 - 1.015 * (len(words) / len(sentences)) - 84.6 * (sum(map(_syllables, words)) / len(words))
+                    if sentences and words else 0.0)
+    issues = []
+    for label, pattern, severity in (("unsupported claim", UNSUPPORTED_CLAIMS, "medium"), ("regulated or risky term", REGULATED, "high")):
+        for match in pattern.finditer(prose):
+            issues.append({"type": label, "severity": severity, "text": match.group(0)})
+    numbers = NUMBER_CLAIM.findall(prose)
+    if numbers and not re.search(r"\b(based on|according to|source|study|survey|benchmark|measured|footnote|\*)", text, I):
+        issues.append({"type": "number claim without a source", "severity": "medium", "text": NUMBER_CLAIM.search(prose).group(0)})
+    brand = _field(text, ["brand"])
+    if brand:
+        wrong = sorted({m for m in re.findall(rf"\b{re.escape(brand)}\b", text, I) if m != brand})
+        if wrong:
+            issues.append({"type": "brand name written inconsistently", "severity": "low", "text": ", ".join(wrong)})
+    long_sentences = [s[:120] for s in sentences if len(s.split()) > 30]
+    exclamations = prose.count("!")
+    if exclamations > 2:
+        issues.append({"type": "too many exclamation marks", "severity": "low", "text": str(exclamations)})
+    has_cta = bool(CALL_TO_ACTION.search(prose))
+    if not has_cta:
+        issues.append({"type": "no call to action", "severity": "low", "text": ""})
+    high = sum(1 for issue in issues if issue["severity"] == "high")
+    medium = sum(1 for issue in issues if issue["severity"] == "medium")
+    return {"kind": "marketing_copy", "words": len(words), "sentences": len(sentences),
+            "reading_ease": round(reading_ease, 1),
+            "reading_level": "easy" if reading_ease >= 60 else "standard" if reading_ease >= 40 else "difficult",
+            "call_to_action": has_cta, "long_sentences": long_sentences[:5], "issues": issues[:25],
+            "verdict": "needs legal review" if high else "needs edits" if medium or len(issues) > 3 else "ready to publish"}
+
+
+# -------------------------------------------------------- meeting recordings
+def _duration_seconds(value):
+    if not value:
+        return None
+    if re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?", value.strip()):
+        return _seconds(value.strip())
+    minutes = re.search(r"(\d+)\s*(?:min|minutes?)", value, I)
+    seconds = re.search(r"(\d+)\s*(?:s|sec|seconds?)\b", value, I)
+    if minutes or seconds:
+        return int(minutes.group(1)) * 60 * (1 if minutes else 0) + (int(seconds.group(1)) if seconds else 0)
+    return None
+
+
+def transcribe_meeting(text):
+    """A meeting recording's transcript and metadata: who spoke for how long, what was agreed, and what it contains.
+
+    The Sandbox sends a synthetic recording manifest with its timestamped transcript instead of audio. A recording
+    of someone's voice is voice data, so the result flags it as such."""
+    turns = [(SPEAKER.match(line.strip()), line) for line in text.splitlines()]
+    turns = [match for match, _ in turns if match and match.group("at") and match.group("name") not in NOT_A_SPEAKER]
+    duration = _duration_seconds(_field(text, ["duration", "length"]))
+    talk = Counter()
+    for index, match in enumerate(turns):
+        start = _seconds(match.group("at"))
+        end = _seconds(turns[index + 1].group("at")) if index + 1 < len(turns) else (duration or start)
+        talk[match.group("name")] += max(0, end - start)
+    spoken = sum(len(match.group("said").split()) for match in turns)
+    meeting = meeting_actions(text)
+    contains = sorted({label for label, pattern in (
+        ("phone number", r"\+?\d[\d ()-]{8,}\d"), ("email address", r"\b[\w.+-]+@[\w-]+\.[\w.]+\b"),
+        ("pricing", r"(?:[$€£₹]\s?\d|\b(?:USD|EUR|INR)\s?\d|\b\d+\s?%\s+discount|\bper seat\b)"))
+        if re.search(pattern, text, I | re.M)})
+    return {"kind": "transcript", "recording": _field(text, ["recording", "title"]), "voice_data": True,
+            "audio_format": _field(text, ["format"]), "duration_seconds": duration, "speakers": len(talk),
+            "talk_time_seconds": dict(talk.most_common()), "turns": len(turns), "words": spoken,
+            "action_items": meeting["action_items"], "decisions": meeting["decisions"], "contains": contains,
+            "summary": _top_sentences(" ".join(match.group("said") for match in turns), 2)}
+
+
 PROCESSORS = {
     "code_findings": code_findings, "invoice_fields": invoice_fields, "ticket_classify": ticket_classify,
     "contract_review": contract_review, "summarize": summarize, "word_count": word_count,
+    "translate_text": translate_text, "meeting_actions": meeting_actions, "chunk_index": chunk_index,
+    "marketing_check": marketing_check, "transcribe_meeting": transcribe_meeting,
 }
 
 

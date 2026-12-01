@@ -50,6 +50,7 @@ Sign in with `POST /api/session {"secret": ...}` and header `X-Privora-Live: 1`;
 | `DELETE /api/providers/{id}` | Production only, dashboard-added providers only. Stops monitoring; history is kept and resumes if the address is added again. |
 | `POST /api/tasks/{id}/cancel` | Cancel a queued or waiting task |
 | `POST /api/workload/session`, `DELETE /api/workload/session` | Sandbox only: start or pause the employees' workload. Enforcement is always on. |
+| `POST /api/sandbox/reset` | Sandbox only (403 elsewhere): cancel every held task with reason `SANDBOX_RESET` (tasks and events are kept), then re-read every service's terms. Returns `{"cancelled": n, "refreshed": {service: fetch status}}` |
 
 Errors are JSON `{"detail": "..."}` written for people: `401` sign in, `403` not allowed here, `404` not found, `409` conflict (for example already watching, or a review of an outdated version), `422` invalid input, `429` limit reached.
 

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 
 from .db import Rule, Service
+from .processors import PROCESSORS as _PROCESSOR_FUNCTIONS
 from .live_models import LiveIdentity, LiveResource, LiveSource
 from .models import Actor, RuleVersion, Workflow
 
@@ -25,7 +26,8 @@ DIMENSION_VALUES = {
     "sharing": {"NONE", "SERVICE_PROVIDERS_ONLY", "PARTNERS", "SALE"},
     "human_review": {"NONE", "ABUSE_ONLY", "PERMITTED"},
 }
-PROCESSORS = {"code_findings", "invoice_fields", "ticket_classify", "contract_review", "summarize", "word_count"}
+# Every processor the receiving services offer (privora/processors.py is the single list).
+PROCESSORS = frozenset(_PROCESSOR_FUNCTIONS)
 VAULT_SUFFIXES = {".md", ".txt", ".py", ".js", ".ts", ".sql", ".csv", ".json", ".eml"}
 MAX_VAULT_BYTES = 64_000
 

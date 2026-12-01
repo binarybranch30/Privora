@@ -1088,6 +1088,30 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                     cancelled += 1
         return {"cancelled": cancelled}
 
+    @app.post("/api/sandbox/reset", dependencies=[Depends(mutation)])
+    async def reset_sandbox():
+        """Between Sandbox testers: cancel every held request (reason SANDBOX_RESET), then read every service's terms
+        again so a reset Policy Sandbox site is seen at once. Tasks and their events are kept; nothing is deleted."""
+        if registry.workspace.environment != "sandbox":
+            raise HTTPException(403, "Reset is available only in Sandbox workspaces")
+        async with lock:
+            with db_factory() as db:
+                ids = list(db.scalars(select(Task.id).where(Task.status == "WAITING_POLICY")))
+            cancelled = 0
+            for task_id in ids:
+                with suppress(TaskError):  # it may have resumed or expired since the list was read
+                    queue.cancel(task_id, reason="SANDBOX_RESET")
+                    cancelled += 1
+        refreshed = {}
+        for service_id in registered:
+            try:
+                refreshed[service_id] = (await refresh(service_id))["status"]
+            except Exception as error:  # noqa: BLE001 - one unreadable service must not stop the reset
+                LOG.warning("Reset: re-reading %s failed (%s)", service_id, type(error).__name__)
+                refreshed[service_id] = "FETCH_FAILED"
+        LOG.info("Sandbox reset: %s held requests cancelled", cancelled)
+        return {"cancelled": cancelled, "refreshed": refreshed}
+
     @app.post("/api/workload/session", dependencies=[Depends(mutation)])
     async def start_workload(body: WorkloadInput | None = None):
         if registry.workspace.environment != "sandbox":
