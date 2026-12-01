@@ -111,3 +111,13 @@ export type RuleChangeResult = { version: number; approvals_withdrawn: number; p
 export type RuleVersion = { rule_id: string; version: number; summary: string; current: boolean; created_at: string;
   reason?: string | null; created_by?: string;
   requirements: { CONFIDENTIAL: { training: string[]; retention_max_days: number; sharing: string[]; human_review: string[] }; PUBLIC: { allow: boolean } } };
+
+export type BlastRadius = {
+  service: { id: string; name: string }; current_version: number | null; approved_version: number | null;
+  versions: { version: number | null; from: string | null; until: string | null; deliveries: number; confidential_deliveries: number;
+    confidential_documents: number; bytes: number; departments: string[];
+    documents: { id: string; title: string; classification: string; deliveries: number; bytes: number; first: string | null; last: string | null; agents: string[] }[];
+    agents: { id: string; name: string; department: string; deliveries: number; confidential_deliveries: number }[] }[];
+  held: { tasks: number; documents: { id: string; title: string; held: number; agents: string[] }[] };
+  registered: { workflows: number; agents: string[]; documents: { id: string; title: string; classification: string }[] };
+};

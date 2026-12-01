@@ -6,6 +6,7 @@ import { api, type Provider, type ServiceDetail } from "@/lib/api";
 import { ago, reason, valueText } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
 import { fetchProblem } from "./add-provider";
+import { BlastRadius } from "./blast";
 import { Empty, Pill } from "./ui";
 
 const ORIGIN: Record<string, string> = {
@@ -192,6 +193,8 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
 
     {data.kind === "PROVIDER" && data.status === "APPROVED" && data.approved_version === data.current_version &&
       <WithdrawBox workspace={workspace} service={data} done={refresh} />}
+
+    {data.kind === "PROVIDER" && <BlastRadius workspace={workspace} serviceId={data.id} mode="service" />}
 
     {data.content && <section>
       <button className="btn" onClick={() => setShowTerms(value => !value)}>{showTerms ? "Hide" : "Show"} the full text Privora read</button>

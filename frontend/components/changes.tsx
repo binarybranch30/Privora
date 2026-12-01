@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api, type ChangeBrief, type ChangeDetail } from "@/lib/api";
 import { ago, reason, stance } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
+import { BlastRadius } from "./blast";
 import { Avatar, Classification, Empty, Pill, Trace } from "./ui";
 
 export function ChangesView({ workspace, selected, openTask }: { workspace: string; selected?: string; openTask: (id: string) => void }) {
@@ -120,10 +121,8 @@ function Investigation({ workspace, id, openTask }: { workspace: string; id: num
       </button>)}</div>
     </section>}
 
-    {data.review_candidates.length > 0 && <section>
-      <h3 style={{ marginBottom: 6 }}>Sent under the earlier terms</h3>
-      <p className="faint" style={{ fontSize: 13, marginBottom: 10 }}>{data.review_candidates.length} confidential documents were delivered while version {data.previous_version} applied. A change can’t recall them; they are listed for review.</p>
-    </section>}
+    {data.previous_version !== null && data.relevance !== "UNRELATED" &&
+      <BlastRadius workspace={workspace} serviceId={data.service_id} version={data.previous_version} mode="change" />}
 
     {isCurrent && <section className="panel panel-pad" style={{ display: "grid", gap: 12 }}>
       <h3>Approve this version anyway?</h3>
