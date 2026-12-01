@@ -11,7 +11,7 @@ def registry():
 
 
 def test_production_has_an_agent_that_can_send_to_a_registered_provider(registry):
-    assert registry.workspace.environment == "production" and registry.workspace.auto_authorize is False
+    assert registry.workspace.environment == "production" and registry.workspace.auto_authorize is True
     agent = {actor.id for actor in registry.actors}
     assert "claude-code" in agent
     for workflow in registry.workflows:

@@ -24,6 +24,9 @@ class RuleVersion(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     requirements: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # Why this version exists and where it came from: "config" (registry file) or "dashboard".
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
 class PolicyClaim(Base):

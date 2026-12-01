@@ -758,3 +758,70 @@ def test_alert_webhook_must_be_https():
     check_webhook_url("http://127.0.0.1:9000/hook")
     with pytest.raises(ValueError):
         check_webhook_url("http://hooks.example/x")
+
+
+async def test_admin_edits_the_rule_as_new_versions(harness):
+    build, policies, db_factory = harness
+    app = build()   # Sandbox registry: automatic approval on, rule v1 allows 30 days' retention; policies keep 14
+    queue, refresh = app.state.queue, app.state.refresh
+    base = {"training": ["PROHIBITED", "OPT_IN"], "sharing": ["NONE", "SERVICE_PROVIDERS_ONLY"],
+            "human_review": ["NONE", "ABUSE_ONLY"], "public_allowed": True}
+    async with app.router.lifespan_context(app), \
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as http:
+        headers = {"X-Privora-Live": "1"}
+        assert (await http.post("/api/rules", json=base | {"retention_max_days": 7, "reason": "no session"})).status_code == 401
+        await http.post("/api/session", json={"secret": ADMIN}, headers=headers)
+        auth = headers | {"Cookie": "privora_session=" + http.cookies.get("privora_session", path="/api/ws/sandbox")}
+        await refresh("coder")
+        await refresh("helpdesk")
+        queue.submit("ana", "ana-review", "secret-code", "before")
+        await drain(queue)
+        assert statuses(db_factory)["before"][0] == "DELIVERED"
+
+        # Bad input is refused; a missing mutation header is refused; repeating the current rule is refused.
+        assert (await http.post("/api/rules", headers=auth, json=base | {"training": ["SOMETIMES"], "retention_max_days": 7,
+                                                                           "reason": "Typo in the training value"})).status_code == 422
+        assert (await http.post("/api/rules", headers={"Cookie": auth["Cookie"]},
+                                json=base | {"retention_max_days": 7, "reason": "Missing the header"})).status_code == 403
+        assert (await http.post("/api/rules", headers=auth, json=base | {"retention_max_days": 30,
+                                                                           "reason": "Same as the current rule"})).status_code == 409
+
+        # A reviewer attests to Helpdesk; then a stricter rule: 7 days. Automatic approvals that no longer meet it
+        # are withdrawn (Coder); the reviewer's attestation stays (Helpdesk).
+        with db_factory() as db:
+            version = db.get(Service, "helpdesk").current_version
+        assert (await http.post("/api/services/helpdesk/review", headers=auth,
+                                json={"version": version, "evidence": "Contract caps retention at 7 days."})).status_code == 200
+        stricter = await http.post("/api/rules", headers=auth, json=base | {"retention_max_days": 7, "summary": "Keep it a week",
+                                                                              "reason": "Legal asked for a one-week maximum"})
+        assert stricter.status_code == 200 and stricter.json()["version"] == 2 and stricter.json()["approvals_withdrawn"] == 1
+        with db_factory() as db:
+            assert db.get(Service, "coder").status == "REVIEW_REQUIRED" and db.get(Service, "coder").reason == "RULE_CHANGED"
+            assert db.get(Service, "helpdesk").status == "APPROVED"
+        queue.submit("ana", "ana-review", "secret-code", "under-v2")
+        queue.submit("ana", "ana-public", "public-note", "public-under-v2")
+        await drain(queue)
+        assert statuses(db_factory)["under-v2"] == ("WAITING_POLICY", "RETENTION_EXCEEDS_LIMIT")
+        assert statuses(db_factory)["public-under-v2"][0] == "DELIVERED"
+
+        # A looser rule approves Coder again at once (automatic approval) and releases the held work.
+        looser = await http.post("/api/rules", headers=auth, json=base | {"retention_max_days": 30,
+                                                                            "reason": "Back to thirty days after review"})
+        assert looser.status_code == 200 and looser.json()["version"] == 3 and looser.json()["providers_approved"] == 1
+        await drain(queue)
+        assert statuses(db_factory)["under-v2"][0] == "DELIVERED"
+
+        rules = (await http.get("/api/rules", headers=auth)).json()
+        assert [r["version"] for r in rules] == [3, 2, 1] and rules[0]["current"] and not rules[1]["current"]
+        assert rules[1]["reason"] == "Legal asked for a one-week maximum" and rules[1]["created_by"] == "dashboard"
+        assert rules[1]["requirements"]["CONFIDENTIAL"]["retention_max_days"] == 7 and rules[2]["created_by"] == "config"
+        with db_factory() as db:   # earlier decisions still name the rule version they were made under
+            first = db.scalar(select(Task).where(Task.client_task_id == "before"))
+            assert first.rule_version == 1
+
+    # A restart with the same registry file (rule version 1) keeps the dashboard's version 3.
+    app = build()
+    async with app.router.lifespan_context(app):
+        from privora.db import Rule
+        with db_factory() as db:
+            assert db.get(Rule, "test-rule").current_version == 3

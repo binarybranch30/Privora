@@ -1,12 +1,13 @@
 # Production: real, published provider terms. Nothing here is simulated.
-# Public terms may not describe an organisation's own agreement with a provider, so no
-# version is approved automatically: a reviewer approves each one with evidence.
+# A version whose published terms clearly meet every requirement of the rule is approved
+# automatically. Anything else (including terms that don't state one of the four topics) waits for a
+# reviewer, who approves it with evidence such as the organisation's own agreement.
 
 [workspace]
 id = "production"
 name = "Production"
 environment = "production"
-auto_authorize = false
+auto_authorize = true         # only when the published terms meet every requirement; never on "not stated"
 check_seconds = 900          # read every policy every 15 minutes
 stale_seconds = 7200         # confidential transfers need a successful read within 2 hours
 task_ttl_minutes = 1440

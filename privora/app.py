@@ -37,8 +37,9 @@ from .live_fetch import FetchError, SiteScope, fetch_live_policy, fixture_url, p
 from .live_models import LiveIdentity, LiveResource, LiveReview, LiveSource
 from .mcp_common import locked_service
 from .models import Actor, PolicyClaim, RuleVersion, Task, TaskEvent, Workflow, WorkloadSession
-from .policy_state import approve_current, record_observation, revoke_current, version_row, version_states
-from .registry import load_registry, sync_registry, token_hash
+from .policy_state import (apply_rule_change, approve_current, current_requirements, record_observation, revoke_current,
+                           version_row, version_states)
+from .registry import ConfidentialRequirements, load_registry, sync_registry, token_hash
 from .tasks import TaskError, TaskQueue, active_session, aware, delivery_view, evaluate, status_counts, task_view
 
 LOG = logging.getLogger(__name__)
@@ -54,6 +55,25 @@ class Login(BaseModel):
 class ReviewInput(BaseModel):
     version: Annotated[int, Field(ge=1)]
     evidence: Annotated[str, Field(min_length=10, max_length=2000)]
+
+
+def same_rule(left, right):
+    """Two requirement maps that differ only in the order of their lists are the same rule."""
+    def canonical(requirements):
+        return {section: {key: sorted(value) if isinstance(value, list) else value for key, value in values.items()}
+                for section, values in requirements.items()}
+    return canonical(left) == canonical(right)
+
+
+class RuleInput(BaseModel):
+    """A new rule version from the dashboard. The values are checked exactly like the registry file's."""
+    training: list[str] = Field(min_length=1)
+    retention_max_days: Annotated[int, Field(ge=0, le=3650)]
+    sharing: list[str] = Field(min_length=1)
+    human_review: list[str] = Field(min_length=1)
+    public_allowed: bool = True
+    summary: Annotated[str, Field(max_length=500)] = ""
+    reason: Annotated[str, Field(min_length=10, max_length=2000)]
 
 
 class RevokeInput(BaseModel):
@@ -283,6 +303,8 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     async def lifespan(_):
         with db_factory.begin() as db:
             sync_registry(db, registry, actor_tokens=settings.actor_tokens, url_check=url_check)
+            # A rule raised in the registry file takes effect like a dashboard edit.
+            apply_rule_change(db, db.get(Rule, registry.rule.id), auto_authorize=registry.workspace.auto_authorize)
         queue.recover()
         if alerts:
             with db_factory() as db:
@@ -367,7 +389,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         source = db.get(LiveSource, service.id)
         current = version_row(db, service.id, service.current_version)
         states = version_states(db, current)
-        requirement = db.get(RuleVersion, (registry.rule.id, registry.rule.version))
+        requirement = current_requirements(db, db.get(Rule, registry.rule.id))
         checks = {step.check: step.result for step in requirement_steps(states, requirement.requirements["CONFIDENTIAL"])} if states else {}
         counts = dict(db.execute(select(Task.status, func.count()).where(Task.provider_id == service.id).group_by(Task.status)).all())
         return {
@@ -385,9 +407,11 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     @app.get("/api/workspace", dependencies=[Depends(admin)])
     async def workspace():
         with db_factory() as db:
-            rule = db.get(RuleVersion, (registry.rule.id, registry.rule.version))
-        return jsonable_encoder({**registry.workspace.model_dump(), "rule": {"id": registry.rule.id, "version": registry.rule.version,
-                                 "summary": registry.rule.summary, "requirements": rule.requirements if rule else {}}})
+            rule = current_requirements(db, db.get(Rule, registry.rule.id))
+            return jsonable_encoder({**registry.workspace.model_dump(), "rule": {
+                "id": registry.rule.id, "version": rule.version if rule else None,
+                "summary": (rule.summary if rule else "") or registry.rule.summary,
+                "requirements": rule.requirements if rule else {}}})
 
     @app.get("/api/overview", dependencies=[Depends(admin)])
     async def overview():
@@ -557,10 +581,40 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     @app.get("/api/rules", dependencies=[Depends(admin)])
     async def rules():
         with db_factory() as db:
+            current = db.get(Rule, registry.rule.id)
             rows = db.scalars(select(RuleVersion).where(RuleVersion.rule_id == registry.rule.id).order_by(RuleVersion.version.desc()))
             return jsonable_encoder([{"rule_id": r.rule_id, "version": r.version, "summary": r.summary,
                                       "requirements": r.requirements, "created_at": r.created_at,
-                                      "current": r.version == registry.rule.version} for r in rows])
+                                      "reason": r.reason, "created_by": r.created_by or "config",
+                                      "current": bool(current and r.version == current.current_version)} for r in rows])
+
+    @app.post("/api/rules", dependencies=[Depends(mutation)])
+    async def change_rule(body: RuleInput):
+        """Create the next rule version. Earlier versions never change, so past decisions stay explainable.
+        Approvals are brought in line at once and held work is re-checked against the new version."""
+        try:
+            confidential = ConfidentialRequirements(training=body.training, retention_max_days=body.retention_max_days,
+                                                    sharing=body.sharing, human_review=body.human_review)
+        except ValueError as problem:
+            raise HTTPException(422, str(problem)) from None
+        requirements = {"CONFIDENTIAL": {name: sorted(set(value)) if isinstance(value, list) else value
+                                         for name, value in confidential.model_dump().items()},
+                        "PUBLIC": {"allow": body.public_allowed}}
+        async with lock:
+            with db_factory.begin() as db:
+                rule = db.get(Rule, registry.rule.id)
+                current = current_requirements(db, rule)
+                if current and same_rule(current.requirements, requirements):
+                    raise HTTPException(409, "These requirements are the same as the current rule version")
+                number = (db.scalar(select(func.max(RuleVersion.version)).where(RuleVersion.rule_id == rule.id)) or 0) + 1
+                db.add(RuleVersion(rule_id=rule.id, version=number, requirements=requirements,
+                                   summary=" ".join(body.summary.split()), reason=body.reason.strip(), created_by="dashboard"))
+                db.flush()
+                rule.current_version, rule.allow_public = number, body.public_allowed
+                counts = apply_rule_change(db, rule, auto_authorize=registry.workspace.auto_authorize)
+            resumed = queue.reconcile_waiting()
+        return {"version": number, "approvals_withdrawn": counts["withdrawn"], "providers_approved": counts["approved"],
+                "held_work_released": resumed or 0}
 
     def audit_rows(db, limit, *, with_events):
         """The newest tasks with what an auditor needs (and, for JSON, their events). Loads related rows in bulk."""

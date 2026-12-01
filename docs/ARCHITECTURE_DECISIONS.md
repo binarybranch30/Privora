@@ -99,3 +99,10 @@ The user explicitly approved these four decisions in the project conversation.
 - With no key, an HTTP error, a refusal, or no answer within 30 seconds, the local stand-in does the work and the receipt records `handled_by: "LOCAL_FALLBACK"` with the reason. Task views then say "Privora local stand-in (Anthropic unavailable)"; only a stored API response is reported as "Anthropic API" with `left_this_machine: true`. The gateway allows 75 seconds for a remote receiver (30 for local ones) so the fallback has time to run.
 - No schema change: who handled the work is part of the stored result.
 
+
+## Automatic approval in Production, and editable rule versions · Approved 2026-12-01
+
+- Requested by the product owner: Production approves a version automatically when its published terms clearly meet every requirement (`auto_authorize = true`). "Not stated" and unclear wording never qualify, so in practice most real providers still need a reviewer.
+- The rule can be changed from the dashboard: `POST /api/rules` creates the next rule version with a required written reason. Versions never change once created; every decision keeps the rule version it was made under. Additive migration `c4e5f6a7b8c9` adds `rule_versions.reason` and `created_by` (`config` or `dashboard`).
+- On a rule change (from the dashboard, or a higher version in the registry file at startup) `apply_rule_change` withdraws automatic and carried-forward approvals that no longer meet the rule (reason `RULE_CHANGED`), keeps reviewers' approvals (attestations), approves providers that now meet it when automatic approval is on (unless a reviewer withdrew that meaning), and held work is re-checked. An automatic approval is no longer carried forward to a new version that fails the current rule.
+- The registry file supplies the starting rule; dashboard versions are newer and survive restarts; a higher version in the file wins over them.

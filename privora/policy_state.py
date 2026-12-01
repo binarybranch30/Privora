@@ -80,6 +80,10 @@ def record_observation(db, service: Service, content: str, *, rule, auto_authori
     # A withdrawn approval sticks to its meaning: a reworded version is neither carried forward
     # nor approved automatically until a reviewer approves it again.
     revoked = meaning_revoked(db, service.id, meaning, exclude=version.id)
+    # An automatic approval only ever meant "these terms met the rule". After a rule change it is carried
+    # forward only if the terms still meet it; a reviewer's attestation carries forward regardless.
+    if carried and not meets and approved_before.authorized_by != "ADMIN_REVIEW":
+        carried = False
     if revoked:
         carried = False
         service.status, service.approved_version, service.approval_origin = "REVIEW_REQUIRED", None, None
@@ -121,6 +125,38 @@ def record_observation(db, service: Service, content: str, *, rule, auto_authori
     db.add(change)
     db.flush()
     return version, change
+
+
+def apply_rule_change(db, rule, *, auto_authorize):
+    """Bring every service's approval in line with the rule's current version. Returns counts.
+
+    A reviewer's approval stays: it is an attestation that holds whatever the published terms say.
+    An automatic or carried-forward approval only meant "the terms met the rule", so it is withdrawn
+    when they no longer meet it (reason RULE_CHANGED). With automatic approval on, a current version
+    that now meets the rule is approved, unless a reviewer withdrew approval for that meaning."""
+    requirement = current_requirements(db, rule)
+    counts = {"withdrawn": 0, "approved": 0}
+    if requirement is None:
+        return counts
+    for service in db.scalars(select(Service).where(Service.enabled.is_(True), Service.current_version.is_not(None))):
+        version = version_row(db, service.id, service.current_version)
+        if version is None:
+            continue
+        meets = requirements_met(version_states(db, version), requirement.requirements["CONFIDENTIAL"])
+        approved = service.approved_version == service.current_version
+        if approved:
+            if service.approval_origin != "ADMIN_REVIEW" and not meets:
+                service.status, service.approved_version, service.approval_origin = "REVIEW_REQUIRED", None, None
+                service.verified_no_training = False
+                service.reason = "RULE_CHANGED"
+                counts["withdrawn"] += 1
+        elif auto_authorize and meets and not meaning_revoked(db, service.id, version.claims_digest):
+            _authorize(service, version, "AUTO")
+            service.reason = "CLAIMS_MEET_REQUIREMENTS"
+            counts["approved"] += 1
+        elif not meets and service.reason != "APPROVAL_REVOKED":
+            service.reason = "POLICY_CONFLICTS_WITH_RULE"
+    return counts
 
 
 def _authorize(service, version, origin):

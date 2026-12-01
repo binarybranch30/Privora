@@ -239,12 +239,20 @@ def sync_registry(db, registry, *, actor_tokens=None, url_check=None):
         db.flush()
     existing_rule = db.get(RuleVersion, (registry.rule.id, registry.rule.version))
     if existing_rule is None:
-        db.add(RuleVersion(rule_id=registry.rule.id, version=registry.rule.version,
-                           summary=registry.rule.summary, requirements=registry.rule.requirements()))
+        db.add(RuleVersion(rule_id=registry.rule.id, version=registry.rule.version, summary=registry.rule.summary,
+                           requirements=registry.rule.requirements(), created_by="config",
+                           reason="Defined in the workspace registry file"))
+        db.flush()
     elif existing_rule.requirements != registry.rule.requirements():
-        raise ValueError("A published rule version cannot change. Increase the rule version instead.")
-    rule.current_version = registry.rule.version
-    rule.allow_public = registry.rule.public_allowed
+        raise ValueError(f"Rule version {registry.rule.version} already exists with different requirements: a published "
+                         "rule version cannot change (versions may also be created in the dashboard). "
+                         "Use a higher version number in the registry file.")
+    # The registry file supplies the starting rule. Versions created later in the dashboard are newer
+    # and win; a higher version in the file wins over them in turn.
+    if rule.current_version is None or registry.rule.version > rule.current_version:
+        rule.current_version = registry.rule.version
+    current = db.get(RuleVersion, (rule.id, rule.current_version))
+    rule.allow_public = bool(current.requirements["PUBLIC"]["allow"]) if current else registry.rule.public_allowed
 
     for source in registry.sources:
         _service(db, source.id, source.name, "SOURCE", source.policy_url, source.fixture, url_check)

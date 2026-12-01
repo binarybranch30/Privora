@@ -61,7 +61,7 @@ Claude Code 2.1.332, connected to `http://127.0.0.1:8001/mcp/` with the `claude-
 
 ## Production terms
 
-All Production providers are read from their live public websites. None is approved automatically.
+All Production providers are read from their live public websites. Automatic approval is on (1 December 2026), and none of the 14 real providers qualified: each page leaves at least one of the four topics unstated.
 
 ## Backend gaps: tasks A–F (1 December 2026)
 
