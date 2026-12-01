@@ -51,7 +51,6 @@ async def test_attestation_does_not_cover_new_unclear_wording(harness):
     assert statuses(db_factory)["c1"][0] == "WAITING_POLICY", statuses(db_factory)["c1"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="EDGE-17: review accepts evidence that is only whitespace")
 async def test_review_needs_real_evidence(harness):
     build, policies, _ = harness
     policies["coder"] = TRAINING
@@ -63,7 +62,6 @@ async def test_review_needs_real_evidence(harness):
     assert blank.status_code == 422
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="EDGE-18: identical text at a different final URL creates a new version on every read")
 async def test_same_text_from_alternating_urls_is_not_a_new_version(tmp_path):
     url = f"sqlite:///{(tmp_path / 'ws.db').as_posix()}"
     config = Config("alembic.ini")

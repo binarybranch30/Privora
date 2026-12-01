@@ -59,7 +59,9 @@ def record_observation(db, service: Service, content: str, *, rule, auto_authori
     service.last_checked = now()
     previous = version_row(db, service.id, service.current_version)
     digest = hashlib.sha256(content.encode()).hexdigest()
-    if previous and previous.digest == digest and previous.source == service.source:
+    # A new version means new text. The same text served at another final address (a CDN or locale
+    # redirect) is not a change; service.source already records where it was last read.
+    if previous and previous.digest == digest:
         return previous, None
 
     claims = extract_claims(content)

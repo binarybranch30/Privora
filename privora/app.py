@@ -12,6 +12,7 @@ import logging
 import re
 import secrets
 import time
+import unicodedata
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -22,7 +23,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from mcp.server.fastmcp import Context, FastMCP
-from pydantic import BaseModel, Field, SecretStr, StringConstraints
+from pydantic import BaseModel, Field, SecretStr, StringConstraints, field_validator
 from sqlalchemy import func, select
 from starlette.responses import JSONResponse
 
@@ -54,7 +55,16 @@ class Login(BaseModel):
 
 class ReviewInput(BaseModel):
     version: Annotated[int, Field(ge=1)]
-    evidence: Annotated[str, Field(min_length=10, max_length=2000)]
+    evidence: Annotated[str, Field(max_length=2000)]
+
+    @field_validator("evidence")
+    @classmethod
+    def real_evidence(cls, value):
+        # Whitespace is not evidence: strip first, then require real text.
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("Evidence must be at least 10 characters")
+        return value
 
 
 def same_rule(left, right):
@@ -107,6 +117,31 @@ AUDIT_EXPORT_LIMIT = 10_000
 AUDIT_COLUMNS = ["task_id", "created_at", "updated_at", "actor_id", "actor_name", "workflow_id", "workflow_name",
                  "document_id", "document_title", "classification", "provider_id", "provider_name", "policy_version",
                  "rule_version", "status", "decision", "reason", "delivered_at", "handled_by"]
+
+
+TRACKING_PARAMETER = re.compile(r"utm_.*|ref|source|fbclid|gclid|mc_cid|mc_eid", re.I)
+
+
+def canonical_address(url):
+    """The address to watch: tracking parameters and a trailing slash (except the root) removed."""
+    parsed = httpx.URL(url)
+    kept = [(key, value) for key, value in parsed.params.multi_items() if not TRACKING_PARAMETER.fullmatch(key)]
+    return str(httpx.URL(parsed.copy_with(path=parsed.path.rstrip("/") or "/", query=None), params=kept or None))
+
+
+def address_key(url):
+    """Two addresses with the same key are the same page: www. and the spellings above don't count."""
+    parsed = httpx.URL(canonical_address(url))
+    host = parsed.host.lower()
+    return host.removeprefix("www."), parsed.path, parsed.query
+
+
+def provider_id_base(name, host):
+    """A readable id: the name in ASCII (Bücher -> bucher), or the domain label when nothing ASCII is left."""
+    def slug(text):
+        plain = "".join(char for char in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(char))
+        return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:40]
+    return slug(name) or slug(registrable_domain(host).split(".")[0]) or "provider"
 
 
 def iso(value):
@@ -699,6 +734,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 # Not sure which page is the policy: track nothing and let the person choose.
                 return jsonable_encoder({"status": "NEEDS_CHOICE", "name": found.name, "discovery": found.public()})
             url, name = found.chosen.url, name or found.name
+        url = canonical_address(url)
         if not name:
             label = registrable_domain(entered.host).split(".")[0]
             name = label[:1].upper() + label[1:]
@@ -707,7 +743,10 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         async with lock:
             with db_factory.begin() as db:
                 watched = catalogue(db)
-                same = db.scalar(select(LiveSource).where(LiveSource.configured_url == url))
+                key = address_key(url)
+                matching = [item for item in db.scalars(select(LiveSource).order_by(LiveSource.service_id))
+                            if address_key(item.configured_url) == key]
+                same = next((item for item in matching if item.service_id in watched), matching[0] if matching else None)
                 if same and same.service_id in watched:
                     raise HTTPException(409, f"Already watching this address as {watched[same.service_id].name}")
                 if sum(1 for item in watched.values() if getattr(item, "added", False)) >= MAX_ADDED_PROVIDERS:
@@ -717,7 +756,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                     service = db.get(Service, same.service_id)
                     service.enabled, service.name, service_id = True, name, service.id
                 else:
-                    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "provider"
+                    base = provider_id_base(name, entered.host)
                     service_id, number = base, 2
                     while db.get(Service, service_id) is not None or service_id in registered:
                         service_id, number = f"{base}-{number}", number + 1
@@ -746,8 +785,11 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         async with lock:
             with db_factory.begin() as db:
                 service = locked_service(db, service_id)
+                if service is None or not service.enabled:
+                    # A removed provider is no longer watched, so it cannot be approved.
+                    raise HTTPException(404, "Service not found")
                 source = db.get(LiveSource, service_id)
-                if not service or service.current_version != body.version:
+                if service.current_version != body.version:
                     raise HTTPException(409, "Review must reference the current policy version")
                 if source and source.fetch_status != "OK":
                     raise HTTPException(409, "Refresh the policy successfully before reviewing it")
