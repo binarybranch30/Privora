@@ -16,7 +16,7 @@ const FILTERS = [
 
 export function ActivityView({ workspace, openTask }: { workspace: string; openTask: (id: string) => void }) {
   const [filter, setFilter] = useState("");
-  const { data, error } = usePoll(signal => api<Task[]>(workspace, `tasks?limit=100${filter ? "&status=" + filter : ""}`, { signal }), 2000, workspace + filter);
+  const { data, error } = usePoll(signal => api<Task[]>(workspace, `tasks?limit=50${filter ? "&status=" + filter : ""}`, { signal }), 4000, workspace + filter);
   const now = useNow();
   return <div className="view">
     <header className="page-head"><div><h1><TypeText text="Activity" speed={70} delay={120} /></h1>
