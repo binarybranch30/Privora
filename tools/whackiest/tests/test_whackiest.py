@@ -300,3 +300,71 @@ def test_regeneration_replaces_only_the_block_and_is_stable(tmp_path):
     third, _, source = readme.generate(root, use_ai=False)
     assert source == "rules" and "Intro, edited by hand." in third and "`/cart`" in third
     assert third.count(readme.BEGIN) == 1
+
+
+# ---------------------------------------------------------------- understanding the code (codemap)
+
+def code_repo(tmp_path):
+    return make(tmp_path, {
+        "README.md": "# Shop\n\nOrders for small shops.\n",
+        "requirements.txt": "fastapi\nmcp\n",
+        "shop/__init__.py": "",
+        "shop/orders.py": '"""Order book: create, list and cancel customer orders."""\n',
+        "shop/server.py": '"""Shop API and the MCP gateway agents call."""\nmcp = FastMCP("Shop gateway")\n\n'
+                          "@app.get('/api/orders')\ndef list_orders():\n    pass\n\n"
+                          "@app.post('/api/orders/{order_id}/cancel')\nasync def cancel_order(order_id: str):\n"
+                          '    """Cancel an order that has not shipped."""\n\n'
+                          '@mcp.tool(title="Place an order")\ndef place_order(sku: str) -> dict:\n    """Places it."""\n',
+        "shop/vault.py": '"""Private store of invoices, served to the gateway only."""\nserver = FastMCP("Invoice vault")\n\n'
+                         "@server.tool()\ndef get_invoice(number: str):\n    \"\"\"Return one stored invoice.\"\"\"\n",
+        "shop/cli.py": '"""Shop administration."""\nimport argparse\nsub = argparse.ArgumentParser().add_subparsers()\n'
+                       "sub.add_parser('reindex', help='Rebuild the order index')\n\nif __name__ == '__main__':\n    pass\n",
+        "tools/helper/cli.py": "sub.add_parser('suggest')\n",
+        "tests/test_api.py": "@app.get('/api/test-only')\ndef t():\n    pass\n",
+        "fixtures/sample_service.py": "@app.get('/api/fake')\ndef fake():\n    pass\n",
+        "docs/SECURITY.md": "# Security model\n\n## Trust boundaries\n\nAgents never see invoices directly. More text.\n\n"
+                            "## Secrets\n\n- Keys live in the environment only.\n",
+    })
+
+
+def test_codemap_reads_what_the_product_does_and_ignores_tooling(tmp_path):
+    root = code_repo(tmp_path)
+    facts = readme.gather(root)
+    code = facts.code
+    assert facts.commands == ["reindex"], "commands from tools/ are not the product's"
+    assert [c.invocation for c in code.commands] == ["python -m shop.cli reindex"] and code.commands[0].help == "Rebuild the order index"
+    assert sorted(f"{e.method} {e.path}" for e in code.endpoints) == ["GET /api/orders", "POST /api/orders/{order_id}/cancel"]
+    tools = {(t.server, t.name, t.title) for t in code.tools}
+    assert tools == {("Shop gateway", "place_order", "Place an order"), ("Invoice vault", "get_invoice", "Return one stored invoice.")}
+    assert code.servers["Invoice vault"] == "Private store of invoices, served to the gateway only."
+    assert ("shop/orders.py", "Order book: create, list and cancel customer orders.") in [(c.path, c.summary) for c in code.components]
+
+
+def test_features_group_tools_by_server_and_api_by_area(tmp_path):
+    root = code_repo(tmp_path)
+    facts = readme.gather(root)
+    features = readme._features(facts)
+    assert 'MCP server "Shop gateway"' in features and "`place_order` (place an order)" in features
+    assert 'MCP server "Invoice vault"' in features and "served to the gateway only" in features
+    # The area is described by the module of the same name, not by one handler's docstring.
+    assert "`/api/orders` (2): list orders, cancel order. Order book: create, list and cancel customer orders." in features
+    assert "`python -m shop.cli reindex` (rebuild the order index)" in features
+    assert "suggest" not in features and "/api/fake" not in features and "test-only" not in features
+
+
+def test_doc_sections_summarise_each_heading(tmp_path):
+    root = code_repo(tmp_path)
+    facts = readme.gather(root)
+    body = readme._from_doc(facts, r"security")
+    assert body.startswith("From [Security model](docs/SECURITY.md):")
+    assert "- **Trust boundaries.** Agents never see invoices directly." in body
+    assert "- **Secrets.** Keys live in the environment only." in body
+
+
+def test_config_excludes_paths_and_facts_reach_claude(tmp_path):
+    root = code_repo(tmp_path)
+    (tmp_path / ".whackiest.json").write_text(json.dumps({"exclude": ["shop/vault.py"]}))
+    facts = readme.gather(root)
+    assert "Invoice vault" not in {t.server for t in facts.code.tools}
+    text = readme.facts_text(facts)
+    assert "shop/orders.py: Order book" in text and "place_order - Place an order" in text and "Trust boundaries" in text
