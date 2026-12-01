@@ -114,7 +114,11 @@ class SanitizeOverride(BaseModel):
 
 class SanitizeInput(BaseModel):
     """A payload to preview. The text is used for this request only and never stored or logged."""
-    text: Annotated[str, Field(min_length=1, max_length=20000)]
+    text: Annotated[str, Field(min_length=1, max_length=200000)]
+    # A pasted payload or a text file read in the browser. Only the kind and the extension are recorded,
+    # never the file name: names like "john_smith_salary.csv" are sensitive themselves.
+    source: Literal["text", "file"] = "text"
+    file_type: Annotated[str, Field(pattern=r"^[a-z0-9]{1,10}$")] | None = None
     agent: Annotated[str, Field(max_length=80)] | None = None
     destination: Annotated[str, Field(max_length=40)] | None = None
     rules: dict[Literal["credential", "financial", "personal", "confidential", "infrastructure"],
@@ -842,7 +846,8 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                   overrides=[item.model_dump() for item in body.overrides], keywords=body.keywords,
                                   reviewed=body.reviewed)
         session = {"id": "AP-" + uuid4().hex[:10].upper(), "at": now(), "agent": body.agent, "destination": body.destination,
-                   "characters": len(body.text), "findings": result.summary["findings"],
+                   "characters": len(body.text), "source": body.source, "file_type": body.file_type if body.source == "file" else None,
+                   "findings": result.summary["findings"],
                    "transformations": result.summary["transformations"], "high_risk": result.summary["high_risk"],
                    "by_category": result.summary["by_category"], "by_severity": result.summary["by_severity"],
                    "actions": sorted({item["action"] for item in result.findings}), "decision": result.decision,

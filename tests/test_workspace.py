@@ -990,12 +990,15 @@ async def test_privacy_autopilot_preview_keeps_no_raw_text(harness):
 
         history = await http.get("/api/sanitize/sessions")
         sessions = history.json()
-        assert len(sessions) == 1 and sessions[0]["decision"] == "BLOCK" and sessions[0]["findings"] == 4
+        assert len(sessions) == 1 and sessions[0]["decision"] == "BLOCK" and sessions[0]["findings"] == 4 and sessions[0]["source"] == "text"
         # Metadata only: neither the text nor any detected value is kept.
         for secret in ("John Smith", "john.smith@gmail.com", "Hunter2pass", "482917", "Customer"):
             assert secret not in history.text
 
-        assert (await http.post("/api/sanitize/preview", json={"text": "x" * 20001})).status_code == 422
+        assert (await http.post("/api/sanitize/preview", json={"text": "x" * 200001})).status_code == 422
+        named = (await http.post("/api/sanitize/preview", json={"text": "Mail jo@example.com", "source": "file", "file_type": "csv"})).json()
+        assert named["session"]["source"] == "file" and named["session"]["file_type"] == "csv"
+        assert (await http.post("/api/sanitize/preview", json={"text": "hi", "source": "file", "file_type": "../x"})).status_code == 422
         assert (await http.post("/api/sanitize/preview", json={"text": "hi", "destination": "mars"})).status_code == 422
         assert (await http.post("/api/sanitize/preview", json={"text": "hi", "rules": {"personal": "launch"}})).status_code == 422
         assert (await http.post("/api/sanitize/preview", json={"text": "hi"}, headers={"X-Privora-Live": ""})).status_code == 403

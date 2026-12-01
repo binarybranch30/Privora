@@ -16,6 +16,7 @@ Detection is not exhaustive: a payload with no findings is not proven safe.
 """
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import asdict, dataclass, field
 
@@ -174,11 +175,19 @@ def detect(text: str, keywords: list[str] | tuple = ()) -> list[Finding]:
             for match in re.finditer(rf"(?<!\w){re.escape(word)}(?!\w)", text, I):
                 candidates.append(Finding(match.start(), match.end(), "confidential", "custom_keyword", "medium", "high", "custom sensitive keyword"))
     candidates.sort(key=lambda f: (-SEVERITY_RANK[f.severity], -(f.end - f.start), -CONFIDENCE_RANK[f.confidence], f.start))
+    # Kept spans never overlap, so ordered by start they are also ordered by end: checking the
+    # neighbours either side of where a candidate would go is enough (O(n log n), not O(n²)).
+    starts: list[int] = []
     kept: list[Finding] = []
     for item in candidates:
-        if all(item.end <= other.start or item.start >= other.end for other in kept):
-            kept.append(item)
-    return sorted(kept, key=lambda f: f.start)
+        at = bisect.bisect_left(starts, item.start)
+        if at > 0 and kept[at - 1].end > item.start:
+            continue
+        if at < len(kept) and kept[at].start < item.end:
+            continue
+        starts.insert(at, item.start)
+        kept.insert(at, item)
+    return kept
 
 
 # ----------------------------------------------------------------------- rules and decision
@@ -226,7 +235,7 @@ def assess(text: str, *, rules: dict | None = None, destination: str | None = No
     findings = detect(text, keywords)
     tokens: dict[tuple[str, str], str] = {}
     counters: dict[str, int] = {}
-    pieces, cursor = [], 0
+    pieces, cursor, written = [], 0, 0    # `written`: length of the sanitised text so far
     out_findings, transformations, reasons = [], [], []
     blocked, review = [], []
     for index, finding in enumerate(findings):
@@ -256,9 +265,12 @@ def assess(text: str, *, rules: dict | None = None, destination: str | None = No
             replacement = tokens[key]
         elif action == "mask":
             replacement = _mask(finding, value)
-        pieces.append(text[cursor:finding.start])
-        new_start = sum(len(piece) for piece in pieces)
-        pieces.append(replacement if replacement is not None else value)
+        gap = text[cursor:finding.start]
+        out = replacement if replacement is not None else value
+        pieces.append(gap)
+        new_start = written + len(gap)
+        pieces.append(out)
+        written = new_start + len(out)
         cursor = finding.end
         record = asdict(finding) | {"id": f"F{index + 1:02d}", "action": action, "needs_review": needs_review, "reviewed": verdict,
                                     "label": LABEL[finding.subcategory], "replacement": replacement,

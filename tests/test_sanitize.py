@@ -139,3 +139,16 @@ def test_review_cannot_unblock_a_policy():
     password = span(result, "password")
     # Only low-confidence guesses can be reviewed; a blocked credential stays blocked.
     assert assess(DEVELOPER, reviewed={password: "dismiss"}).decision == "BLOCK"
+
+
+def test_a_large_file_full_of_findings_stays_fast():
+    # 200,000 characters with 10,000 findings: overlap resolution and positions must not be quadratic.
+    import time
+    line = "Customer Priya Rao, priya.rao@example.com, +91 9876543210, account 482917, password: Hunter2pass, host db.prod.internal\n"
+    text = (line * 2000)[:200000]
+    started = time.perf_counter()
+    result = assess(text)
+    assert time.perf_counter() - started < 3
+    assert result.summary["findings"] > 9000
+    for move in result.transformations[-50:]:
+        assert result.sanitised[move["new_start"]:move["new_end"]] == move["replacement"]
