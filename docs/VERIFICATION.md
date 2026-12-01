@@ -152,3 +152,9 @@ Branch `integrate/offline-final` = `master` + Sarthak's `redo-frontend` (PR #2, 
 - Headless Chrome against a copy of the Sandbox database (separate Postgres container and ports): overview with the gate scene, and the CodePilot service page with the blast radius map, in both themes. The map, totals and per-version history follow the theme; no page errors.
 - While porting the redesign onto the task-led UI earlier the same evening, its gate scene was found to poll 200 tasks every 5 seconds (about 1.8 s per call on the Sandbox, blocking the instance); that port was not kept. In `next dev` all pages are slower because they compile on demand; judge speed on a production build.
 - Each admin sign-in holds one of 32 in-memory sessions per instance for 8 hours; many fresh test browsers exhaust them (HTTP 429 "Too many sessions") until the instance restarts.
+
+## Privacy Autopilot, phase 1 (1 December 2026)
+
+- `pytest -q tests/test_sanitize.py`: 27 passed (samples, consistent tokens, no masking of secrets, destination and agent overrides, reviewer confirm/dismiss, review cannot lift a block, Luhn and IBAN checks, eleven supported patterns, four look-alikes that must not match, overlap resolution, positions matching the sanitised text). `test_privacy_autopilot_preview_keeps_no_raw_text`: the session history contains none of the text or detected values; bad input returns 422, missing header 403, no session 401.
+- Headless Chrome against a copy of the Sandbox database: the developer sample returned BLOCK, the internal document BLOCK (it contains an API key), the customer-support sample REVIEW (a name is a guess) and SANITISE after confirming the name, with `[PERSON_01] … [ACCOUNT_ID_01] … [EMAIL_01] … [PHONE_01]`; history showed four sessions; both themes rendered with no page errors.
+
