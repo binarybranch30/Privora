@@ -10,9 +10,17 @@ Authenticate with `Authorization: Bearer <actor token>` (tokens in `secrets/<wor
 | --- | --- | --- |
 | `list_my_workflows` | none | The actor's workflows, each with its provider, operation and registered documents (ID, title, classification) |
 | `submit_task` | `workflow_id`, `resource_id`, `client_task_id` | The task and its status. Idempotent: the same `client_task_id` from the same actor returns the existing task. Rejected if the workflow isn't the actor's or the document isn't in it. |
-| `get_task_status` | `task_id` | Status, reason and, once delivered, the receiving service's result. Waiting is never reported as delivered. |
-| `list_my_tasks` | `limit` (default 20) | The actor's recent tasks |
+| `get_task_status` | `task_id` | Status, reason and, once delivered, the receiving service's result and `delivery` (below). Waiting is never reported as delivered. |
+| `list_my_tasks` | `limit` (default 20) | The actor's recent tasks, each with `delivery` |
 | `get_workload_session` | none | Whether the Sandbox workload is switched on (Sandbox only) |
+
+Every task view (these tools and the dashboard's `/api/tasks`) carries `delivery`: `null` until the task is `DELIVERED`, then who actually processed the document, taken from the registry and the persisted receipt:
+
+```json
+{"provider": "Anthropic API", "handled_by": "Privora local stand-in", "left_this_machine": false}
+```
+
+`handled_by` is `"Privora local stand-in"` (a registry provider whose `receiver` is `"local"`, the default), `"fictional service (local)"` (Sandbox providers), `"Anthropic API"` (only when the receipt records a real API response; then `left_this_machine` is `true`) or `"Privora local stand-in (Anthropic unavailable)"` (an `"anthropic"` receiver that fell back).
 
 Task statuses: `QUEUED`, `RUNNING`, `DELIVERED`, `WAITING_POLICY` (held; resumes on its own), `BLOCKED`, `EXPIRED`, `INTERRUPTED` (outcome uncertain after a crash; never resent), `FAILED`, `CANCELLED`.
 

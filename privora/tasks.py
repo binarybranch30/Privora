@@ -157,7 +157,7 @@ class TaskQueue:
             if existing:
                 if (existing.workflow_id, existing.resource_id) != (workflow_id, resource_id):
                     raise TaskError("This client task ID was already used for a different request")
-                return task_view(db, existing)
+                return task_view(db, existing, self.registry)
             actor = db.get(Actor, actor_id)
             workflow = db.get(Workflow, workflow_id)
             if not actor or not actor.enabled:
@@ -175,7 +175,7 @@ class TaskQueue:
             db.add(task)
             db.flush()
             db.add(TaskEvent(task_id=task.id, status="QUEUED", at=created))
-            view = task_view(db, task)
+            view = task_view(db, task, self.registry)
         self.wake.set()
         return view
 
@@ -341,12 +341,41 @@ class TaskQueue:
                 LOG.warning("Task reconcile pass failed (%s)", type(error).__name__)
 
 
-def task_view(db, task, *, with_receipt=True):
+HANDLED_BY = {
+    "FICTIONAL": "fictional service (local)",
+    "LOCAL": "Privora local stand-in",
+    "LOCAL_FALLBACK": "Privora local stand-in (Anthropic unavailable)",
+    "ANTHROPIC_API": "Anthropic API",
+}
+
+
+def delivery_view(registry, task, provider, receipt):
+    """Who actually processed a delivered document, from the registry and the persisted receipt.
+
+    Only a receipt that records a real provider response counts as having left this machine."""
+    if task.status != "DELIVERED":
+        return None
+    config = registry.provider(task.provider_id) if registry else None
+    recorded = (receipt.result or {}).get("handled_by") if receipt else None
+    if recorded == "ANTHROPIC_API":
+        handled = "ANTHROPIC_API"
+    elif registry and registry.workspace.environment == "sandbox":
+        handled = "FICTIONAL"
+    elif config is not None and config.receiver == "anthropic":
+        handled = "LOCAL_FALLBACK"
+    else:
+        handled = "LOCAL"
+    return {"provider": provider.name if provider else task.provider_id, "handled_by": HANDLED_BY[handled],
+            "left_this_machine": handled == "ANTHROPIC_API"}
+
+
+def task_view(db, task, registry, *, with_receipt=True):
     actor = db.get(Actor, task.actor_id)
     workflow = db.get(Workflow, task.workflow_id)
     resource = db.get(LiveResource, task.resource_id)
     provider = db.get(Service, task.provider_id)
-    receipt = db.get(Receipt, task.id) if with_receipt else None
+    stored = db.get(Receipt, task.id) if with_receipt or task.status == "DELIVERED" else None
+    receipt = stored if with_receipt else None
     return {
         "id": task.id, "client_task_id": task.client_task_id, "status": task.status, "decision": task.decision,
         "reason": task.reason, "actor": {"id": task.actor_id, "name": actor.display_name if actor else task.actor_id,
@@ -358,6 +387,7 @@ def task_view(db, task, *, with_receipt=True):
         "policy_version": task.policy_version, "rule_version": task.rule_version, "policy_change_id": task.policy_change_id,
         "attempts": task.attempts, "created_at": task.created_at, "updated_at": task.updated_at,
         "expires_at": task.expires_at, "delivered_at": task.delivered_at,
+        "delivery": delivery_view(registry, task, provider, stored),
         "receipt": {"received_at": receipt.received_at, "byte_count": receipt.byte_count, "processor": receipt.processor,
                     "receiver": receipt.receiver, "result": receipt.result} if receipt else None,
     }

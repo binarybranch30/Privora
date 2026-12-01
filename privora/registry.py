@@ -83,6 +83,9 @@ class ProviderConfig(BaseModel):
     fixture: bool = False
     # Empty for a provider that is monitored but not yet used by any workflow.
     processors: list[str] = []
+    # Who actually processes delivered work: Privora's local receiving service ("local"),
+    # or the provider's real API ("anthropic", which falls back to the local service).
+    receiver: Literal["local", "anthropic"] = "local"
 
     @field_validator("processors")
     @classmethod

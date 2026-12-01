@@ -1,4 +1,6 @@
 """End-to-end tests for the workspace pipeline: policy -> claims -> decision -> task -> receipt."""
+from contextlib import asynccontextmanager
+
 import httpx
 import pytest
 from alembic import command
@@ -74,9 +76,14 @@ def harness(tmp_path):
             raise policies[name]
         return target, policies[name]
 
-    def build(auto_authorize=True):
-        settings = LiveSettings(url, ADMIN, MCP, frozenset({"policy.example"}), workspace="sandbox", actor_tokens=TOKENS)
-        app = create_app(settings, registry_for(tmp_path, auto_authorize=auto_authorize), fetch=fetch, schedule=False)
+    def build(auto_authorize=True, environment="sandbox", settings_overrides=None, registry_edit=None):
+        settings = LiveSettings(url, ADMIN, MCP, frozenset({"policy.example"}), workspace="sandbox", actor_tokens=TOKENS,
+                                **(settings_overrides or {}))
+        registry = registry_for(tmp_path, auto_authorize=auto_authorize)
+        registry.workspace.environment = environment
+        if registry_edit:
+            registry_edit(registry)
+        app = create_app(settings, registry, fetch=fetch, schedule=False)
         return app
 
     return build, policies, sessions(url)
@@ -400,3 +407,70 @@ async def test_unreadable_terms_keep_the_last_decision_for_the_grace_period(harn
         await refresh("coder")
         await drain(queue)
         assert statuses(db_factory)["after-grace"][0] == "DELIVERED"
+
+
+@asynccontextmanager
+async def admin_client(app):
+    """A dashboard client signed in to the test workspace, with the mutation header set."""
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as http:
+        headers = {"X-Privora-Live": "1"}
+        assert (await http.post("/api/session", json={"secret": ADMIN}, headers=headers)).status_code == 200
+        http.headers.update(headers | {"Cookie": "privora_session=" + http.cookies.get("privora_session", path="/api/ws/sandbox")})
+        http.cookies.clear()
+        yield http
+
+
+async def mcp_call(app, token, name, arguments):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), headers={"Authorization": "Bearer " + token}, timeout=30) as client:
+        async with streamable_http_client("http://127.0.0.1:8002/mcp/", http_client=client) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                return await session.call_tool(name, arguments)
+
+
+async def test_delivery_reports_who_actually_processed_the_document(harness):
+    build, policies, db_factory = harness
+    app = build(auto_authorize=False, environment="production")
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        delivered = queue.submit("ana", "ana-public", "public-note", "p1")
+        held = queue.submit("ana", "ana-review", "secret-code", "c1")
+        await drain(queue)
+        local = {"provider": "Coder", "handled_by": "Privora local stand-in", "left_this_machine": False}
+
+        status = await mcp_call(app, TOKENS["ana"], "get_task_status", {"task_id": delivered["id"]})
+        assert status.structuredContent["status"] == "DELIVERED" and status.structuredContent["delivery"] == local
+        waiting = await mcp_call(app, TOKENS["ana"], "get_task_status", {"task_id": held["id"]})
+        assert waiting.structuredContent["status"] == "WAITING_POLICY" and waiting.structuredContent["delivery"] is None
+        listed = await mcp_call(app, TOKENS["ana"], "list_my_tasks", {})
+        assert {item["id"]: item["delivery"] for item in listed.structuredContent["tasks"]} == {delivered["id"]: local, held["id"]: None}
+
+        tools = await mcp_tool_descriptions(app)
+        assert "delivery.handled_by" in tools["get_task_status"]
+
+        async with admin_client(app) as http:
+            assert (await http.get(f"/api/tasks/{delivered['id']}")).json()["delivery"] == local
+            assert [item["delivery"] for item in (await http.get("/api/tasks?status=DELIVERED")).json()] == [local]
+
+
+async def test_sandbox_delivery_names_the_fictional_service(harness):
+    build, _, db_factory = harness
+    app = build()
+    queue = app.state.queue
+    async with app.router.lifespan_context(app):
+        await app.state.refresh("coder")
+        task = queue.submit("ana", "ana-review", "secret-code", "c1")
+        await drain(queue)
+        with db_factory() as db:
+            from privora.tasks import task_view
+            view = task_view(db, db.get(Task, task["id"]), app.state.queue.registry)
+        assert view["delivery"] == {"provider": "Coder", "handled_by": "fictional service (local)", "left_this_machine": False}
+
+
+async def mcp_tool_descriptions(app):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), headers={"Authorization": "Bearer " + TOKENS["ana"]}, timeout=30) as client:
+        async with streamable_http_client("http://127.0.0.1:8002/mcp/", http_client=client) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                return {tool.name: tool.description or "" for tool in (await session.list_tools()).tools}

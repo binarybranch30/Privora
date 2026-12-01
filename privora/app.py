@@ -210,21 +210,27 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
 
     @mcp.tool()
     def get_task_status(task_id: str, ctx: Context) -> dict[str, Any]:
-        """Return a task's status, reason and receipt result."""
+        """Return a task's status, reason and, once delivered, the receiving service's result.
+
+        For a delivered task, `delivery.handled_by` tells who actually processed the document
+        (for example Privora's local stand-in rather than the provider), and
+        `delivery.left_this_machine` says whether the document was sent off this machine.
+        Report these as given; do not assume a provider received the document.
+        """
         actor_id = caller(ctx)
         with db_factory() as db:
             task = db.get(Task, task_id)
             if task is None or task.actor_id != actor_id:
                 raise ValueError("Task not found")
-            return jsonable_encoder(task_view(db, task))
+            return jsonable_encoder(task_view(db, task, registry))
 
     @mcp.tool()
     def list_my_tasks(ctx: Context, limit: int = 20) -> dict[str, Any]:
-        """List this actor's most recent tasks."""
+        """List this actor's most recent tasks. Delivered tasks include `delivery.handled_by`: who actually processed the document."""
         actor_id = caller(ctx)
         with db_factory() as db:
             rows = db.scalars(select(Task).where(Task.actor_id == actor_id).order_by(Task.created_at.desc()).limit(max(1, min(limit, 100))))
-            return jsonable_encoder({"tasks": [task_view(db, row, with_receipt=False) for row in rows]})
+            return jsonable_encoder({"tasks": [task_view(db, row, registry, with_receipt=False) for row in rows]})
 
     @mcp.tool()
     def get_workload_session(ctx: Context) -> dict[str, Any]:
@@ -393,7 +399,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 query = query.where(Task.provider_id == provider)
             if actor:
                 query = query.where(Task.actor_id == actor)
-            return jsonable_encoder([task_view(db, row) for row in db.scalars(query)])
+            return jsonable_encoder([task_view(db, row, registry) for row in db.scalars(query)])
 
     @app.get("/api/tasks/{task_id}", dependencies=[Depends(admin)])
     async def task_detail(task_id: str):
@@ -405,7 +411,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                        "policy_change_id": e.policy_change_id, "policy_version": e.policy_version,
                        "rule_version": e.rule_version, "trace": e.trace}
                       for e in db.scalars(select(TaskEvent).where(TaskEvent.task_id == task_id).order_by(TaskEvent.id))]
-            return jsonable_encoder(task_view(db, task) | {"events": events})
+            return jsonable_encoder(task_view(db, task, registry) | {"events": events})
 
     @app.get("/api/events", dependencies=[Depends(admin)])
     async def events(after: int = 0, limit: int = 200):
@@ -487,11 +493,11 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                Task.updated_at >= observed).group_by(Task.status)).all()
             elsewhere = db.scalar(select(func.count()).select_from(Task).where(Task.provider_id != change.service_id,
                                   Task.status == "DELIVERED", Task.delivered_at >= observed))
-            candidates = [task_view(db, t, with_receipt=False) for t in db.scalars(
+            candidates = [task_view(db, t, registry, with_receipt=False) for t in db.scalars(
                 select(Task).where(Task.provider_id == change.service_id, Task.status == "DELIVERED",
                                    Task.classification == "CONFIDENTIAL", Task.policy_version == (previous.number if previous else -1))
                 .order_by(Task.delivered_at.desc()).limit(25))] if previous else []
-            held = [task_view(db, t, with_receipt=False) for t in db.scalars(
+            held = [task_view(db, t, registry, with_receipt=False) for t in db.scalars(
                 select(Task).where(Task.policy_change_id == change_id, Task.status == "WAITING_POLICY").order_by(Task.created_at).limit(50))]
             sample = db.scalar(select(TaskEvent).where(TaskEvent.policy_change_id == change_id, TaskEvent.trace.is_not(None))
                                .order_by(TaskEvent.id.desc()).limit(1))
