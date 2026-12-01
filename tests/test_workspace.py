@@ -1,4 +1,6 @@
 """End-to-end tests for the workspace pipeline: policy -> claims -> decision -> task -> receipt."""
+from contextlib import asynccontextmanager
+
 import httpx
 import pytest
 from alembic import command
@@ -74,9 +76,14 @@ def harness(tmp_path):
             raise policies[name]
         return target, policies[name]
 
-    def build(auto_authorize=True):
-        settings = LiveSettings(url, ADMIN, MCP, frozenset({"policy.example"}), workspace="sandbox", actor_tokens=TOKENS)
-        app = create_app(settings, registry_for(tmp_path, auto_authorize=auto_authorize), fetch=fetch, schedule=False)
+    def build(auto_authorize=True, environment="sandbox", settings_overrides=None, registry_edit=None, alert_transport=None):
+        settings = LiveSettings(url, ADMIN, MCP, frozenset({"policy.example"}), workspace="sandbox", actor_tokens=TOKENS,
+                                **(settings_overrides or {}))
+        registry = registry_for(tmp_path, auto_authorize=auto_authorize)
+        registry.workspace.environment = environment
+        if registry_edit:
+            registry_edit(registry)
+        app = create_app(settings, registry, fetch=fetch, schedule=False, alert_transport=alert_transport)
         return app
 
     return build, policies, sessions(url)
@@ -418,3 +425,336 @@ def test_sandbox_can_read_the_public_policy_site(monkeypatch):
         monkeypatch.setenv("PRIVORA_POLICY_SITE", bad)
         with pytest.raises(ValueError):
             load_registry("workspaces/sandbox.toml")
+
+
+@asynccontextmanager
+async def admin_client(app):
+    """A dashboard client signed in to the test workspace, with the mutation header set."""
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as http:
+        headers = {"X-Privora-Live": "1"}
+        assert (await http.post("/api/session", json={"secret": ADMIN}, headers=headers)).status_code == 200
+        http.headers.update(headers | {"Cookie": "privora_session=" + http.cookies.get("privora_session", path="/api/ws/sandbox")})
+        http.cookies.clear()
+        yield http
+
+
+async def mcp_call(app, token, name, arguments):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), headers={"Authorization": "Bearer " + token}, timeout=30) as client:
+        async with streamable_http_client("http://127.0.0.1:8002/mcp/", http_client=client) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                return await session.call_tool(name, arguments)
+
+
+async def test_delivery_reports_who_actually_processed_the_document(harness):
+    build, policies, db_factory = harness
+    app = build(auto_authorize=False, environment="production")
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        delivered = queue.submit("ana", "ana-public", "public-note", "p1")
+        held = queue.submit("ana", "ana-review", "secret-code", "c1")
+        await drain(queue)
+        local = {"provider": "Coder", "handled_by": "Privora local stand-in", "left_this_machine": False}
+
+        status = await mcp_call(app, TOKENS["ana"], "get_task_status", {"task_id": delivered["id"]})
+        assert status.structuredContent["status"] == "DELIVERED" and status.structuredContent["delivery"] == local
+        waiting = await mcp_call(app, TOKENS["ana"], "get_task_status", {"task_id": held["id"]})
+        assert waiting.structuredContent["status"] == "WAITING_POLICY" and waiting.structuredContent["delivery"] is None
+        listed = await mcp_call(app, TOKENS["ana"], "list_my_tasks", {})
+        assert {item["id"]: item["delivery"] for item in listed.structuredContent["tasks"]} == {delivered["id"]: local, held["id"]: None}
+
+        tools = await mcp_tool_descriptions(app)
+        assert "delivery.handled_by" in tools["get_task_status"]
+
+        async with admin_client(app) as http:
+            assert (await http.get(f"/api/tasks/{delivered['id']}")).json()["delivery"] == local
+            assert [item["delivery"] for item in (await http.get("/api/tasks?status=DELIVERED")).json()] == [local]
+
+
+async def test_sandbox_delivery_names_the_fictional_service(harness):
+    build, _, db_factory = harness
+    app = build()
+    queue = app.state.queue
+    async with app.router.lifespan_context(app):
+        await app.state.refresh("coder")
+        task = queue.submit("ana", "ana-review", "secret-code", "c1")
+        await drain(queue)
+        with db_factory() as db:
+            from privora.tasks import task_view
+            view = task_view(db, db.get(Task, task["id"]), app.state.queue.registry)
+        assert view["delivery"] == {"provider": "Coder", "handled_by": "fictional service (local)", "left_this_machine": False}
+
+
+async def mcp_tool_descriptions(app):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), headers={"Authorization": "Bearer " + TOKENS["ana"]}, timeout=30) as client:
+        async with streamable_http_client("http://127.0.0.1:8002/mcp/", http_client=client) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                return {tool.name: tool.description or "" for tool in (await session.list_tools()).tools}
+
+
+async def test_reviewer_can_withdraw_an_approval(harness):
+    build, policies, db_factory = harness
+    app = build(auto_authorize=False)
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app), admin_client(app) as http:
+        await refresh("coder")
+        await refresh("helpdesk")
+        evidence = {"version": 1, "evidence": "Enterprise agreement section 4 excludes our data from training."}
+        reason = {"reason": "Legal asked us to pause confidential work until the new DPA is signed."}
+
+        # Nothing approved yet: there is nothing to withdraw.
+        assert (await http.post("/api/services/coder/revoke", json=reason)).status_code == 409
+        assert (await http.post("/api/services/nobody/revoke", json=reason)).status_code == 404
+        assert (await http.post("/api/services/coder/revoke", json={"reason": "   too short  "})).status_code == 422
+
+        assert (await http.post("/api/services/coder/review", json=evidence)).status_code == 200
+        assert (await http.post("/api/services/helpdesk/review", json=evidence)).status_code == 200
+        queue.submit("ana", "ana-review", "secret-code", "before")
+        await drain(queue)
+        assert statuses(db_factory)["before"][0] == "DELIVERED"
+
+        # The session alone is not enough to mutate, and no session at all is refused.
+        assert (await http.post("/api/services/coder/revoke", json=reason, headers={"X-Privora-Live": ""})).status_code == 403
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as anonymous:
+            assert (await anonymous.post("/api/services/coder/revoke", json=reason, headers={"X-Privora-Live": "1"})).status_code == 401
+
+        revoked = await http.post("/api/services/coder/revoke", json=reason)
+        assert revoked.status_code == 200 and revoked.json() == {"status": "REVOKED", "version": 1}
+        assert (await http.post("/api/services/coder/revoke", json=reason)).status_code == 409   # already withdrawn
+        with db_factory() as db:
+            coder, helpdesk = db.get(Service, "coder"), db.get(Service, "helpdesk")
+            assert (coder.status, coder.approved_version, coder.reason) == ("REVIEW_REQUIRED", None, "APPROVAL_REVOKED")
+            assert (helpdesk.status, helpdesk.approved_version) == ("APPROVED", 1)    # other providers untouched
+        detail = (await http.get("/api/services/coder")).json()
+        assert [(item["action"], item["version"]) for item in detail["reviews"]] == [("REVOKED", 1), ("APPROVED", 1)]
+        assert detail["reviews"][0]["text"] == reason["reason"]
+
+        queue.submit("ana", "ana-review", "secret-code", "after")
+        queue.submit("ana", "ana-public", "public-note", "public-after")
+        queue.submit("ben", "ben-triage", "ticket", "other-provider")
+        await drain(queue)
+        state = statuses(db_factory)
+        assert state["after"][0] == "WAITING_POLICY"
+        assert state["public-after"][0] == "DELIVERED"       # public work keeps flowing
+        assert state["other-provider"][0] == "DELIVERED"     # confidential work elsewhere keeps flowing
+
+        # Re-reading the same terms does not bring the approval back.
+        await refresh("coder")
+        await drain(queue)
+        assert statuses(db_factory)["after"][0] == "WAITING_POLICY"
+
+        assert (await http.post("/api/services/coder/review", json=evidence)).status_code == 200
+        await drain(queue)
+        assert statuses(db_factory)["after"][0] == "DELIVERED"
+
+
+async def test_withdrawn_approval_is_not_restored_automatically(harness):
+    build, policies, db_factory = harness
+    app = build()                                       # Sandbox: terms that meet the rule are approved automatically
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app), admin_client(app) as http:
+        await refresh("coder")
+        await refresh("helpdesk")
+        reason = {"reason": "Pausing CodePilot while we check its new subprocessor list."}
+        assert (await http.post("/api/services/coder/revoke", json=reason)).status_code == 200
+
+        policies["coder"] = REWORDED                    # same meaning, new words: no carry-forward, no auto-approval
+        observed = await refresh("coder")
+        assert observed["changed"]
+        with db_factory() as db:
+            assert (db.get(Service, "coder").status, db.get(Service, "coder").reason) == ("REVIEW_REQUIRED", "APPROVAL_REVOKED")
+            assert db.get(Service, "helpdesk").approval_origin == "AUTO"
+        queue.submit("ana", "ana-review", "secret-code", "c1")
+        queue.submit("ben", "ben-triage", "ticket", "t1")
+        await drain(queue)
+        assert statuses(db_factory)["c1"][0] == "WAITING_POLICY" and statuses(db_factory)["t1"][0] == "DELIVERED"
+
+        approved = await http.post("/api/services/coder/review",
+                                   json={"version": 2, "evidence": "Checked the subprocessor list; nothing changed."})
+        assert approved.status_code == 200
+        await drain(queue)
+        assert statuses(db_factory)["c1"][0] == "DELIVERED"
+
+        policies["coder"] = SAFE                        # after the new approval, the same meaning carries forward again
+        assert (await refresh("coder"))["changed"]
+        with db_factory() as db:
+            assert db.get(Service, "coder").status == "APPROVED"
+
+
+async def test_audit_export_for_auditors(harness, monkeypatch):
+    import csv
+    import io
+    import json
+
+    from privora import app as app_module
+
+    build, policies, db_factory = harness
+    policies["coder"] = TRAINING
+    app = build(auto_authorize=False, environment="production")
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        held = queue.submit("ana", "ana-review", "secret-code", "held")
+        delivered = queue.submit("ana", "ana-public", "public-note", "delivered")
+        await drain(queue)
+        with db_factory.begin() as db:                  # a title a spreadsheet would otherwise run as a formula
+            from privora.live_models import LiveResource
+            db.get(LiveResource, "public-note").title = '=HYPERLINK("http://evil.example","Note, été")'
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as anonymous:
+            assert (await anonymous.get("/api/audit/export?format=csv")).status_code == 401
+            assert (await anonymous.get("/api/audit/export?format=json")).status_code == 401
+
+        async with admin_client(app) as http:
+            assert (await http.get("/api/audit/export?format=xml")).status_code == 422
+
+            response = await http.get("/api/audit/export?format=csv")
+            assert response.status_code == 200 and response.headers["content-type"].startswith("text/csv")
+            disposition = response.headers["content-disposition"]
+            assert disposition.startswith('attachment; filename="privora-sandbox-audit-') and disposition.endswith('.csv"')
+            raw = response.content
+            assert raw.startswith(b"\xef\xbb\xbf") and b"\r\n" in raw     # UTF-8 with BOM, Excel line endings
+            rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
+            assert list(rows[0]) == app_module.AUDIT_COLUMNS
+            by_id = {row["task_id"]: row for row in rows}
+            assert by_id[held["id"]]["status"] == "WAITING_POLICY" and by_id[held["id"]]["reason"] == "TRAINING_ALLOWED"
+            assert by_id[held["id"]]["delivered_at"] == "" and by_id[held["id"]]["handled_by"] == ""
+            public = by_id[delivered["id"]]
+            assert (public["status"], public["decision"], public["reason"]) == ("DELIVERED", "ALLOW", "PUBLIC_TRANSFER_ALLOWED")
+            assert public["handled_by"] == "Privora local stand-in" and public["delivered_at"]
+            assert public["document_title"] == '\'=HYPERLINK("http://evil.example","Note, été")'
+            assert (public["actor_id"], public["workflow_id"], public["provider_name"]) == ("ana", "ana-public", "Coder")
+            assert public["policy_version"] == "1" and public["rule_version"] == "1"
+
+            exported = await http.get("/api/audit/export?format=json")
+            assert exported.headers["content-disposition"].endswith('.json"')
+            body = json.loads(exported.content)
+            assert body["count"] == 2 and body["truncated"] is False and body["workspace"] == "sandbox"
+            tasks = {item["task_id"]: item for item in body["tasks"]}
+            assert tasks[held["id"]]["reason"] == "TRAINING_ALLOWED" and tasks[delivered["id"]]["handled_by"] == "Privora local stand-in"
+            waiting = [e for e in tasks[held["id"]]["events"] if e["status"] == "WAITING_POLICY"][0]
+            assert next(step for step in waiting["trace"] if step["check"] == "training")["result"] == "FAIL"
+            assert [e["status"] for e in tasks[delivered["id"]]["events"]] == ["QUEUED", "ADMITTED", "DELIVERED"]
+
+            # Capped, newest first.
+            monkeypatch.setattr(app_module, "AUDIT_EXPORT_LIMIT", 1)
+            capped = await http.get("/api/audit/export?format=json")
+            assert capped.headers["x-privora-export-truncated"] == "true"
+            assert [item["task_id"] for item in json.loads(capped.content)["tasks"]] == [delivered["id"]]
+
+
+async def test_anthropic_receiver_without_a_key_falls_back_and_says_so(harness):
+    build, _, db_factory = harness
+
+    def anthropic_coder(registry):
+        registry.providers[0].receiver = "anthropic"
+
+    app = build(environment="production", registry_edit=anthropic_coder)   # no ANTHROPIC_API_KEY: nothing is sent out
+    queue = app.state.queue
+    async with app.router.lifespan_context(app):
+        await app.state.refresh("coder")
+        task = queue.submit("ana", "ana-public", "public-note", "p1")
+        await drain(queue)
+        status = await mcp_call(app, TOKENS["ana"], "get_task_status", {"task_id": task["id"]})
+        assert status.structuredContent["status"] == "DELIVERED"
+        assert status.structuredContent["delivery"] == {"provider": "Coder", "left_this_machine": False,
+                                                        "handled_by": "Privora local stand-in (Anthropic unavailable)"}
+        with db_factory() as db:
+            result = db.get(Receipt, task["id"]).result
+        assert result["kind"] == "summary" and result["fallback_reason"] == "no API key configured"
+
+
+def test_anthropic_settings_come_from_the_workspace_env_file(monkeypatch, tmp_path):
+    config = tmp_path / "ws.env"
+    monkeypatch.setenv("PRIVORA_LIVE_CONFIG", str(config))
+    base = (f"LIVE_ADMIN_SECRET={ADMIN}\nLIVE_MCP_SECRET={MCP}\nLIVE_WORKSPACE=sandbox\n"
+            "LIVE_DATABASE_URL=postgresql+psycopg://privora_sandbox:x@localhost/privora_sandbox\n")
+    config.write_text(base)
+    settings = LiveSettings.load()
+    assert settings.anthropic_api_key == "" and settings.anthropic_model == "claude-sonnet-5-5"
+    config.write_text(base + "ANTHROPIC_API_KEY=sk-test-not-a-real-key\nANTHROPIC_MODEL=claude-opus-5-5\n")
+    settings = LiveSettings.load()
+    assert (settings.anthropic_api_key, settings.anthropic_model) == ("sk-test-not-a-real-key", "claude-opus-5-5")
+    assert "sk-test-not-a-real-key" not in repr(settings)
+    config.write_text(base + "ANTHROPIC_MODEL=not a model\n")
+    with pytest.raises(ValueError, match="ANTHROPIC_MODEL"):
+        LiveSettings.load()
+
+
+async def test_a_policy_change_that_holds_work_is_announced_once(harness):
+    import json
+
+    build, policies, db_factory = harness
+    posts = []
+
+    def webhook(request):
+        posts.append(json.loads(request.content))
+        return httpx.Response(200)
+
+    app = build(settings_overrides={"alert_webhook": "https://hooks.example/privora", "dashboard_url": "https://privora.example"},
+                alert_transport=httpx.MockTransport(webhook))
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        queue.submit("ana", "ana-review", "secret-code", "before")
+        await drain(queue)
+        await app.state.alerts.drain()
+        assert posts == []                                  # nothing held, nothing sent
+
+        policies["coder"] = TRAINING
+        change_id = (await refresh("coder"))["change_id"]
+        queue.submit("ana", "ana-review", "secret-code", "c1")
+        queue.submit("ana", "ana-public", "public-note", "p1")
+        await drain(queue)
+        await app.state.alerts.drain()
+        assert len(posts) == 1
+        message = posts[0]
+        assert message["provider"] == {"id": "coder", "name": "Coder"} and message["held_tasks"] == 1
+        assert message["change"]["id"] == change_id and message["change"]["previous_version"] == 1
+        assert [item["topic"] for item in message["change"]["what_changed"]] == ["AI training"]
+        assert message["link"] == f"https://privora.example/#/sandbox/changes/{change_id}"
+        assert "holding 1 confidential task for Coder" in message["text"]
+
+        queue.submit("ana", "ana-review", "secret-code", "c2")   # more work held by the same change: no second message
+        await drain(queue)
+        queue.reconcile_waiting()
+        await app.state.alerts.drain()
+        assert len(posts) == 1
+
+
+async def test_a_failing_webhook_never_affects_decisions(harness):
+    build, policies, db_factory = harness
+    attempts = []
+
+    def broken(request):
+        attempts.append(request)
+        raise httpx.ConnectError("unreachable", request=request)
+
+    app = build(settings_overrides={"alert_webhook": "https://hooks.example/down"}, alert_transport=httpx.MockTransport(broken))
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        await refresh("coder")
+        policies["coder"] = TRAINING
+        await refresh("coder")
+        queue.submit("ana", "ana-review", "secret-code", "c1")
+        queue.submit("ana", "ana-public", "public-note", "p1")
+        await drain(queue)
+        await app.state.alerts.drain()
+        assert len(attempts) == 1
+        assert statuses(db_factory)["c1"] == ("WAITING_POLICY", "TRAINING_ALLOWED")
+        assert statuses(db_factory)["p1"][0] == "DELIVERED"
+        policies["coder"] = SAFE
+        await refresh("coder")
+        await drain(queue)
+        assert statuses(db_factory)["c1"][0] == "DELIVERED"
+
+
+def test_alert_webhook_must_be_https():
+    from privora.alerts import check_webhook_url
+
+    check_webhook_url("https://hooks.example/x")
+    check_webhook_url("http://127.0.0.1:9000/hook")
+    with pytest.raises(ValueError):
+        check_webhook_url("http://hooks.example/x")

@@ -7,6 +7,7 @@ crash is never resent.
 """
 import asyncio
 import logging
+import os
 import sys
 from contextlib import AsyncExitStack
 from datetime import timedelta, timezone
@@ -29,6 +30,10 @@ LOG = logging.getLogger(__name__)
 ACTIVE = ("QUEUED", "RUNNING", "WAITING_POLICY")
 FINAL = ("DELIVERED", "BLOCKED", "EXPIRED", "INTERRUPTED", "FAILED", "CANCELLED")
 MAX_ATTEMPTS = 3
+DELIVERY_SECONDS = 30
+# A real API receiver may take up to its own 30 s timeout, then fall back locally; leave room for both.
+REMOTE_DELIVERY_SECONDS = 75
+PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE")
 
 
 class TaskError(ValueError):
@@ -149,6 +154,8 @@ class TaskQueue:
         self.read_github = read_github
         self.last_provider = None
         self.wake = asyncio.Event()
+        self.alerts = None              # optional HoldAlerts, told about policy changes that hold work
+        self.held_changes = set()
 
     # ----------------------------------------------------------- submission
     def submit(self, actor_id, workflow_id, resource_id, client_task_id, session_id=None):
@@ -157,7 +164,7 @@ class TaskQueue:
             if existing:
                 if (existing.workflow_id, existing.resource_id) != (workflow_id, resource_id):
                     raise TaskError("This client task ID was already used for a different request")
-                return task_view(db, existing)
+                return task_view(db, existing, self.registry)
             actor = db.get(Actor, actor_id)
             workflow = db.get(Workflow, workflow_id)
             if not actor or not actor.enabled:
@@ -175,7 +182,7 @@ class TaskQueue:
             db.add(task)
             db.flush()
             db.add(TaskEvent(task_id=task.id, status="QUEUED", at=created))
-            view = task_view(db, task)
+            view = task_view(db, task, self.registry)
         self.wake.set()
         return view
 
@@ -197,6 +204,8 @@ class TaskQueue:
         if ctx:
             task.policy_version, task.rule_version = ctx["policy_version"], ctx["rule_version"]
             task.policy_change_id = ctx["change_id"]
+        if status == "WAITING_POLICY" and task.policy_change_id is not None:
+            self.held_changes.add(task.policy_change_id)
         db.add(TaskEvent(task_id=task.id, status=event or status, decision=task.decision, reason=task.reason,
                          policy_change_id=task.policy_change_id, policy_version=task.policy_version,
                          rule_version=task.rule_version, trace=trace))
@@ -211,7 +220,24 @@ class TaskQueue:
         return db.scalar(select(Task).where(Task.status == "QUEUED", Task.provider_id == provider)
                          .order_by(Task.created_at).limit(1).with_for_update())
 
+    def announce_holds(self):
+        """Tell the alerts hook about policy changes that held work. Never affects the tasks themselves."""
+        changes, self.held_changes = self.held_changes, set()
+        if not changes or self.alerts is None:
+            return
+        try:
+            with self.db_factory() as db:
+                self.alerts.notify(db, changes)
+        except Exception as error:  # noqa: BLE001 - alerting must not break the worker
+            LOG.warning("Hold alert check failed (%s)", type(error).__name__)
+
     async def process_next(self):
+        try:
+            return await self._process_next()
+        finally:
+            self.announce_holds()
+
+    async def _process_next(self):
         async with self.lock:
             with self.db_factory.begin() as db:
                 task = self._next_queued(db)
@@ -236,7 +262,7 @@ class TaskQueue:
                                     "path": resource.path, "commit": resource.commit}}
             sent = False
             try:
-                async with asyncio.timeout(30):
+                async with asyncio.timeout(self.delivery_timeout(job["provider"])):
                     body = await self.read(job["resource"])
                     receiver = await self.receiver(job["provider"])
                     sent = True
@@ -281,10 +307,26 @@ class TaskQueue:
     async def receiver(self, provider_id):
         provider = self.registry.provider(provider_id)
         args = ["-m", "privora.downstream", "analyzer", "--receiver", provider_id, "--processors", ",".join(provider.processors)]
-        return await self.pool.get(f"receiver:{provider_id}", args, {"DATABASE_URL": self.settings.database_url})
+        env = {"DATABASE_URL": self.settings.database_url}
+        if provider.receiver == "anthropic":
+            # Only this receiver gets the key. Without one it falls back to the local stand-in and says so.
+            args += ["--remote", "anthropic"]
+            env |= {"ANTHROPIC_API_KEY": self.settings.anthropic_api_key, "ANTHROPIC_MODEL": self.settings.anthropic_model}
+            env |= {name: os.environ[name] for name in PROXY_VARIABLES if os.environ.get(name)}
+        return await self.pool.get(f"receiver:{provider_id}", args, env)
+
+    def delivery_timeout(self, provider_id):
+        provider = self.registry.provider(provider_id)
+        return REMOTE_DELIVERY_SECONDS if provider is not None and provider.receiver != "local" else DELIVERY_SECONDS
 
     def reconcile_waiting(self):
         """Re-evaluate held tasks. Resume the ones that are now authorized; expire old ones."""
+        try:
+            return self._reconcile_waiting()
+        finally:
+            self.announce_holds()
+
+    def _reconcile_waiting(self):
         resumed = 0
         with self.db_factory.begin() as db:
             cache = {}
@@ -341,12 +383,41 @@ class TaskQueue:
                 LOG.warning("Task reconcile pass failed (%s)", type(error).__name__)
 
 
-def task_view(db, task, *, with_receipt=True):
+HANDLED_BY = {
+    "FICTIONAL": "fictional service (local)",
+    "LOCAL": "Privora local stand-in",
+    "LOCAL_FALLBACK": "Privora local stand-in (Anthropic unavailable)",
+    "ANTHROPIC_API": "Anthropic API",
+}
+
+
+def delivery_view(registry, task, provider, receipt):
+    """Who actually processed a delivered document, from the registry and the persisted receipt.
+
+    Only a receipt that records a real provider response counts as having left this machine."""
+    if task.status != "DELIVERED":
+        return None
+    config = registry.provider(task.provider_id) if registry else None
+    recorded = (receipt.result or {}).get("handled_by") if receipt else None
+    if recorded == "ANTHROPIC_API":
+        handled = "ANTHROPIC_API"
+    elif registry and registry.workspace.environment == "sandbox":
+        handled = "FICTIONAL"
+    elif config is not None and config.receiver == "anthropic":
+        handled = "LOCAL_FALLBACK"
+    else:
+        handled = "LOCAL"
+    return {"provider": provider.name if provider else task.provider_id, "handled_by": HANDLED_BY[handled],
+            "left_this_machine": handled == "ANTHROPIC_API"}
+
+
+def task_view(db, task, registry, *, with_receipt=True):
     actor = db.get(Actor, task.actor_id)
     workflow = db.get(Workflow, task.workflow_id)
     resource = db.get(LiveResource, task.resource_id)
     provider = db.get(Service, task.provider_id)
-    receipt = db.get(Receipt, task.id) if with_receipt else None
+    stored = db.get(Receipt, task.id) if with_receipt or task.status == "DELIVERED" else None
+    receipt = stored if with_receipt else None
     return {
         "id": task.id, "client_task_id": task.client_task_id, "status": task.status, "decision": task.decision,
         "reason": task.reason, "actor": {"id": task.actor_id, "name": actor.display_name if actor else task.actor_id,
@@ -358,6 +429,7 @@ def task_view(db, task, *, with_receipt=True):
         "policy_version": task.policy_version, "rule_version": task.rule_version, "policy_change_id": task.policy_change_id,
         "attempts": task.attempts, "created_at": task.created_at, "updated_at": task.updated_at,
         "expires_at": task.expires_at, "delivered_at": task.delivered_at,
+        "delivery": delivery_view(registry, task, provider, stored),
         "receipt": {"received_at": receipt.received_at, "byte_count": receipt.byte_count, "processor": receipt.processor,
                     "receiver": receipt.receiver, "result": receipt.result} if receipt else None,
     }

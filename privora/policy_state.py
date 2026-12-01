@@ -24,9 +24,22 @@ def version_states(db, version):
     return summarize([Claim(row.dimension, row.value, row.quote, row.status) for row in rows])
 
 
+REVOKED = "REVOKED"
+
+
 def last_authorized(db, service_id):
-    return db.scalar(select(Version).where(Version.service_id == service_id, Version.authorized_by.is_not(None))
+    return db.scalar(select(Version).where(Version.service_id == service_id, Version.authorized_by.is_not(None),
+                                           Version.authorized_by != REVOKED)
                      .order_by(Version.number.desc()).limit(1))
+
+
+def meaning_revoked(db, service_id, meaning, *, exclude=None):
+    """Whether a reviewer withdrew approval for this meaning after it was last approved."""
+    query = select(Version.authorized_by).where(Version.service_id == service_id, Version.claims_digest == meaning,
+                                                Version.authorized_by.is_not(None))
+    if exclude is not None:
+        query = query.where(Version.id != exclude)
+    return db.scalar(query.order_by(Version.number.desc()).limit(1)) == REVOKED
 
 
 def current_requirements(db, rule):
@@ -64,7 +77,15 @@ def record_observation(db, service: Service, content: str, *, rule, auto_authori
     approved_before = last_authorized(db, service.id)
     carried = bool(approved_before and approved_before.claims_digest == meaning)
     meets = bool(requirement and requirements_met(states, requirement.requirements["CONFIDENTIAL"]))
-    if carried:
+    # A withdrawn approval sticks to its meaning: a reworded version is neither carried forward
+    # nor approved automatically until a reviewer approves it again.
+    revoked = meaning_revoked(db, service.id, meaning, exclude=version.id)
+    if revoked:
+        carried = False
+        service.status, service.approved_version, service.approval_origin = "REVIEW_REQUIRED", None, None
+        service.verified_no_training = False
+        service.reason = "APPROVAL_REVOKED"
+    elif carried:
         _authorize(service, version, service.approval_origin or approved_before.authorized_by)
         service.reason = "POLICY_APPROVAL_CARRIED_FORWARD"
     elif auto_authorize and meets:
@@ -113,4 +134,24 @@ def approve_current(db, service, *, origin="ADMIN_REVIEW"):
         raise ValueError("No observed version to approve")
     _authorize(service, version, origin)
     service.reason = "POLICY_APPROVED"
+    return version
+
+
+def revoke_current(db, service):
+    """Withdraw the approval of the current version. Returns the version.
+
+    Every version of this service with the same meaning is marked REVOKED, so the approval can't come
+    back through carry-forward or automatic approval; only a new review restores it. Other services
+    and other meanings are untouched."""
+    version = version_row(db, service.id, service.current_version)
+    if version is None or service.approved_version is None or service.approved_version != service.current_version:
+        raise ValueError("The current version is not approved")
+    marked = select(Version).where(Version.service_id == service.id, Version.authorized_by.is_not(None),
+                                   Version.authorized_by != REVOKED)
+    marked = marked.where(Version.claims_digest == version.claims_digest) if version.claims_digest else marked.where(Version.id == version.id)
+    for row in db.scalars(marked):
+        row.authorized_by, row.authorized_at = REVOKED, now()
+    service.status, service.approved_version, service.approval_origin = "REVIEW_REQUIRED", None, None
+    service.verified_no_training = False
+    service.reason = "APPROVAL_REVOKED"
     return version

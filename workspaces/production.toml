@@ -45,9 +45,10 @@ root = "production/vault"
 id = "anthropic"
 name = "Anthropic API"
 category = "AI model provider"
-description = "Receives code reviews, contract reviews and summaries. Until an API key is configured, the work is done by Privora's local stand-in service, not sent to Anthropic."
+description = "Receives code reviews, contract reviews and summaries. Allowed work goes to the Anthropic API when ANTHROPIC_API_KEY is set in .env.production; otherwise, or if the API fails, Privora's local stand-in does it and each task says so."
 policy_url = "https://www.anthropic.com/legal/commercial-terms"
 processors = ["code_findings", "contract_review", "summarize"]
+receiver = "anthropic"            # falls back to the local stand-in without a key
 
 # The AI agent: Claude Code (or any MCP client) connected with this actor's token.
 [[actors]]

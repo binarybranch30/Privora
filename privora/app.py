@@ -5,6 +5,9 @@ database and credentials. Every instance runs this same code; only the registry 
 and settings differ.
 """
 import asyncio
+import csv
+import io
+import json
 import logging
 import re
 import secrets
@@ -12,17 +15,18 @@ import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from mcp.server.fastmcp import Context, FastMCP
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, StringConstraints
 from sqlalchemy import func, select
 from starlette.responses import JSONResponse
 
+from .alerts import HoldAlerts
 from .claims import DIMENSIONS, LABELS, describe
 from .db import Change, Receipt, Rule, Service, Version, now, sessions
 from .engine import requirement_steps
@@ -33,9 +37,9 @@ from .live_fetch import FetchError, SiteScope, fetch_live_policy, fixture_url, p
 from .live_models import LiveIdentity, LiveResource, LiveReview, LiveSource
 from .mcp_common import locked_service
 from .models import Actor, PolicyClaim, RuleVersion, Task, TaskEvent, Workflow, WorkloadSession
-from .policy_state import approve_current, record_observation, version_row, version_states
+from .policy_state import approve_current, record_observation, revoke_current, version_row, version_states
 from .registry import load_registry, sync_registry, token_hash
-from .tasks import TaskError, TaskQueue, active_session, aware, evaluate, status_counts, task_view
+from .tasks import TaskError, TaskQueue, active_session, aware, delivery_view, evaluate, status_counts, task_view
 
 LOG = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -50,6 +54,10 @@ class Login(BaseModel):
 class ReviewInput(BaseModel):
     version: Annotated[int, Field(ge=1)]
     evidence: Annotated[str, Field(min_length=10, max_length=2000)]
+
+
+class RevokeInput(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)]
 
 
 class ProviderInput(BaseModel):
@@ -75,6 +83,27 @@ class AddedProvider:
 
 
 MAX_ADDED_PROVIDERS = 60
+AUDIT_EXPORT_LIMIT = 10_000
+AUDIT_COLUMNS = ["task_id", "created_at", "updated_at", "actor_id", "actor_name", "workflow_id", "workflow_name",
+                 "document_id", "document_title", "classification", "provider_id", "provider_name", "policy_version",
+                 "rule_version", "status", "decision", "reason", "delivered_at", "handled_by"]
+
+
+def iso(value):
+    return aware(value).isoformat() if value is not None else None
+
+
+def spreadsheet_safe(value):
+    """A CSV cell that a spreadsheet shows as text, never runs as a formula."""
+    if value is None:
+        return ""
+    text = str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def chunks(items, size=500):
+    for start in range(0, len(items), size):
+        yield items[start:start + size]
 
 
 class WorkloadInput(BaseModel):
@@ -92,13 +121,19 @@ def state_json(state):
             "quotes": list(state.quotes), "ambiguous": list(state.ambiguous)}
 
 
-def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=github_text, schedule=True, discover=discover_terms):
+def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=github_text, schedule=True, discover=discover_terms,
+               alert_transport=None):
     db_factory = sessions(settings.database_url)
     lock = asyncio.Lock()
     browser_sessions = {}
     background = []
     registered = registry.monitored()
     queue = TaskQueue(registry, settings, db_factory, lock, read_github=read_github)
+    alerts = None
+    if settings.alert_webhook:
+        alerts = HoldAlerts(settings.alert_webhook, workspace=registry.workspace.id,
+                            dashboard_url=settings.dashboard_url, transport=alert_transport)
+        queue.alerts = alerts
     cookie_path = f"/api/ws/{registry.workspace.id}"
 
     def url_check(url, fixture):
@@ -210,21 +245,27 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
 
     @mcp.tool()
     def get_task_status(task_id: str, ctx: Context) -> dict[str, Any]:
-        """Return a task's status, reason and receipt result."""
+        """Return a task's status, reason and, once delivered, the receiving service's result.
+
+        For a delivered task, `delivery.handled_by` tells who actually processed the document
+        (for example Privora's local stand-in rather than the provider), and
+        `delivery.left_this_machine` says whether the document was sent off this machine.
+        Report these as given; do not assume a provider received the document.
+        """
         actor_id = caller(ctx)
         with db_factory() as db:
             task = db.get(Task, task_id)
             if task is None or task.actor_id != actor_id:
                 raise ValueError("Task not found")
-            return jsonable_encoder(task_view(db, task))
+            return jsonable_encoder(task_view(db, task, registry))
 
     @mcp.tool()
     def list_my_tasks(ctx: Context, limit: int = 20) -> dict[str, Any]:
-        """List this actor's most recent tasks."""
+        """List this actor's most recent tasks. Delivered tasks include `delivery.handled_by`: who actually processed the document."""
         actor_id = caller(ctx)
         with db_factory() as db:
             rows = db.scalars(select(Task).where(Task.actor_id == actor_id).order_by(Task.created_at.desc()).limit(max(1, min(limit, 100))))
-            return jsonable_encoder({"tasks": [task_view(db, row, with_receipt=False) for row in rows]})
+            return jsonable_encoder({"tasks": [task_view(db, row, registry, with_receipt=False) for row in rows]})
 
     @mcp.tool()
     def get_workload_session(ctx: Context) -> dict[str, Any]:
@@ -243,6 +284,9 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         with db_factory.begin() as db:
             sync_registry(db, registry, actor_tokens=settings.actor_tokens, url_check=url_check)
         queue.recover()
+        if alerts:
+            with db_factory() as db:
+                alerts.prime(db)
         async with mcp.session_manager.run():
             tasks = []
             if schedule:
@@ -258,11 +302,14 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                     with suppress(asyncio.CancelledError):
                         await task
                 await queue.pool.close()
+                if alerts:
+                    with suppress(Exception):
+                        await asyncio.wait_for(alerts.drain(), timeout=6)
                 db_factory.kw["bind"].dispose()
 
     app = FastAPI(title=f"Privora · {registry.workspace.name}", lifespan=lifespan)
     app.mount("/mcp", mcp_app)
-    app.state.queue, app.state.refresh, app.state.db_factory = queue, refresh, db_factory
+    app.state.queue, app.state.refresh, app.state.db_factory, app.state.alerts = queue, refresh, db_factory, alerts
 
     @app.middleware("http")
     async def authenticate_mcp(request, call_next):
@@ -393,7 +440,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 query = query.where(Task.provider_id == provider)
             if actor:
                 query = query.where(Task.actor_id == actor)
-            return jsonable_encoder([task_view(db, row) for row in db.scalars(query)])
+            return jsonable_encoder([task_view(db, row, registry) for row in db.scalars(query)])
 
     @app.get("/api/tasks/{task_id}", dependencies=[Depends(admin)])
     async def task_detail(task_id: str):
@@ -405,7 +452,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                        "policy_change_id": e.policy_change_id, "policy_version": e.policy_version,
                        "rule_version": e.rule_version, "trace": e.trace}
                       for e in db.scalars(select(TaskEvent).where(TaskEvent.task_id == task_id).order_by(TaskEvent.id))]
-            return jsonable_encoder(task_view(db, task) | {"events": events})
+            return jsonable_encoder(task_view(db, task, registry) | {"events": events})
 
     @app.get("/api/events", dependencies=[Depends(admin)])
     async def events(after: int = 0, limit: int = 200):
@@ -446,8 +493,13 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                        "text": describe(c.dimension, c.value) if c.value else "unclear wording"}
                       for c in db.scalars(select(PolicyClaim).where(PolicyClaim.version_id == current.id))] if current else []
             changes = [change_brief(db, c) for c in db.scalars(select(Change).where(Change.service_id == service_id).order_by(Change.id.desc()).limit(50))]
+            reviews = [{"version": r.version, "action": "REVOKED" if r.applicability == "REVOKED" else "APPROVED",
+                        "text": r.agreement, "at": r.reviewed_at}
+                       for r in db.scalars(select(LiveReview).where(LiveReview.service_id == service_id)
+                                           .order_by(LiveReview.id.desc()).limit(50))]
             return jsonable_encoder(provider_summary(db, service, config) | {
                 "versions": versions, "content": current.content if current else None, "claims": claims, "changes": changes,
+                "reviews": reviews,
                 "workflows": [w.model_dump() for w in registry.workflows if w.provider == service_id],
             })
 
@@ -487,11 +539,11 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                Task.updated_at >= observed).group_by(Task.status)).all()
             elsewhere = db.scalar(select(func.count()).select_from(Task).where(Task.provider_id != change.service_id,
                                   Task.status == "DELIVERED", Task.delivered_at >= observed))
-            candidates = [task_view(db, t, with_receipt=False) for t in db.scalars(
+            candidates = [task_view(db, t, registry, with_receipt=False) for t in db.scalars(
                 select(Task).where(Task.provider_id == change.service_id, Task.status == "DELIVERED",
                                    Task.classification == "CONFIDENTIAL", Task.policy_version == (previous.number if previous else -1))
                 .order_by(Task.delivered_at.desc()).limit(25))] if previous else []
-            held = [task_view(db, t, with_receipt=False) for t in db.scalars(
+            held = [task_view(db, t, registry, with_receipt=False) for t in db.scalars(
                 select(Task).where(Task.policy_change_id == change_id, Task.status == "WAITING_POLICY").order_by(Task.created_at).limit(50))]
             sample = db.scalar(select(TaskEvent).where(TaskEvent.policy_change_id == change_id, TaskEvent.trace.is_not(None))
                                .order_by(TaskEvent.id.desc()).limit(1))
@@ -509,6 +561,63 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             return jsonable_encoder([{"rule_id": r.rule_id, "version": r.version, "summary": r.summary,
                                       "requirements": r.requirements, "created_at": r.created_at,
                                       "current": r.version == registry.rule.version} for r in rows])
+
+    def audit_rows(db, limit, *, with_events):
+        """The newest tasks with what an auditor needs (and, for JSON, their events). Loads related rows in bulk."""
+        tasks = list(db.scalars(select(Task).order_by(Task.created_at.desc(), Task.id.desc()).limit(limit + 1)))
+        truncated, tasks = len(tasks) > limit, tasks[:limit]
+        ids = [task.id for task in tasks]
+        actors = {row.id: row for row in db.scalars(select(Actor))}
+        workflows = {row.id: row for row in db.scalars(select(Workflow))}
+        resources = {row.id: row for row in db.scalars(select(LiveResource))}
+        services = {row.id: row for row in db.scalars(select(Service))}
+        receipts, events = {}, {}
+        for part in chunks([task.id for task in tasks if task.status == "DELIVERED"]):
+            receipts.update({row.request_id: row for row in db.scalars(select(Receipt).where(Receipt.request_id.in_(part)))})
+        for part in chunks(ids if with_events else []):
+            for event in db.scalars(select(TaskEvent).where(TaskEvent.task_id.in_(part)).order_by(TaskEvent.id)):
+                events.setdefault(event.task_id, []).append({
+                    "at": iso(event.at), "status": event.status, "decision": event.decision, "reason": event.reason,
+                    "policy_change_id": event.policy_change_id, "policy_version": event.policy_version,
+                    "rule_version": event.rule_version, "trace": event.trace})
+        rows = []
+        for task in tasks:
+            actor, workflow = actors.get(task.actor_id), workflows.get(task.workflow_id)
+            resource, provider = resources.get(task.resource_id), services.get(task.provider_id)
+            delivery = delivery_view(registry, task, provider, receipts.get(task.id))
+            rows.append({
+                "task_id": task.id, "created_at": iso(task.created_at), "updated_at": iso(task.updated_at),
+                "actor_id": task.actor_id, "actor_name": actor.display_name if actor else task.actor_id,
+                "workflow_id": task.workflow_id, "workflow_name": workflow.name if workflow else "",
+                "document_id": task.resource_id, "document_title": resource.title if resource else task.resource_id,
+                "classification": task.classification, "provider_id": task.provider_id,
+                "provider_name": provider.name if provider else task.provider_id,
+                "policy_version": task.policy_version, "rule_version": task.rule_version, "status": task.status,
+                "decision": task.decision, "reason": task.reason, "delivered_at": iso(task.delivered_at),
+                "handled_by": delivery["handled_by"] if delivery else None,
+            } | ({"events": events.get(task.id, [])} if with_events else {}))
+        return rows, truncated
+
+    @app.get("/api/audit/export", dependencies=[Depends(admin)])
+    def audit_export(format: Literal["csv", "json"] = "csv"):
+        """Every task's decision, newest first (at most AUDIT_EXPORT_LIMIT), as a download for auditors."""
+        exported = now()
+        with db_factory() as db:
+            rows, truncated = audit_rows(db, AUDIT_EXPORT_LIMIT, with_events=format == "json")
+        name = f"privora-{registry.workspace.id}-audit-{exported.date().isoformat()}.{format}"
+        headers = {"Content-Disposition": f'attachment; filename="{name}"',
+                   "X-Privora-Export-Truncated": "true" if truncated else "false"}
+        if format == "json":
+            body = {"workspace": registry.workspace.id, "exported_at": iso(exported), "count": len(rows),
+                    "limit": AUDIT_EXPORT_LIMIT, "truncated": truncated, "tasks": rows}
+            return Response(json.dumps(body, ensure_ascii=False, indent=1), media_type="application/json", headers=headers)
+        out = io.StringIO()
+        writer = csv.writer(out, quoting=csv.QUOTE_MINIMAL, lineterminator="\r\n")
+        writer.writerow(AUDIT_COLUMNS)
+        for row in rows:
+            writer.writerow([spreadsheet_safe(row[column]) for column in AUDIT_COLUMNS])
+        # The byte-order mark makes Excel read the file as UTF-8.
+        return Response(("\ufeff" + out.getvalue()).encode("utf-8"), media_type="text/csv; charset=utf-8", headers=headers)
 
     # ----------------------------------------------------------- mutations
     @app.post("/api/services/{service_id}/refresh", dependencies=[Depends(mutation)])
@@ -593,6 +702,22 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 approve_current(db, service)
             queue.reconcile_waiting()
         return {"status": "APPROVED"}
+
+    @app.post("/api/services/{service_id}/revoke", dependencies=[Depends(mutation)])
+    async def revoke(service_id: str, body: RevokeInput):
+        """Withdraw the approval of a service's current version. Confidential work to it waits again."""
+        async with lock:
+            with db_factory.begin() as db:
+                service = locked_service(db, service_id)
+                if service is None or service_id not in catalogue(db):
+                    raise HTTPException(404, "Service not found")
+                if service.current_version is None or service.approved_version != service.current_version:
+                    raise HTTPException(409, "This service's current version is not approved, so there is nothing to withdraw")
+                version = revoke_current(db, service)
+                db.add(LiveReview(service_id=service_id, version=version.number, applicability="REVOKED",
+                                  agreement=body.reason, opt_out="REVOKED", no_training=False))
+            queue.reconcile_waiting()
+        return {"status": "REVOKED", "version": version.number}
 
     @app.post("/api/tasks/{task_id}/cancel", dependencies=[Depends(mutation)])
     async def cancel(task_id: str):
