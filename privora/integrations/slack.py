@@ -222,5 +222,10 @@ class SlackService:
                 LOG.warning("Slack reply failed (%s)", error)
 
     async def drain(self):
-        while self.pending:
+        # Forget finished tasks first: gathering only finished ones never yields, so their own discard callbacks
+        # would never run and this loop would spin forever (see EventHub._prune).
+        while True:
+            self.pending.difference_update([task for task in self.pending if task.done()])
+            if not self.pending:
+                return
             await asyncio.gather(*list(self.pending), return_exceptions=True)

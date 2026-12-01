@@ -391,3 +391,21 @@ async def test_the_hub_drops_events_rather_than_block_when_its_queue_is_full(mon
     finally:
         hub.queue = None
         await hub.stop(timeout=1)
+
+
+async def test_drain_returns_when_a_finished_delivery_was_never_forgotten():
+    """A finished task still in `inflight` (its done-callback not yet run) made `drain` spin forever without yielding,
+    so even this timeout could not fire. `drain` now forgets finished tasks itself; see EventHub._prune."""
+    hub = events.EventHub(workspace="sandbox")
+    await hub.start()
+    try:
+        async def done():
+            return None
+
+        finished = asyncio.create_task(done())
+        await finished
+        hub.inflight.add(finished)                      # as if its discard callback had been lost
+        await asyncio.wait_for(hub.drain(), timeout=2)  # used to spin until the CI job was cancelled
+        assert not hub.inflight
+    finally:
+        await hub.stop()

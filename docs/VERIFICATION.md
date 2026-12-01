@@ -314,3 +314,14 @@ Branch `swarm/integration`: `fix/readme-generator` plus all six lanes (`claude/s
 - **Soak test** (ops lane): three runs, about 6,500 tasks at about 120/min, 30 break/revert cycles, 6 SIGKILL restarts (4 aimed at deliveries in flight): no duplicate deliveries; in-flight tasks without a receipt became `INTERRUPTED` and were never resent; all held work released 1–4 s after each revert.
 - **Not exercised:** real n8n, ElevenLabs, SMTP, Slack, IMAP or Anthropic accounts (all tested against local stand-ins or mocks); the GitHub Actions workflows on GitHub; Windows start scripts; the policy site behind Render's proxy. Features marked "Proposed, awaiting approval" in `docs/ARCHITECTURE_DECISIONS.md` are built and tested but off by default.
 - **Policy site behind a Render-style proxy** (`scripts/checks/render_proxy_check.py`): the site started with `render.yaml`'s own start command and environment (`POLICY_SITE_BEHIND_PROXY=1`), requests sent the way Render forwards them (the client's address appended to `X-Forwarded-For`, `X-Forwarded-Proto: https`). Passed: an attacker guessing passcodes is locked out even while spoofing the judge's address on the left; the judge still signs in and gets a `Secure` cookie; reset still works; a different spoofed address doesn't unlock the attacker. Assumed, not confirmed on Render itself: one proxy hop (`POLICY_SITE_PROXY_HOPS`, default 1). Windows `start.cmd` / `scripts/start.ps1` remain unrun (no Windows machine; installing PowerShell here needs an administrator password).
+
+## 2026-12-02 · CI hang in the event hub's drain (PR #5)
+
+- **Symptom:** on GitHub Actions, `uv run pytest -q` froze at about 65–75% in 3 of 4 runs and was cancelled after 24 minutes. Reproduced locally in 3 of 5 full runs.
+- **Diagnosis:** `faulthandler` and a thread-side dump of the hub showed `EventHub.drain` at 100% CPU, with one *finished* task still in `inflight`.
+  - `asyncio.gather` over tasks that are all finished returns a completed future, and awaiting it never yields to the event loop.
+  - So the task's own discard callback never got its turn, and `drain` re-gathered it forever.
+  - The same pattern was in `HoldAlerts.drain` (`privora/alerts.py`) and `SlackNotifier.drain` (`privora/integrations/slack.py`).
+- **Fix:** each drain forgets finished tasks before gathering the rest.
+- **Regression test:** `tests/test_events.py::test_drain_returns_when_a_finished_delivery_was_never_forgotten`. Without the fix it hangs; with the fix it passes.
+- **Run after the fix:** full suite three times in a row, 1536 passed each time (about 1m46s per run), with no `faulthandler` timeouts.

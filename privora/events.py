@@ -247,11 +247,23 @@ class EventHub:
 
     async def drain(self):
         """Wait until every published event has been handed out and every delivery has finished."""
-        while self.queue is not None and (self.queue.qsize() or self.inflight or self._busy):
+        while self.queue is not None:
+            self._prune()
+            if not (self.queue.qsize() or self.inflight or self._busy):
+                return
             if self.inflight:
                 await asyncio.gather(*list(self.inflight), return_exceptions=True)
             else:
                 await asyncio.sleep(0.01)
+
+    def _prune(self):
+        """Forget finished deliveries before waiting on the rest.
+
+        Each task removes itself through a done-callback, but that callback only runs on a later turn of the event
+        loop. `asyncio.gather` over tasks that are *all* already finished returns a completed future, and awaiting it
+        never yields to the loop. So if `drain` saw a task in the moment between finishing and its callback, it
+        re-gathered it forever at 100% CPU and the callback never got its turn (CI hung about one run in three)."""
+        self.inflight.difference_update([task for task in self.inflight if task.done()])
 
     # -------------------------------------------------- publishing
     def envelope(self, event_type, data, link=None):

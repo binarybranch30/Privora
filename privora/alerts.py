@@ -108,5 +108,10 @@ class HoldAlerts:
 
     async def drain(self):
         """Wait for alerts in flight (tests and shutdown)."""
-        while self.sending:
+        # Forget finished tasks first: gathering only finished ones never yields, so their own discard callbacks
+        # would never run and this loop would spin forever (see EventHub._prune).
+        while True:
+            self.sending.difference_update([task for task in self.sending if task.done()])
+            if not self.sending:
+                return
             await asyncio.gather(*list(self.sending), return_exceptions=True)
