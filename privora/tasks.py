@@ -16,6 +16,7 @@ from uuid import uuid4
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from .db import Change, Receipt, Rule, Service, Version, now
 from .engine import evaluate_transfer
@@ -33,6 +34,7 @@ MAX_ATTEMPTS = 3
 DELIVERY_SECONDS = 30
 # A real API receiver may take up to its own 30 s timeout, then fall back locally; leave room for both.
 REMOTE_DELIVERY_SECONDS = 75
+PING_SECONDS = 5
 PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE")
 
 
@@ -111,7 +113,9 @@ class StdioPool:
 
     async def get(self, key, args, env):
         if key in self.sessions:
-            return self.sessions[key][0]
+            if not self.sessions[key][2].done():
+                return self.sessions[key][0]
+            await self.drop(key)   # the subprocess ended while idle: start a new session
         ready = asyncio.get_running_loop().create_future()
         stop = asyncio.Event()
 
@@ -159,12 +163,29 @@ class TaskQueue:
 
     # ----------------------------------------------------------- submission
     def submit(self, actor_id, workflow_id, resource_id, client_task_id, session_id=None):
+        try:
+            return self._submit(actor_id, workflow_id, resource_id, client_task_id, session_id)
+        except IntegrityError:
+            # A simultaneous submit with the same client task ID inserted first: return that task.
+            with self.db_factory.begin() as db:
+                existing = self._existing(db, actor_id, workflow_id, resource_id, client_task_id)
+                if existing is None:
+                    raise
+                return existing
+
+    def _existing(self, db, actor_id, workflow_id, resource_id, client_task_id):
+        existing = db.scalar(select(Task).where(Task.actor_id == actor_id, Task.client_task_id == client_task_id))
+        if existing is None:
+            return None
+        if (existing.workflow_id, existing.resource_id) != (workflow_id, resource_id):
+            raise TaskError("This client task ID was already used for a different request")
+        return task_view(db, existing, self.registry)
+
+    def _submit(self, actor_id, workflow_id, resource_id, client_task_id, session_id):
         with self.db_factory.begin() as db:
-            existing = db.scalar(select(Task).where(Task.actor_id == actor_id, Task.client_task_id == client_task_id))
+            existing = self._existing(db, actor_id, workflow_id, resource_id, client_task_id)
             if existing:
-                if (existing.workflow_id, existing.resource_id) != (workflow_id, resource_id):
-                    raise TaskError("This client task ID was already used for a different request")
-                return task_view(db, existing, self.registry)
+                return existing
             actor = db.get(Actor, actor_id)
             workflow = db.get(Workflow, workflow_id)
             if not actor or not actor.enabled:
@@ -265,6 +286,9 @@ class TaskQueue:
                 async with asyncio.timeout(self.delivery_timeout(job["provider"])):
                     body = await self.read(job["resource"])
                     receiver = await self.receiver(job["provider"])
+                    # A receiver that died while idle fails here, before any of this task is sent.
+                    async with asyncio.timeout(PING_SECONDS):
+                        await receiver.send_ping()
                     sent = True
                     receipt = await invoke(receiver, "process", {"content": body, "request_id": job["id"], "processor": job["processor"]})
                 if receipt.get("request_id") != job["id"]:

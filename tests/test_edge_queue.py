@@ -10,8 +10,6 @@ from privora.models import Task
 from tests.test_workspace import SAFE, TRAINING, drain, harness, statuses  # noqa: F401 - harness is a fixture
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-19: two simultaneous submits with one client_task_id raise IntegrityError instead of returning the task")
 async def test_simultaneous_duplicate_submit_returns_the_same_task(harness):
     build, _, db_factory = harness
     app = build()
@@ -35,8 +33,6 @@ async def test_simultaneous_duplicate_submit_returns_the_same_task(harness):
     assert outcome.get("second") == outcome.get("first"), outcome
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-20: a receiver that exited while idle turns the next task INTERRUPTED though nothing was sent")
 async def test_receiver_that_died_while_idle_does_not_lose_the_next_task(harness):
     build, _, db_factory = harness
     app = build()
