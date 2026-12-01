@@ -1,8 +1,9 @@
 "use client";
 
-import { Building2, ChevronRight, GitCompareArrows, Inbox, ListChecks, Moon, Scale, Search, Sun, Waypoints } from "lucide-react";
+import { Building2, ChevronRight, GitCompareArrows, Inbox, ListChecks, Moon, Scale, Search, ShieldCheck, Sun, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityView } from "@/components/activity";
+import { AutopilotView } from "@/components/autopilot";
 import { ChangesView } from "@/components/changes";
 import { CommandPalette } from "@/components/command";
 import { OverviewView } from "@/components/overview";
@@ -21,6 +22,7 @@ const NAV = [
   { id: "overview", label: "Overview", icon: Waypoints },
   { id: "services", label: "Services", icon: Building2 },
   { id: "changes", label: "Policy changes", icon: GitCompareArrows },
+  { id: "autopilot", label: "Privacy Autopilot", icon: ShieldCheck },
   { id: "review", label: "Review queue", icon: Inbox },
   { id: "activity", label: "Activity", icon: ListChecks },
   { id: "rules", label: "Rules", icon: Scale },
@@ -198,6 +200,7 @@ function View({ view, id, workspace, overview, refresh, openTask }: {
     case "review": return <ReviewView workspace={workspace} openTask={openTask} />;
     case "activity": return <ActivityView workspace={workspace} openTask={openTask} />;
     case "rules": return <RulesView workspace={workspace} />;
+    case "autopilot": return <AutopilotView workspace={workspace} />;
     default: return <OverviewView workspace={workspace} overview={overview} refresh={refresh} openTask={openTask} />;
   }
 }
