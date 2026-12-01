@@ -43,8 +43,6 @@ async def production(tmp_path):
     pytest.param("https://acme.example/terms?utm_source=newsletter", id="query"),
     pytest.param("https://www.acme.example/terms", id="www"),
 ])
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-24: the same page added with a trailing slash, query string or www. becomes a second provider")
 async def test_the_same_page_cannot_be_added_twice(tmp_path, variant):
     async with production(tmp_path) as (_, _, add):
         assert (await add("https://acme.example/terms", "Acme")).status_code == 200
@@ -59,8 +57,6 @@ async def test_the_same_address_in_other_spellings_is_refused(tmp_path):
             assert (await add(same, "Acme")).status_code == 409, same
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-25: a name with no ASCII letters gets a meaningless id ('provider', 'b-cher')")
 async def test_non_ascii_names_get_a_recognisable_id(tmp_path):
     async with production(tmp_path) as (_, _, add):
         first = (await add("https://hin.example/terms", "डेटा")).json()
