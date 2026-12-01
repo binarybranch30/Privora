@@ -1,0 +1,4 @@
+# The Policy Sandbox site runs on its own (for example on Render); it needs only these.
+fastapi==0.165.0
+uvicorn==0.54.0
+python-multipart==0.0.34

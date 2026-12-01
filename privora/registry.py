@@ -5,10 +5,12 @@ actors, registered resources and workflows. It is the only place classifications
 bindings come from; MCP clients can reference IDs but never define them.
 """
 import hashlib
+import os
 import re
 import tomllib
 from pathlib import Path, PurePosixPath
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
@@ -167,7 +169,30 @@ def load_registry(path):
     with path.open("rb") as handle:
         registry = Registry.model_validate(tomllib.load(handle))
     registry._base = path.parent  # type: ignore[attr-defined]
+    use_public_policy_site(registry, os.environ.get("PRIVORA_POLICY_SITE", ""))
     return registry
+
+
+FIXTURE_POLICY = re.compile(r"^https://127\.0\.0\.1(?::\d+)?(/p/[a-z0-9-]{1,40}/privacy)$")
+
+
+def use_public_policy_site(registry, base):
+    """Read the Sandbox's fixture providers from the public Policy Sandbox site instead of the local one.
+
+    `base` is the site's public address (for example https://privora-policy-sandbox.onrender.com). Only
+    providers marked `fixture = true` with a local /p/<slug>/privacy address are moved; they are then fetched
+    like any real provider (public IP, robots.txt, allowlisted host)."""
+    if not base:
+        return
+    site = urlsplit(base.strip())
+    if (site.scheme != "https" or not site.hostname or "." not in site.hostname or site.port not in (None, 443)
+            or site.path not in ("", "/") or site.query or site.username
+            or re.fullmatch(r"[\d.]+|localhost", site.hostname)):
+        raise ValueError("PRIVORA_POLICY_SITE must be the public https:// address of the Policy Sandbox site")
+    for provider in registry.providers:
+        match = FIXTURE_POLICY.match(provider.policy_url) if provider.fixture else None
+        if match:
+            provider.policy_url, provider.fixture = f"https://{site.hostname}{match.group(1)}", False
 
 
 def vault_path(root, relative):

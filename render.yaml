@@ -1,0 +1,19 @@
+# Render blueprint for the public Policy Sandbox site (the editable fake providers' terms).
+# In Render: New > Blueprint > pick this repository, then set POLICY_SITE_PASSCODE when asked.
+# Only the policy site is deployed; Privora itself keeps running on the demo laptop.
+# Free instances sleep after ~15 minutes idle and reset edits to the original terms on restart.
+services:
+  - type: web
+    name: privora-policy-sandbox
+    runtime: python
+    plan: free
+    buildCommand: pip install -r policy_site/requirements.txt
+    startCommand: uvicorn policy_site.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /robots.txt
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: POLICY_SITE_DB
+        value: /tmp/policy-site.db
+      - key: POLICY_SITE_PASSCODE
+        sync: false

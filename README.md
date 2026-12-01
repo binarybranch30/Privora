@@ -93,6 +93,8 @@ The first run takes a few minutes. It starts the database, installs Python and d
 
 If something fails, the launcher names the step and shows the end of the relevant log. Common fixes: start Docker Desktop, or close whatever is using port 3000, 8001, 8002 or 8450.
 
+**Public Policy Sandbox site (optional).** So judges can edit the fake providers' terms from their own phones, deploy `policy_site/` to Render with the included `render.yaml` (Render → New → Blueprint → this repository; set `POLICY_SITE_PASSCODE` when asked). Then add `POLICY_SITE_URL=https://<your-service>.onrender.com` to `secrets/policy-site.env` and restart with the launcher: the Sandbox now reads the public site. Delete that line and restart to go back to the local site. Render's free tier sleeps after about 15 minutes idle (open the site once before presenting) and resets edits when it restarts.
+
 Generated secrets live in the git-ignored files `.env.<workspace>` and `secrets/`. The launcher signs the local browser in automatically on loopback; keep that off anywhere shared.
 
 <details>
