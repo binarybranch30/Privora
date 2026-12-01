@@ -11,7 +11,7 @@ import { useWorkspace } from "@/lib/workspace";
 import { DimCell, RequestTable, ServiceBadge, TeamControl } from "../bits";
 import { GuidedTest } from "../guide";
 import { ActivityChart, Sparkline, useActivity, useCountUp } from "../activity";
-import { TrafficMap } from "../traffic";
+import { GateScene } from "../gate-scene";
 import { Dot, Empty, RowLink, Section } from "../ui";
 import type { Tone } from "@/lib/state";
 
@@ -59,6 +59,9 @@ export function HomePage() {
       <StatCard label="Services meeting your rule" value={meeting} suffix={` of ${services.length}`} tone={services.length && meeting === services.length ? "ok" : services.length ? "warn" : "neutral"} />
     </div>
 
+    {/* The live gateway: every card is one real request, moved only by recorded events. */}
+    <div className="gate-host mb-5"><GateScene workspace={workspace} overview={overview} /></div>
+
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_400px]">
       <div className="min-w-0">
         <Section title={items.length ? `Needs your attention (${items.length})` : "Needs your attention"} flush>
@@ -73,7 +76,6 @@ export function HomePage() {
             </li>)}</ul>}
         </Section>
 
-        <div className="hidden sm:block"><TrafficMap /></div>
         <ActivityChart data={activity.data} />
 
         <Section title="Services" description="Each service's current terms, checked against your rule for confidential documents."
