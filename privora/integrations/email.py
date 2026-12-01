@@ -20,6 +20,7 @@ from ..db import now
 from ..models import Task
 from . import readmodel
 from .text import change_sentence, clean, is_are, plural, topic_changes
+from . import _events
 
 LOG = logging.getLogger(__name__)
 SMTP_TIMEOUT = 15
@@ -321,7 +322,7 @@ class EmailService:
     async def on_event(self, event):
         if not self.settings.email_ready:
             return
-        data = event.get("data") or {}
+        data = _events.normalise(event)
         change_id = data.get("change_id")
         if not isinstance(change_id, int):
             return

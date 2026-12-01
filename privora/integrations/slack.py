@@ -23,6 +23,7 @@ import httpx
 
 from ..db import Change, now
 from .text import change_sentence, clean, is_are, plural, topic_changes
+from . import _events
 
 LOG = logging.getLogger(__name__)
 MAX_SKEW_SECONDS = 300
@@ -135,7 +136,7 @@ class SlackService:
             raise ConnectionError(f"Slack refused the message (HTTP {response.status_code})")
 
     async def on_event(self, event):
-        data = event.get("data") or {}
+        data = _events.normalise(event)
         if not self.enabled or event.get("type") != "policy.changed" or not isinstance(data.get("change_id"), int):
             return
         change = await self.ctx.endpoints.get("/api/changes/{change_id}", change_id=data["change_id"])

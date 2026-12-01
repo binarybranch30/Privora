@@ -15,6 +15,7 @@ from collections import OrderedDict
 import httpx
 from ..db import Change, Service
 from .text import brief_sentence, change_sentence, event_sentence
+from . import _events
 
 LOG = logging.getLogger(__name__)
 API = "https://api.elevenlabs.io/v1/text-to-speech/{voice}"
@@ -104,7 +105,7 @@ class Alerts:
 
     def on_event(self, event):
         kind = event.get("type")
-        data = event.get("data") or {}
+        data = _events.normalise(event)
         if kind in {"policy.changed", "work.held"} and isinstance(data.get("change_id"), int):
             return  # read from the database as change-<id>, so it is never announced twice
         if kind not in SPOKEN_EVENTS or not event.get("id"):
@@ -116,7 +117,8 @@ class Alerts:
             with self.ctx.db_factory() as db:
                 service = db.get(Service, str(service_id))
                 name = service.name if service else None
-        self.events[clip] = {"id": clip, "kind": kind, "at": event.get("at"), "text": event_sentence(event, service_name=name),
+        self.events[clip] = {"id": clip, "kind": kind, "at": event.get("at"),
+                             "text": event_sentence(dict(event, data=data), service_name=name),
                              "link": event.get("link")}
         while len(self.events) > self.recent:
             self.events.popitem(last=False)

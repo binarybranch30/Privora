@@ -43,7 +43,36 @@ except ImportError:
                 LOG.warning("Event handler failed (%s)", type(error).__name__)
 
 
+def normalise(event):
+    """The event's data with flat fields this package reads, whatever shape the hub published.
+
+    The hub (privora/automation.py) nests ids: `change: {id, ...}`, `service`/`provider`: `{id, name}`, and counts
+    as `blocked`, `released` or `held_tasks`. This returns a copy of the data that also has `change_id`,
+    `service_id`, `service` (a name), `provider_id` and `count`, so consumers don't depend on the nesting.
+    """
+    data = dict(event.get("data") or {})
+    change = data.get("change")
+    if not isinstance(data.get("change_id"), int) and isinstance(change, dict) and isinstance(change.get("id"), int):
+        data["change_id"] = change["id"]
+    for key in ("service", "provider"):
+        value = data.get(key)
+        if isinstance(value, dict):
+            data.setdefault(f"{key}_id", value.get("id"))
+            data[key] = value.get("name") or value.get("id")
+    if data.get("service_id") is None and data.get("provider_id") is not None:
+        data["service_id"] = data["provider_id"]
+    if not isinstance(data.get("count"), int):
+        for key in ("blocked", "released", "held_tasks", "held"):
+            if isinstance(data.get(key), int):
+                data["count"] = data[key]
+                break
+            if isinstance(data.get(key), list):
+                data["count"] = len(data[key])
+                break
+    return data
+
+
 EVENT_TYPES = ("policy.changed", "policy.unreadable", "work.held", "work.released", "work.blocked", "review.needed",
                "review.approved", "approval.withdrawn", "rule.changed", "autopilot.blocked", "notice.received", "test")
 
-__all__ = ["subscribe", "unsubscribe", "publish", "HUB", "EVENT_TYPES"]
+__all__ = ["subscribe", "unsubscribe", "publish", "normalise", "HUB", "EVENT_TYPES"]

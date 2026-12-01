@@ -15,7 +15,7 @@ from privora.live_config import LiveSettings
 from test_workspace import ADMIN, MCP, SAFE, TOKENS, registry_for
 
 
-def build(tmp_path, monkeypatch, sink, **live):
+def build(tmp_path, monkeypatch, sink, extra=None, **live):
     url = f"sqlite:///{(tmp_path / 'ws.db').as_posix()}"
     config = Config("alembic.ini")
     config.attributes["database_url"] = url
@@ -27,7 +27,7 @@ def build(tmp_path, monkeypatch, sink, **live):
 
     chosen = IntegrationSettings(workspace="sandbox", dashboard_url=DASHBOARD, logs_dir=str(tmp_path / "logs"),
                                  smtp_url=f"smtp://127.0.0.1:{sink.port}", email_from="privora@example.com",
-                                 email_to=("owners@example.com",))
+                                 email_to=("owners@example.com",), **(extra or {}))
     monkeypatch.setattr(integrations, "load_settings", lambda _: chosen.validate(other_secrets=[ADMIN, MCP, *TOKENS.values()]))
     settings = LiveSettings(url, ADMIN, MCP, frozenset({"policy.example"}), workspace="sandbox", actor_tokens=TOKENS,
                             dashboard_url=DASHBOARD, **live)
@@ -72,3 +72,39 @@ async def test_with_the_hub_off_outbound_services_receive_nothing(tmp_path, monk
             await held_change(app, policies)
             await app.state.outbound.settle()
             assert "review_request" not in kinds(sink), "nothing is announced unless the hub is switched on"
+
+
+async def test_slack_and_spoken_alerts_read_the_hubs_real_events(tmp_path, monkeypatch):
+    """The hub nests ids (change: {id}, provider: {id, name}); Slack and the voice used to look for flat fields,
+    so Slack never posted and a blocked request was spoken as a Python dict. Real hub, real terms change."""
+    import httpx
+
+    posts = []
+
+    def handler(request):
+        if request.url.host == "hooks.slack.com":
+            posts.append(request.read())
+            return httpx.Response(200, text="ok")
+        return httpx.Response(200, content=b"ID3", headers={"content-type": "audio/mpeg"})
+
+    with Sink() as sink:
+        app, policies = build(tmp_path, monkeypatch, sink, event_hub=True,
+                              extra={"slack_webhook": "https://hooks.slack.com/services/T000/B000/XXXX",
+                                     "elevenlabs_api_key": "el-test-key-not-real-0000"})
+        async with app.router.lifespan_context(app):
+            hub = app.state.integrations.hub
+            hub.backoff = (0, 0)
+            app.state.outbound.set_transport(httpx.MockTransport(handler))
+            await held_change(app, policies)
+            await hub.drain()
+            await app.state.outbound.settle()
+            assert posts, "a real policy.changed event reaches Slack"
+            assert b"Coder" in posts[0]
+
+            # A blocked-work event as the hub builds it is spoken with the service's name and the count.
+            app.state.outbound.alerts.on_event({"id": "evt-b", "type": "work.blocked", "at": None, "link": None,
+                                                "data": {"provider": {"id": "coder", "name": "Coder"}, "blocked": 2,
+                                                         "reason": "X", "tasks": ["t1", "t2"]}})
+            sentence = app.state.outbound.alerts.events["event-evt-b"]["text"]
+            assert sentence == "2 requests to Coder were blocked.", sentence
+            assert "{" not in sentence
