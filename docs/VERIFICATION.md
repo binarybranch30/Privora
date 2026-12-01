@@ -85,3 +85,17 @@ Run in a Linux cloud container (Python 3.12 via uv, Node 22, Docker 29 with `pos
 - Production through a real MCP client with the `claude-code` token: the two public documents were delivered with `delivery.handled_by: "Privora local stand-in (Anthropic unavailable)"` and `left_this_machine: false`; the three confidential ones waited with `delivery: null`.
 - `GET /api/audit/export` on both instances, directly and through the dashboard proxy (`/api/ws/sandbox/audit/export`): CSV with BOM and `attachment; filename="privora-<workspace>-audit-2026-12-01.csv"`, rows newest first, JSON with events and traces; 401 without a session, directly and through the proxy. Re-run after the last code change: Sandbox 348 rows, Production 10.
 - Webhook: with `LIVE_ALERT_WEBHOOK` pointing at a local receiver, a CodePilot training edit published on the Policy Sandbox site produced exactly one POST ("Privora is holding 1 confidential task for CodePilot. AI training: never used for training → may be used for training"), although five tasks were held. Reverting on the site released all held work, and no further alert was sent.
+
+## Rule editing and automatic approval in Production (1 December 2026)
+
+Branch `naitik/rules-and-auto-approve`, merged to `master` as `e415ed9`. `pytest -q`: 145 passed; lint and build clean. `test_admin_edits_the_rule_as_new_versions` covers a stricter rule (an automatic approval withdrawn, a reviewer's approval kept, confidential work held, public delivered), a looser rule (re-approved, held work released), bad input (422), missing header (403), unchanged rule (409), no session (401), and versions surviving a restart. Live: the migration applied to both databases; with automatic approval on, none of the 14 Production providers qualified (each leaves a topic unstated).
+
+## Edge-case fixes (1 December 2026)
+
+Branch `fix/edge-cases`: `master` plus the audit branch (`5202c0c`), then fixes from three parallel workstreams merged together (see `docs/EDGE_CASES.md` → Fixed for commits).
+
+- Baseline after merging the audit: `pytest -q` 179 passed, 56 xfailed, exit 0.
+- After all fixes: **236 passed, 0 xfailed, exit 0**. `python -m workspaces.sandbox.check_baselines`: all four baselines `ambiguous: 0`. `npm --prefix frontend run lint` clean; `npm --prefix frontend run build` compiled.
+- All 85 tests in `tests/test_claims.py` (including the real-provider sentences) pass unchanged; only xfail markers were removed from the edge tests.
+- The stored current version of every enabled Production provider was re-read with the new reader and compared with the stored claims: 13 of 15 unchanged; Linear sharing "not stated" → "service providers only" (its DPA's sub-processor clause) and YouTube human access "no human access" → "not stated" (the old reading came from a sentence about content flagging). Both are corrections. Stored claims were not rewritten.
+- The new page reader (EDGE-23) produced byte-identical text for the four Sandbox baselines rendered through the Policy Sandbox site.

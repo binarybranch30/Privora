@@ -4,6 +4,27 @@ Branch `audit/edge-cases`. QA review of how Privora handles unusual input. **No 
 
 **Status: partial.** Areas 1–7 are done. Area 8 (start and stop scripts) has not been checked yet; see "Not yet checked".
 
+## Fixed (1 December 2026, branch `fix/edge-cases`)
+
+All 28 confirmed issues are fixed. Their xfail markers are removed and the tests stay as regression guards. The full suite gives 236 passed, 0 xfailed.
+
+| IDs | Fix | Commit |
+| --- | --- | --- |
+| EDGE-1 to EDGE-15 | Claims reader: hedged negations, clause splitting at "and we", undoing conditions, "not opted out", exception purposes and parties, number formats and units, open-ended and account-anchored periods, bullets and capitals, unreadable scripts, sharing and team vocabulary. Every uncertain case is read as unclear. | `53c71a5` |
+| EDGE-16 | Unclear sentences are part of the meaning digest, so an attestation doesn't carry over to different unclear wording. | `53c71a5` |
+| EDGE-17 | Review evidence is stripped before the 10-character minimum. | `ab9d127` |
+| EDGE-18 | A new version only when the text changes, not the final URL. | `2ed0c9c` |
+| EDGE-19 | A simultaneous duplicate submit returns the existing task. | `346eaad` |
+| EDGE-20 | A receiver that died while idle is restarted, and pinged before sending; errors after sending are still never retried. | `346eaad` |
+| EDGE-21 | **Stopgap:** about 40 more multi-tenant hosting suffixes, using the longest matching suffix. A hosting company's own site (squarespace.com) can be added, scoped to that host only. The proper fix, the Public Suffix List, is pending approval because it is a new dependency. | `a16481c`, `1bd74e0` |
+| EDGE-22 | The newest of two dated copies is chosen. | `e9e6b0d` |
+| EDGE-23 | Policy text is read from every block element, each string once. | `5ba6dfb` |
+| EDGE-24, EDGE-25 | The same page in other spellings is recognised; non-ASCII names get readable ids. | `c8520bb` |
+| EDGE-26 | A removed provider can't be reviewed. | `7d51e03` |
+| EDGE-27, EDGE-28 | Policy Sandbox site: headings up to level six; length limits checked before the newline. | `20ecfed` |
+
+Effect on live Production terms: re-read with the new reader, 2 of 15 providers changed, both corrections (Linear's DPA is read as service providers only; a YouTube sentence misread as "no human access" now reads "not stated"). EDGE-23 changes the text extracted from some pages, so a provider may show one new version on its next read.
+
 ## Summary
 
 - **90 edge-case tests** (including parametrised cases) across areas 1–7, plus live checks against the running stack for area 6.
