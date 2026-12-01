@@ -137,3 +137,12 @@ Branch `brownie/whackiest-tooling`, from `master` at `4b14ecb`.
 - The CLI was run with macOS's system Python 3.9 (`/usr/bin/python3`). On this repository `readme --profile` found the routes, the nine MCP tools, the stack and the docs, and classified Privora as a security project; the generated section adds only what the README lacked (project profile, how enforcement works, features).
 - The branch's own four commits were made through the installed hooks: `pre-commit` printed its suggestion and `commit-msg` accepted each reviewed message.
 - Not exercised: the Claude path against the live API (no key on this machine; covered with a mocked response), and the Action on GitHub until this branch is pushed.
+
+## Final offline build: task-led dashboard, blast radius, Brownie tooling (1 December 2026)
+
+Branch `integrate/offline-final` = `master` + Sarthak's `redo-frontend` (PR #2, frontend taken as he wrote it) + the blast radius endpoint (`naitik/blast-radius`, panel rebuilt in the new dashboard) + Sarthak's `brownie/whackiest-tooling` (PR #3) with the Windows hook fix.
+
+- `pytest -q`: **658 passed** (includes `test_blast_radius_says_exactly_what_left_under_each_version` and Sarthak's activity and grouped-hold tests). `pytest -q tools/whackiest/tests`: **32 passed** on Windows (30 before the fix). `npm --prefix frontend run lint` clean; `npm --prefix frontend run build` compiled with TypeScript.
+- Blast radius checked in headless Chrome against a copy of the live databases (separate Postgres container, separate ports): the CodePilot service page showed the map, 1,771 confidential deliveries of 3 documents by one agent, 5.0 MB, and all 14 terms versions; the v13 → v14 change page showed "nothing to follow up" (no confidential delivery under v13).
+- Brownie hooks on Windows: a plain commit message became `checkpoint: handle an empty cart`; a `feat:` prefix was replaced by the classified `scribble:`. The README generator (rules only) classified Privora as a security project.
+
