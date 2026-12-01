@@ -47,6 +47,9 @@ class WorkspaceInfo(BaseModel):
     # Proposed, awaiting approval: allow rule versions to set requirements on residency, secondary use,
     # deletion and opt-out scope. Off by default; with it off such a rule is refused and nothing changes.
     extended_dimensions: bool = False
+    # Proposed, awaiting approval: move held confidential work to a workflow's pre-approved alternative
+    # provider when the rule allows that provider now. Off by default: held work only waits.
+    reroute: bool = False
 
 
 class ConfidentialRequirements(BaseModel):
@@ -148,6 +151,10 @@ class WorkflowConfig(BaseModel):
     operation: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     processor: str
     resources: list[str] = Field(min_length=1)
+    # Other providers, in order of preference, that may take this workflow's held confidential work
+    # (used only with workspace.reroute = true). Listing one here is the approval; each is still checked
+    # by the engine at the time, exactly like the workflow's own provider.
+    alternatives: list[str] = Field(default=[], max_length=5)
 
 
 class Registry(BaseModel):
@@ -182,10 +189,21 @@ class Registry(BaseModel):
             missing = [item for item in workflow.resources if item not in resources]
             if missing:
                 raise ValueError(f"Workflow {workflow.id} references unknown resources {missing}")
+            if len(set(workflow.alternatives)) != len(workflow.alternatives) or workflow.provider in workflow.alternatives:
+                raise ValueError(f"Workflow {workflow.id} lists an alternative twice, or its own provider")
+            for alternative in workflow.alternatives:
+                if alternative not in providers:
+                    raise ValueError(f"Workflow {workflow.id} lists unknown alternative provider {alternative}")
+                if workflow.processor not in providers[alternative].processors:
+                    raise ValueError(f"Alternative provider {alternative} does not offer {workflow.processor} "
+                                     f"for workflow {workflow.id}")
         return self
 
     def provider(self, provider_id):
         return next((item for item in self.providers if item.id == provider_id), None)
+
+    def workflow(self, workflow_id):
+        return next((item for item in self.workflows if item.id == workflow_id), None)
 
     def source(self, source_id):
         return next((item for item in self.sources if item.id == source_id), None)

@@ -24,6 +24,10 @@ Every task view (these tools and the dashboard's `/api/tasks`) carries `delivery
 
 Task statuses: `QUEUED`, `RUNNING`, `DELIVERED`, `WAITING_POLICY` (held; resumes on its own), `BLOCKED`, `EXPIRED`, `INTERRUPTED` (outcome uncertain after a crash; never resent), `FAILED`, `CANCELLED`.
 
+### Rerouting to a pre-approved alternative (proposed, awaiting approval)
+
+Only with `reroute = true` in the workspace registry. A held confidential task may move to one of its workflow's registered `alternatives` that the engine allows now; it is then `QUEUED` with reason `REROUTED`, and its events include one with status `REROUTED` whose first trace step is `{"check": "reroute", "from": "<provider id>", "to": "<provider id>", "held_reason": "...", ...}` followed by the alternative's decision trace. Every task view gains `rerouted_from` (`null`, or `{"id", "name"}` of the workflow's own provider when the task went elsewhere); `delivery.provider` and the receipt name the provider that actually received the work. `check_transfer` gains `would_reroute_to` (`null` or `{"id", "name"}`), still advisory.
+
 ## Dashboard API (`/api/...`)
 
 Sign in with `POST /api/session {"secret": ...}` and header `X-Privora-Live: 1`; the session cookie is scoped to `/api/ws/<workspace>`. Every mutation also needs `X-Privora-Live: 1`.
@@ -39,6 +43,7 @@ Sign in with `POST /api/session {"secret": ...}` and header `X-Privora-Live: 1`;
 | `GET /api/activity?minutes=&provider=` | Decisions per minute for the last 5–180 minutes (`buckets`: `at`, `delivered`, `held`, `blocked`) and the policy changes observed in that window (`changes`) |
 | `GET /api/services`, `GET /api/services/{id}` | Monitored services; detail adds versions, full text, claims, changes, workflows and `reviews` (newest first: `version`, `action` `APPROVED` or `REVOKED`, `text`, `at`). Every provider view also has `extended_dimensions` (below); detail adds `extended_claims` (same shape as `claims`, extended topics only). `dimensions` and `claims` list only the four original topics. |
 | `GET /api/changes`, `GET /api/changes/{id}` | Observed policy changes (enabled services); detail adds passages, affected workflows, held tasks, `held_groups` (held tasks grouped by workflow and document with counts), trace |
+| `GET /api/changes/{id}` (rerouting) | Also `rerouted`: tasks this change held that moved to an alternative, newest first, each `{"task", "at", "from", "to", "held_reason"}` |
 | `POST /api/changes/{id}/cancel-held` | Cancel every task this change is holding, each like `POST /api/tasks/{id}/cancel`. Returns `{"cancelled": n}` |
 | `GET /api/rules` | Rule versions, newest first: `version`, `summary`, `requirements`, `created_at`, `reason`, `created_by` (`config` or `dashboard`), `current` |
 | `POST /api/rules {"training", "retention_max_days", "sharing", "human_review", "residency"?, "secondary_use"?, "deletion"?, "opt_out"?, "public_allowed"?, "summary"?, "reason"}` | Create the next rule version (values checked like the registry file's; `reason` 10–2000 characters). Earlier versions never change. Automatic approvals that no longer meet the new rule are withdrawn (reason `RULE_CHANGED`), reviewer approvals stay, and with automatic approval on, providers that now meet it are approved; held work is re-checked. Returns `version`, `approvals_withdrawn`, `providers_approved`, `held_work_released`. `409` if identical to the current version. |

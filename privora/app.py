@@ -738,7 +738,16 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                             "classification": classification},
                                "actor": {"id": actor_id, "name": actor.display_name if actor else actor_id},
                                "count": count, "first_held": first, "last_held": last})
+            # Work this change held that moved to a pre-approved alternative (workspace.reroute), newest first.
+            rerouted = []
+            for event in db.scalars(select(TaskEvent).where(TaskEvent.policy_change_id == change_id, TaskEvent.status == "REROUTED")
+                                    .order_by(TaskEvent.id.desc()).limit(50)):
+                step = (event.trace or [{}])[0]
+                moved = db.get(Task, event.task_id)
+                rerouted.append({"task": task_view(db, moved, registry, with_receipt=False) if moved else None, "at": event.at,
+                                 "from": step.get("from"), "to": step.get("to"), "held_reason": step.get("held_reason")})
             return jsonable_encoder(change_brief(db, change) | {
+                "rerouted": rerouted,
                 "passages": change.passages, "rule": change.rule,
                 "content": version.content if version else "", "previous_content": previous.content if previous else "",
                 "workflows": affected, "after_observation": dict(after), "delivered_elsewhere": elsewhere,
@@ -819,6 +828,17 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 item["held"] += count
                 person = people.get(actor_id)
                 item["agents"].append(person.name if person else actor_id)
+            # Work moved by rerouting (workspace.reroute): away from this service's workflows, or into this service.
+            primary = select(Workflow.id).where(Workflow.provider_id == service_id)
+            rerouted = {
+                "away": dict(db.execute(select(Task.status, func.count()).where(Task.workflow_id.in_(primary),
+                                        Task.provider_id != service_id).group_by(Task.status)).all()),
+                "in": dict(db.execute(select(Task.status, func.count()).join(Workflow, Workflow.id == Task.workflow_id)
+                                      .where(Task.provider_id == service_id, Workflow.provider_id != service_id)
+                                      .group_by(Task.status)).all()),
+                "alternatives": [{"workflow": w.id, "alternatives": w.alternatives} for w in registry.workflows
+                                 if w.provider == service_id and w.alternatives],
+            }
             workflows = [w for w in registry.workflows if w.provider == service_id]
             registered = {}
             for workflow in workflows:
@@ -829,7 +849,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             return jsonable_encoder({
                 "service": {"id": service.id, "name": service.name},
                 "current_version": service.current_version, "approved_version": service.approved_version,
-                "versions": result,
+                "versions": result, "rerouted": rerouted,
                 "held": {"tasks": sum(item["held"] for item in held.values()),
                          "documents": sorted(held.values(), key=lambda item: -item["held"])},
                 "registered": {"workflows": len(workflows),

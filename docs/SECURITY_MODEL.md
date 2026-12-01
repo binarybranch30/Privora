@@ -20,7 +20,7 @@ Privora decides transfers that go through its gateway. An agent that calls a pro
 - Approvals are per provider and tied to one exact version. A changed meaning needs a new approval; the same meaning carries the old approval forward.
 - Automatic approval only when the published terms clearly meet every requirement; "not stated" or unclear never qualifies. Anything else needs a reviewer's approval with written evidence (published terms may not describe an organization's own agreement), shown as an attestation in every trace.
 - The rule is versioned and changed only by an authenticated admin with a written reason; a version never changes once created, and every decision records the rule version it was made under. A stricter rule withdraws automatic approvals that no longer meet it; a reviewer's attestation stays.
-- When terms can't be read, the last version read successfully keeps deciding for the workspace's grace period (`stale_seconds`: Production 2 hours, Sandbox 5 minutes), and the trace says so. After that, confidential work waits (`POLICY_UNAVAILABLE`) until the terms are read again; public work continues. Waiting work is kept and resumes; nothing fails over to another provider.
+- When terms can't be read, the last version read successfully keeps deciding for the workspace's grace period (`stale_seconds`: Production 2 hours, Sandbox 5 minutes), and the trace says so. After that, confidential work waits (`POLICY_UNAVAILABLE`) until the terms are read again; public work continues. Waiting work is kept and resumes; nothing fails over to another provider, unless the proposed, off-by-default `reroute` setting is on, and then only to an alternative registered for that workflow that the engine allows at that moment.
 
 ## Fetching the web
 
