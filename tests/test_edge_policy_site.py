@@ -68,9 +68,8 @@ async def test_revert_restores_the_original_terms(site):
     assert set(outcome(await fetch(site.app, "/p/codepilot/privacy")).values()) == {"PASS"}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-11: a bullet without a full stop, published on the site, is not read by Privora")
 async def test_a_bullet_point_published_on_the_site_is_read(site):
+    # The site renders "- ..." as <li> without the marker, so EDGE-11 (raw "- " bullets) does not apply here.
     async with editor(site) as http:
         content = site.baseline("codepilot") + "\n- we may use customer content to train our models\n"
         assert (await http.post("/edit/codepilot/publish", data={"content": content})).status_code == 303
