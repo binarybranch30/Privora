@@ -112,15 +112,17 @@ function Channels({ workspace, data, now, refresh }: { workspace: string; data: 
       })}
       <article className={"panel int-card " + (data.email.configured ? "allow" : "neutral")}>
         <div className="int-head"><span className="int-ico" aria-hidden="true"><Mail size={18} /></span>
-          <span style={{ display: "grid", gap: 2 }}><strong>Email</strong><span className="faint">Review requests, digests, affected-owner notices</span></span>
+          <strong>Email</strong>
           <Pill status={data.email.configured ? "APPROVED" : "NEUTRAL"} label={data.email.configured ? "Configured" : "Not set up"} /></div>
+        <span className="faint int-sub">Review requests, digests, affected-owner notices</span>
         <p className="muted int-last">{data.email.configured ? "Emails link to the dashboard; approving still needs sign-in."
           : "Set the SMTP or provider settings in this workspace’s env file to send email."}</p>
       </article>
       <article className={"panel int-card " + (data.voice.configured ? "allow" : "neutral")}>
         <div className="int-head"><span className="int-ico" aria-hidden="true"><Mic size={18} /></span>
-          <span style={{ display: "grid", gap: 2 }}><strong>Voice alerts</strong><span className="faint">Spoken summaries of important events</span></span>
+          <strong>Voice alerts</strong>
           <Pill status={data.voice.configured ? "APPROVED" : "NEUTRAL"} label={data.voice.configured ? "Configured" : "Not set up"} /></div>
+        <span className="faint int-sub">Spoken summaries of important events</span>
         <p className="muted int-last">{data.voice.configured ? "Sentences are built from event fields only, so nothing is invented."
           : "Needs an ElevenLabs API key in this workspace’s env file."}</p>
       </article>

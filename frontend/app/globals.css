@@ -1221,6 +1221,7 @@ a.tl:hover { background: var(--surface-2); }
 .int-ico { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--surface-2); color: var(--brand-deep); flex: none; }
 .int-card.block .int-ico { color: var(--block-deep); background: var(--block-soft); }
 .int-last { font-size: 13px; }
+.int-sub { font-size: 13px; margin-top: -6px; }
 .int-events { display: flex; flex-wrap: wrap; gap: 6px; }
 .int-events .tag { color: var(--ink-2); background: var(--surface-2); font-weight: 500; }
 .int-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
@@ -1266,4 +1267,15 @@ code { font-family: var(--mono); font-size: .92em; padding: 1px 5px; border-radi
 @media (max-width: 760px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
   .rail > *, .topbar > * { min-width: 0; }
+}
+/* Monitor health on phones: one stacked card per page instead of a table that scrolls sideways. */
+@media (max-width: 760px) {
+  .monitor-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .monitor-table, .monitor-table tbody { display: block; }
+  .monitor-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 14px; padding: 14px 10px; border-bottom: 1px solid var(--line); }
+  .monitor-table tbody tr:last-child { border-bottom: 0; }
+  .monitor-table th[scope="row"], .monitor-table td { display: block; padding: 0; border: 0; }
+  .monitor-table th[scope="row"], .monitor-table td[data-label="Status"], .monitor-table td.actions { grid-column: 1 / -1; }
+  .monitor-table td[data-label]:not([data-label="Status"])::before { content: attr(data-label); display: block; font-size: 12px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; }
+  .panel.table-wrap:has(.monitor-table) { padding: 4px 8px; }
 }

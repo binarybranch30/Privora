@@ -18,7 +18,7 @@ test("stopping the policy site raises the monitor banner, naming the services", 
   const seconds = (Date.now() - stoppedAt) / 1000;
   await expect(banner).toContainText("CodePilot");
   await expect(banner).toContainText(/the site didn.t answer/);
-  await expect(banner).toContainText(/keeps? deciding for \d+ min/);
+  await expect(banner).toContainText(/keeps? deciding for \d+\s+min/);
   // The banner is inside a polite live region, so screen readers hear it.
   await expect(page.locator(".monitor-banner-host")).toHaveAttribute("aria-live", "polite");
   console.log(`Monitor banner appeared ${seconds.toFixed(1)} s after the policy site stopped (check interval 2 s).`);

@@ -111,8 +111,9 @@ export function valueText(dimension: string, value: string | null) {
 /** A span of seconds in plain words: "45 s", "4 min 12 s", "2 h 5 min". */
 export function duration(seconds: number) {
   const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ""}`;
+  // Non-breaking spaces keep a figure and its unit on one line.
+  if (s < 60) return `${s}\u00a0s`;
+  if (s < 3600) return `${Math.floor(s / 60)}\u00a0min${s % 60 ? ` ${s % 60}\u00a0s` : ""}`;
   const minutes = Math.floor((s % 3600) / 60);
-  return `${Math.floor(s / 3600)} h${minutes ? ` ${minutes} min` : ""}`;
+  return `${Math.floor(s / 3600)}\u00a0h${minutes ? ` ${minutes}\u00a0min` : ""}`;
 }

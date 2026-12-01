@@ -127,19 +127,19 @@ export function MonitorView({ workspace, checkSeconds }: { workspace: string; ch
           <table className="table monitor-table">
             <caption className="sr-only">Every watched terms page, problems first</caption>
             <thead><tr><th scope="col">Service</th><th scope="col">Status</th><th scope="col">Last successful read</th>
-              <th scope="col" className="hide-sm">Last attempt</th><th scope="col">Grace left</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+              <th scope="col">Last attempt</th><th scope="col">Grace left</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>{health.services.map(item => {
               const left = graceLeft(item, data.at, now);
               return <tr key={item.id} className="static" data-state={item.state}>
                 <th scope="row"><span style={{ display: "grid", gap: 2 }}><a href={href(workspace, "services", item.id)}>{item.name}</a>
                   <span className="faint" style={{ fontSize: 12 }}>{item.kind === "SOURCE" ? "Document source" : "Service"}</span></span></th>
-                <td><span style={{ display: "grid", gap: 4, justifyItems: "start" }}><Pill status={tone(item.state)} label={LABEL[item.state]} />
+                <td data-label="Status"><span style={{ display: "grid", gap: 4, justifyItems: "start" }}><Pill status={tone(item.state)} label={LABEL[item.state]} />
                   <span className="muted" style={{ fontSize: 13 }}>{explain(item)}</span></span></td>
-                <td className="num">{item.last_success ? <time dateTime={item.last_success} title={new Date(item.last_success).toLocaleString()}>{ago(item.last_success, now)}</time> : "never"}</td>
-                <td className="num hide-sm">{item.last_attempt ? <time dateTime={item.last_attempt} title={new Date(item.last_attempt).toLocaleString()}>{ago(item.last_attempt, now)}</time> : "never"}</td>
-                <td className="num">{left === null ? "—" : item.state === "OK" || item.state === "PENDING" ? <span className="faint">{duration(left)}</span>
+                <td className="num" data-label="Last successful read">{item.last_success ? <time dateTime={item.last_success} title={new Date(item.last_success).toLocaleString()}>{ago(item.last_success, now)}</time> : "never"}</td>
+                <td className="num" data-label="Last attempt">{item.last_attempt ? <time dateTime={item.last_attempt} title={new Date(item.last_attempt).toLocaleString()}>{ago(item.last_attempt, now)}</time> : "never"}</td>
+                <td className="num" data-label="Grace left">{left === null ? "—" : item.state === "OK" || item.state === "PENDING" ? <span className="faint">{duration(left)}</span>
                   : <strong className={left === 0 ? "block-ink" : "hold-ink"}>{left === 0 ? "over" : duration(left)}</strong>}</td>
-                <td><button className="btn small" onClick={() => void readNow(item)} disabled={busy !== undefined} aria-label={`Read ${item.name}’s terms now`}>
+                <td className="actions"><button className="btn small" onClick={() => void readNow(item)} disabled={busy !== undefined} aria-label={`Read ${item.name}’s terms now`}>
                   <RefreshCw size={14} aria-hidden="true" className={busy === item.id ? "spin" : undefined} />Read now</button></td>
               </tr>;
             })}</tbody>
