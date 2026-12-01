@@ -17,7 +17,7 @@
   --line-strong: #cfcabb;
   --ink: #1e2533;
   --ink-2: #4a5466;
-  --ink-3: #737c8e;
+  --ink-3: #5f6779;          /* 4.5:1 or better on every light surface it sits on */
   --brand: #4d6990;          /* slate blue */
   --brand-deep: #3a5276;
   --brand-soft: #e2e8f1;
@@ -84,7 +84,7 @@
   --line-strong: #303b35;
   --ink: #e8eee9;
   --ink-2: #a8b5ad;
-  --ink-3: #78867e;
+  --ink-3: #8a978f;          /* 4.5:1 or better on every dark surface it sits on */
   --brand: #3ddc97;          /* Privora green */
   --brand-deep: #86efc0;     /* readable green text on dark */
   --brand-soft: rgb(61 220 151 / 12%);
@@ -1191,3 +1191,91 @@ a.tl:hover { background: var(--surface-2); }
 .ap-file .icon-btn { width: 26px; height: 26px; }
 .ap-preview { max-height: 460px; overflow: auto; }
 .ap-input { max-height: 460px; }
+
+/* ------------------------------------------------------ Monitor health (components/monitor.tsx) */
+.monitor-banner-host:empty { display: none; }
+.monitor-banner { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; padding: 14px 18px; border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--hold) 60%, transparent); background: var(--hold-soft); box-shadow: var(--shadow); animation: rise .6s var(--ease) both; }
+.monitor-banner.severe { border-color: color-mix(in oklab, var(--block) 60%, transparent); background: var(--block-soft); }
+.monitor-banner .ico { color: var(--hold-deep); flex: none; }
+.monitor-banner.severe .ico { color: var(--block-deep); }
+.monitor-banner strong { color: var(--ink); }
+.monitor-banner span { color: var(--ink-2); font-size: 14px; }
+.monitor-banner > div { flex: 1 1 260px; }
+.monitor-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.monitor-table th[scope="row"] { text-align: left; font-weight: 500; }
+.table tbody tr.static { cursor: default; }
+.table th[scope="row"] { padding: 13px 12px; border-bottom: 1px solid var(--line); text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--ink); white-space: normal; }
+.table tbody tr:last-child th { border-bottom: 0; }
+.panel.table-wrap { padding: 14px 10px 4px; overflow-x: auto; }
+.hold-ink { color: var(--hold-deep); }
+.block-ink { color: var(--block-deep); }
+.btn.small { padding: 6px 11px; font-size: 13px; border-radius: 9px; gap: 6px; }
+
+/* ------------------------------------------------------ Integrations (components/integrations.tsx) */
+.int-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.int-card { padding: 18px 20px; display: grid; gap: 12px; align-content: start; }
+.int-card.allow { border-color: color-mix(in oklab, var(--allow) 35%, var(--line)); }
+.int-card.block { border-color: color-mix(in oklab, var(--block) 55%, var(--line)); background: radial-gradient(120% 90% at 100% 0%, var(--block-soft), transparent 62%), var(--surface); }
+.int-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.int-ico { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--surface-2); color: var(--brand-deep); flex: none; }
+.int-card.block .int-ico { color: var(--block-deep); background: var(--block-soft); }
+.int-last { font-size: 13px; }
+.int-sub { font-size: 13px; margin-top: -6px; }
+.int-events { display: flex; flex-wrap: wrap; gap: 6px; }
+.int-events .tag { color: var(--ink-2); background: var(--surface-2); font-weight: 500; }
+.int-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.int-result { font-size: 13px; }
+.int-tokens { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.int-new { display: grid; gap: 10px; }
+.field { display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.scopes { border: 0; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
+.scopes legend { font-size: 13px; color: var(--ink-2); margin-bottom: 6px; padding: 0; }
+.scope { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 11px; border: 1px solid var(--line); background: var(--surface-solid); cursor: pointer; }
+.scope input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--brand); flex: none; }
+.scope > span { display: grid; gap: 2px; font-size: 13px; }
+.scope:has(input:checked) { border-color: var(--brand-2); background: color-mix(in oklab, var(--brand-soft) 60%, var(--surface-solid)); }
+.scope:has(input:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+.int-list ul { list-style: none; margin: 0; padding: 6px; display: grid; gap: 2px; }
+.int-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px; border-radius: 12px; }
+.int-list li + li { border-top: 1px solid var(--line); border-radius: 0; }
+.int-dialog { display: grid; gap: 14px; padding: 24px; }
+.int-secret { display: flex; gap: 10px; }
+.int-secret .input { flex: 1; min-width: 0; }
+code { font-family: var(--mono); font-size: .92em; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); }
+@media (max-width: 1000px) { .int-tokens { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .monitor-kpis { grid-template-columns: minmax(0, 1fr); } .int-secret { flex-wrap: wrap; } }
+
+/* ------------------------------------------------------ accessibility and legibility (backlog U1, U2) */
+/* Skip link: first thing a keyboard reaches; hidden until focused. */
+.skip-link { position: fixed; left: 12px; top: 10px; z-index: 60; padding: 10px 16px; border-radius: 10px; background: var(--surface-solid);
+  color: var(--ink); border: 1px solid var(--line-strong); box-shadow: var(--shadow-lg); font-weight: 600; text-decoration: none; transform: translateY(-160%); }
+.skip-link:focus, .skip-link:focus-visible { transform: none; }
+.main:focus { outline: none; }
+.main:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+/* The command menu's search box has no outline of its own; its row shows the focus. */
+.palette-input:focus-within { box-shadow: inset 0 -2px 0 var(--brand); }
+/* Visible focus on every control, including ones that set their own outline elsewhere. */
+.btn:focus-visible, .icon-btn:focus-visible, .search-trigger:focus-visible, .nav a:focus-visible, .list-item:focus-visible,
+.pcard:focus-visible, .change-card:focus-visible, .motion-toggle:focus-visible, .switcher select:focus-visible, .palette-item:focus-visible {
+  outline: 2px solid var(--brand); outline-offset: 2px; }
+/* Figures stay at least 14 px, so the overview reads from the back of a room on a 1280×720 projector. */
+.kpi .sub, .crumbs, .legend, .pulse-split, .board-cols header .count, .table { font-size: 14px; }
+.table th { font-size: 12px; }
+.board-row .doc, .terminal .table { font-size: 14px; }
+.nav .badge { color: var(--hold-ink); }
+@media (max-width: 760px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .rail > *, .topbar > * { min-width: 0; }
+}
+/* Monitor health on phones: one stacked card per page instead of a table that scrolls sideways. */
+@media (max-width: 760px) {
+  .monitor-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .monitor-table, .monitor-table tbody { display: block; }
+  .monitor-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 14px; padding: 14px 10px; border-bottom: 1px solid var(--line); }
+  .monitor-table tbody tr:last-child { border-bottom: 0; }
+  .monitor-table th[scope="row"], .monitor-table td { display: block; padding: 0; border: 0; }
+  .monitor-table th[scope="row"], .monitor-table td[data-label="Status"], .monitor-table td.actions { grid-column: 1 / -1; }
+  .monitor-table td[data-label]:not([data-label="Status"])::before { content: attr(data-label); display: block; font-size: 12px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; }
+  .panel.table-wrap:has(.monitor-table) { padding: 4px 8px; }
+}

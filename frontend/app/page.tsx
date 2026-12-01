@@ -1,11 +1,13 @@
 "use client";
 
-import { Building2, ChevronRight, GitCompareArrows, Inbox, ListChecks, Moon, Scale, Search, ShieldCheck, Sun, Waypoints } from "lucide-react";
+import { Building2, ChevronRight, GitCompareArrows, HeartPulse, Inbox, ListChecks, Moon, Plug, Scale, Search, ShieldCheck, Sun, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityView } from "@/components/activity";
 import { AutopilotView } from "@/components/autopilot";
 import { ChangesView } from "@/components/changes";
 import { CommandPalette } from "@/components/command";
+import { IntegrationsView } from "@/components/integrations";
+import { MonitorView } from "@/components/monitor";
 import { OverviewView } from "@/components/overview";
 import { ReviewView } from "@/components/review";
 import { RulesView } from "@/components/rules";
@@ -27,6 +29,8 @@ const NAV = [
   { id: "review", label: "Review queue", icon: Inbox },
   { id: "activity", label: "Activity", icon: ListChecks },
   { id: "rules", label: "Rules", icon: Scale },
+  { id: "monitor", label: "Monitor health", icon: HeartPulse },
+  { id: "integrations", label: "Integrations", icon: Plug },
 ];
 const ORDER = NAV.map(item => item.id);
 const HINTS = ["Jump to a service, section or action", "Try “FinanceParse”", "Try “review queue”", "Try “dark theme”", "Try “export the audit”"];
@@ -131,6 +135,11 @@ export default function App() {
   const section = NAV.find(item => item.id === route.view) ?? NAV[0];
 
   return <div className="shell">
+    <a className="skip-link" href="#main" onClick={event => {
+      // Hash routes own location.hash, so move focus without navigating.
+      event.preventDefault();
+      document.getElementById("main")?.focus();
+    }}>Skip to content</a>
     <Ambient />
     <aside className="rail">
       <div className="brand"><Mark /><span className="word">Privora</span></div>
@@ -159,7 +168,7 @@ export default function App() {
       </div>
     </aside>
 
-    <main className="main" id="main">
+    <main className="main" id="main" tabIndex={-1}>
       <div className="topbar">
         <div className="crumbs"><span>{label}</span><ChevronRight size={14} aria-hidden="true" /><b><TypeText key={workspace + section.id} text={section.label} speed={55} /></b></div>
         <div className="topbar-actions">
@@ -203,6 +212,8 @@ function View({ view, id, workspace, overview, refresh, openTask }: {
     case "activity": return <ActivityView workspace={workspace} openTask={openTask} />;
     case "rules": return <RulesView workspace={workspace} />;
     case "autopilot": return <AutopilotView workspace={workspace} />;
+    case "monitor": return <MonitorView workspace={workspace} checkSeconds={overview.workspace.check_seconds} />;
+    case "integrations": return <IntegrationsView workspace={workspace} />;
     default: return <OverviewView workspace={workspace} overview={overview} refresh={refresh} openTask={openTask} />;
   }
 }

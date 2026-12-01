@@ -662,6 +662,47 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                  "changes": [{"id": c["id"], "at": c["observed_at"], "service": c["service"], "version": c["version"],
                                               "enforcement": c["enforcement"], "relevance": c["relevance"]} for c in marks]})
 
+    @app.get("/api/monitor", dependencies=[Depends(admin)])
+    async def monitor_health():
+        """Read-only health of every watched terms page: when it was last read, whether the latest read worked,
+        and how long the last good version may keep deciding (the workspace's grace period). Seconds are
+        computed on the server so the dashboard doesn't depend on the viewer's clock."""
+        check, grace = registry.workspace.check_seconds, registry.workspace.stale_seconds
+        # The monitor reads every source once per pass and then sleeps; a pass that hasn't happened for
+        # three intervals (plus slack for slow sites) means the monitor itself has stopped.
+        late_after = 3 * check + 30
+        at = now()
+        items = []
+        with db_factory() as db:
+            for key in catalogue(db):
+                service, source = db.get(Service, key), db.get(LiveSource, key)
+                if service is None or source is None:
+                    continue
+                success, attempt = aware(service.last_checked), aware(source.last_attempt)
+                since = max(0, int((at - success).total_seconds())) if success else None
+                since_attempt = max(0, int((at - attempt).total_seconds())) if attempt else None
+                remaining = max(0, grace - since) if since is not None else None
+                failing = source.fetch_status not in {"OK", "PENDING"}
+                if success is None:
+                    state = "UNREADABLE" if failing else "PENDING"
+                elif since > grace:
+                    state = "EXPIRED"
+                elif failing:
+                    state = "FAILING"
+                elif since_attempt is not None and since_attempt > late_after:
+                    state = "LATE"
+                else:
+                    state = "OK"
+                items.append({"id": service.id, "name": service.name, "kind": service.kind,
+                              "policy_url": source.configured_url, "fetch_status": source.fetch_status, "state": state,
+                              "last_success": success, "last_attempt": attempt,
+                              "seconds_since_success": since, "seconds_since_attempt": since_attempt,
+                              "grace_remaining_seconds": remaining})
+        items.sort(key=lambda item: (item["state"] == "OK", item["name"].lower()))
+        return jsonable_encoder({"checked_at": at, "check_seconds": check, "stale_seconds": grace,
+                                 "stale": [item["id"] for item in items if item["state"] not in {"OK", "PENDING"}],
+                                 "services": items})
+
     @app.get("/api/services", dependencies=[Depends(admin)])
     async def services():
         with db_factory() as db:

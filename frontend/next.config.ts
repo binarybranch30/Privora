@@ -13,8 +13,17 @@ function workspacePorts() {
   });
 }
 
+// The end-to-end suite builds into its own folder so it never overwrites the normal build.
+function distDir() {
+  const value = process.env.PRIVORA_NEXT_DIST_DIR;
+  if (value === undefined || value === "") return undefined;
+  if (!/^\.next-[a-z0-9-]{1,30}$/.test(value)) throw new Error("PRIVORA_NEXT_DIST_DIR must look like .next-e2e");
+  return value;
+}
+
 const config: NextConfig = {
   poweredByHeader: false,
+  distDir: distDir(),
   // Keep the dev badge off the rail's motion and theme controls.
   devIndicators: { position: "bottom-right" },
   async rewrites() {
