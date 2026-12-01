@@ -176,3 +176,24 @@ What a notice does, in order: match the sender's registrable domain to a watched
 ```
 
 A preview is stored only on the notice: no version, claim, approval or task changes, and the live decision is unaffected.
+
+## Outgoing integrations (`privora/integrations/`)
+
+Each integration is off until its settings are in the workspace env file (see `.env.live.example`). Admin routes use the dashboard session; `POST` routes also need `X-Privora-Live: 1`. None of them can approve or release anything.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/integrations/email` | Email settings (addresses, schedule, what is missing) and the last 50 sends with status. Never the SMTP password. |
+| `POST /api/integrations/email/{test,digest,weekly}` | Send now. `409` when email is off (names the missing settings), `502` when sending failed (reason without credentials). |
+| `POST /api/integrations/email/review-request {"change_id"}` | Ask the owners (`LIVE_EMAIL_TO`) to review a change: what changed with the published wording, held work by document and person, the change page's link. |
+| `POST /api/integrations/email/blast-notice {"change_id"}` | "Your documents went to a service whose terms changed": documents and delivery counts under the replaced version, to the owners and to each person in `LIVE_EMAIL_PEOPLE` (their documents only). Returns `[]` when nothing left under that version. |
+| `GET /api/integrations/voice?limit=` | `configured`, `missing`, and recent spoken alerts (`id`, `kind`, `at`, `text`, `link`): `change-<id>` for policy changes, `event-<id>` for other hub events. |
+| `GET /api/integrations/voice/brief` | A spoken overview of at most 55 words (about 20 seconds): `id`, `text`, `words`. |
+| `GET /api/integrations/voice/audio/{clip}` | `audio/mpeg` from ElevenLabs, cached per sentence. `404` unknown clip, `409` no `ELEVENLABS_API_KEY`, `502`/`503` ElevenLabs failed or rate-limited. |
+| `GET /api/integrations/slack`, `POST /api/integrations/slack/post {"change_id"}` | Slack status and recorded clicks; post a change now. |
+| `POST /api/integrations/slack/actions` | Slack's interactivity request URL. No session: Slack's request signature is required. |
+| `GET /api/integrations/exports` | Decision-log exporter status (file, OTLP endpoint, counts, last error). |
+| `GET /api/integrations/exports/evidence-pack` | Zip: `INDEX.md`, `rules.json`, `approvals.json`, `policy_versions.json`, `policy_changes.json`, `audit.csv`, `VERIFICATION.md`, `manifest.json` (SHA-256 of each file). |
+| `GET /api/voice-agent/tools`, `POST /api/voice-agent/tools/{tool}` | Read-only tools for a voice agent, `Authorization: Bearer <LIVE_VOICE_AGENT_TOKEN>` (proposed; 404 without the setting). Body: optional `service`, `person`, `document`, `task_id`, `action`. Each answer has `say`, `data` and usually `link`. |
+
+Decision-log lines (`LIVE_DECISION_LOG`, and OTLP log records with the same fields as `privora.*` attributes): `time`, `event_id`, `task_id`, `status`, `decision`, `reason`, `workspace`, `actor_id`, `workflow_id`, `resource_id`, `classification`, `provider_id`, `policy_change_id`, `policy_version`, `rule_version`, `failed_checks`.

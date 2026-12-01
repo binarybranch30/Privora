@@ -1,0 +1,9 @@
+{
+  "_comment": "NOT VERIFIED. Cursor: put this in .cursor/mcp.json (project) or ~/.cursor/mcp.json and replace the token. Keep the file out of git.",
+  "mcpServers": {
+    "privora": {
+      "url": "http://127.0.0.1:8001/mcp/",
+      "headers": {"Authorization": "Bearer <actor token>"}
+    }
+  }
+}

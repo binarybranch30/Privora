@@ -34,7 +34,8 @@ from .alerts import HoldAlerts
 from .claims import DIMENSIONS, EXTENDED_DIMENSIONS, LABELS, describe, enforced
 from .db import Change, Receipt, Rule, Service, Version, now, sessions
 from .engine import requirement_steps
-from .integrations import Integrations
+from .automation import Integrations
+from .integrations import register as register_integrations
 from .live_config import LiveSettings
 from .live_connector import github_text
 from .discovery import DiscoveryError, discover as discover_terms, start_url
@@ -1243,6 +1244,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         return {"active": False}
 
     app.include_router(integrations.router(admin))
+    register_integrations(app, settings=settings, registry=registry, db_factory=db_factory, admin=admin, mutation=mutation, schedule=schedule)
     return app
 
 

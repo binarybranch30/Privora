@@ -233,3 +233,25 @@ The user explicitly approved these four decisions in the project conversation.
 ## n8n workflow pack · For information
 
 - Backlog I3: `integrations/n8n/` holds seven importable workflows, their READMEs, the generator and `verify_receiver.py`. They use only the APIs above (webhooks, read and refresh tokens) and an actor token on the ordinary MCP endpoint; nothing in Privora changes for them. They were validated as JSON and their Code nodes were run in Node.js against real events; they were not run in a real n8n.
+
+## Outgoing email, spoken alerts and exports · Built from the backlog 2026-12-01 (I5, I6, I10)
+
+- Built by the Integrations B lane from `docs/AGENT_BACKLOG.md` (I5, I6, I10 carry no approval mark). New package `privora/integrations/`, mounted by one `register(...)` call at the end of `create_app`. No schema change, no new dependency (SMTP is `smtplib`; ElevenLabs and OTLP are plain `httpx` calls), no change to decisions.
+- Every integration is off until its setting is in the workspace env file. They read the instance's own read models (the dashboard endpoints' functions, called in-process) and the database; none of them can approve, release or change anything. Messages are built from names, counts, versions, readings' labels, quotes from providers' published terms and dashboard links; document contents and receivers' results are never read (tests plant canary strings in documents and check every email, spoken sentence, log and export).
+- Email: review requests link to the change page, where approving still needs sign-in and evidence; daily digest and weekly summary (with the dashboard's audit CSV) on a schedule; blast-radius notices list documents and counts per person. `smtp://` to another machine must offer STARTTLS.
+- Spoken alerts: one deterministic sentence per policy change (read from the database, so it works without the event hub) or hub event; audio from ElevenLabs is cached on disk per sentence and each alert's sentence is fixed when first built, so nothing is paid for twice. The dashboard player is off until a viewer switches it on, can be muted, and shows the sentence as text.
+- Exports: an evidence-pack zip (rules, approvals with evidence, policy versions with digests and readings, changes, audit CSV, verification notes, manifest with SHA-256, index), and decision logs that follow the persisted task events to a JSON-lines file (resumes after a restart) and/or an OTLP/HTTP collector (retries without loss).
+- Joins the event hub (I1, Integrations A lane) through `privora/integrations/_events.py`, which falls back to a local registry until `privora/events.py` is merged.
+
+## "Ask Privora" read-only voice agent tools · Proposed, awaiting approval (I7)
+
+- What it changes: a new access path. With `LIVE_VOICE_AGENT_TOKEN` set (24+ characters, unique), `POST /api/voice-agent/tools/{status,held_work,last_change,why_held,blast_radius,request_action}` answers an ElevenLabs agent's webhook tools. Without the setting the routes answer 404, so behaviour is unchanged by default.
+- Boundary: the token is accepted only on these routes (the dashboard API and MCP refuse it); every tool only reads; there is no tool that approves, cancels, withdraws or changes the rule, and `request_action` or any other name returns a refusal pointing to the dashboard. Answers carry a deterministic `say` sentence. Rate-limited to 120 calls a minute.
+- To run it for real the tools path must be reachable from ElevenLabs over HTTPS (a tunnel limited to that path). That exposure is the part that needs the product owner's decision. When I2 (scoped automation tokens) is approved, a `read`-scoped token should replace the dedicated setting.
+- `integrations/voice-agent/` has the agent and tool configuration; it has not been created or run in ElevenLabs.
+
+## Slack chat-ops · Proposed, awaiting approval (I9)
+
+- What it changes: approval-related actions from outside the dashboard. With `LIVE_SLACK_WEBHOOK` set, a policy change that withdraws approval is posted as a Block Kit message with "Open in Privora", "Keep held" and "Request approval". With `LIVE_SLACK_SIGNING_SECRET` set, `POST /api/integrations/slack/actions` accepts button callbacks whose Slack signature verifies (HMAC-SHA256, at most five minutes old). Without the settings nothing is posted and the callback route answers 404.
+- Boundary: no button approves. "Keep held" changes nothing; "Request approval" emails the reviewers (when email is set up) and replies with the change page's link, where a person signs in and writes evidence. Replies go only to `https://hooks.slack.com/` response URLs. Every click (Slack user ID and name, change, action, `approved: false`) is appended to `logs/<workspace>-chatops.jsonl` and shown at `GET /api/integrations/slack`; putting those clicks in the database audit would be a schema change, not made here.
+- Not run against a real Slack workspace: no Slack app or workspace was available. Tests cover the message, signature checks (unsigned, wrong secret, stale, tampered), replays, malformed payloads and that state is unchanged after every click.

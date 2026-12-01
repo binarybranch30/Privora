@@ -1,0 +1,178 @@
+{
+  "_comment": "Webhook tools for POST https://api.elevenlabs.io/v1/convai/tools (one call per entry). NOT RUN: no ElevenLabs account was available. Every tool only reads; there is deliberately no tool that approves, cancels or changes anything.",
+  "tools": [
+    {
+      "tool_config": {
+        "type": "webhook",
+        "name": "privora_status",
+        "description": "Privora's current state: services watched and approved, requests held, deliveries in the last day.",
+        "response_timeout_secs": 10,
+        "api_schema": {
+          "url": "https://<public address of this Privora instance>/api/voice-agent/tools/status",
+          "method": "POST",
+          "request_headers": {
+            "Authorization": {
+              "secret_id": "<id of the ElevenLabs secret holding: Bearer LIVE_VOICE_AGENT_TOKEN>"
+            }
+          },
+          "content_type": "application/json",
+          "request_body_schema": {
+            "type": "object",
+            "properties": {},
+            "required": []
+          }
+        }
+      }
+    },
+    {
+      "tool_config": {
+        "type": "webhook",
+        "name": "privora_held_work",
+        "description": "Which requests are held now, by document, service and person.",
+        "response_timeout_secs": 10,
+        "api_schema": {
+          "url": "https://<public address of this Privora instance>/api/voice-agent/tools/held_work",
+          "method": "POST",
+          "request_headers": {
+            "Authorization": {
+              "secret_id": "<id of the ElevenLabs secret holding: Bearer LIVE_VOICE_AGENT_TOKEN>"
+            }
+          },
+          "content_type": "application/json",
+          "request_body_schema": {
+            "type": "object",
+            "properties": {
+              "service": {
+                "type": "string",
+                "description": "Optional service name, e.g. CodePilot"
+              }
+            },
+            "required": []
+          }
+        }
+      }
+    },
+    {
+      "tool_config": {
+        "type": "webhook",
+        "name": "privora_last_change",
+        "description": "The latest observed change to a service's published terms, with the exact new wording.",
+        "response_timeout_secs": 10,
+        "api_schema": {
+          "url": "https://<public address of this Privora instance>/api/voice-agent/tools/last_change",
+          "method": "POST",
+          "request_headers": {
+            "Authorization": {
+              "secret_id": "<id of the ElevenLabs secret holding: Bearer LIVE_VOICE_AGENT_TOKEN>"
+            }
+          },
+          "content_type": "application/json",
+          "request_body_schema": {
+            "type": "object",
+            "properties": {
+              "service": {
+                "type": "string",
+                "description": "Optional service name"
+              }
+            },
+            "required": []
+          }
+        }
+      }
+    },
+    {
+      "tool_config": {
+        "type": "webhook",
+        "name": "privora_why_held",
+        "description": "Why a person's or document's request is held or blocked: the rule, the terms' reading and the exact clause.",
+        "response_timeout_secs": 10,
+        "api_schema": {
+          "url": "https://<public address of this Privora instance>/api/voice-agent/tools/why_held",
+          "method": "POST",
+          "request_headers": {
+            "Authorization": {
+              "secret_id": "<id of the ElevenLabs secret holding: Bearer LIVE_VOICE_AGENT_TOKEN>"
+            }
+          },
+          "content_type": "application/json",
+          "request_body_schema": {
+            "type": "object",
+            "properties": {
+              "person": {
+                "type": "string",
+                "description": "Person's name, e.g. Riya"
+              },
+              "document": {
+                "type": "string",
+                "description": "Document title"
+              },
+              "service": {
+                "type": "string",
+                "description": "Service name"
+              }
+            },
+            "required": []
+          }
+        }
+      }
+    },
+    {
+      "tool_config": {
+        "type": "webhook",
+        "name": "privora_blast_radius",
+        "description": "What a service has already received, including under terms that no longer apply.",
+        "response_timeout_secs": 10,
+        "api_schema": {
+          "url": "https://<public address of this Privora instance>/api/voice-agent/tools/blast_radius",
+          "method": "POST",
+          "request_headers": {
+            "Authorization": {
+              "secret_id": "<id of the ElevenLabs secret holding: Bearer LIVE_VOICE_AGENT_TOKEN>"
+            }
+          },
+          "content_type": "application/json",
+          "request_body_schema": {
+            "type": "object",
+            "properties": {
+              "service": {
+                "type": "string",
+                "description": "Service name"
+              }
+            },
+            "required": [
+              "service"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "tool_config": {
+        "type": "webhook",
+        "name": "privora_request_action",
+        "description": "Call this whenever the user asks to approve, cancel, withdraw, release or change anything. It returns the refusal to read out.",
+        "response_timeout_secs": 10,
+        "api_schema": {
+          "url": "https://<public address of this Privora instance>/api/voice-agent/tools/request_action",
+          "method": "POST",
+          "request_headers": {
+            "Authorization": {
+              "secret_id": "<id of the ElevenLabs secret holding: Bearer LIVE_VOICE_AGENT_TOKEN>"
+            }
+          },
+          "content_type": "application/json",
+          "request_body_schema": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "description": "What the user asked for"
+              }
+            },
+            "required": []
+          }
+        }
+      }
+    }
+  ]
+}
