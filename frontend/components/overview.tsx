@@ -8,6 +8,7 @@ import { ago, reason, stance } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
 import { useCalm } from "@/lib/motion";
 import { GateScene } from "./gate-scene";
+import { MonitorBanner } from "./monitor";
 import { PolicyBoard } from "./policy-board";
 import { Avatar, Classification, Empty, Kpi, openable, Pill, Rolling, Terminal } from "./ui";
 
@@ -38,6 +39,7 @@ export function OverviewView({ workspace, overview, refresh, openTask }: {
   }
 
   return <div className="view">
+    <MonitorBanner workspace={workspace} checkSeconds={overview.workspace.check_seconds} />
     <header className="hero">
       <div>
         <span className="eyebrow"><span className={"live-dot" + (overview.waiting ? " hold" : "")} />

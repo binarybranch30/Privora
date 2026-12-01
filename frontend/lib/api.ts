@@ -121,3 +121,13 @@ export type BlastRadius = {
   held: { tasks: number; documents: { id: string; title: string; held: number; agents: string[] }[] };
   registered: { workflows: number; agents: string[]; documents: { id: string; title: string; classification: string }[] };
 };
+
+export type MonitorState = "OK" | "PENDING" | "FAILING" | "EXPIRED" | "UNREADABLE" | "LATE";
+
+export type MonitorService = {
+  id: string; name: string; kind: string; policy_url: string; fetch_status: string; state: MonitorState;
+  last_success: string | null; last_attempt: string | null; seconds_since_success: number | null;
+  seconds_since_attempt: number | null; grace_remaining_seconds: number | null;
+};
+
+export type MonitorHealth = { checked_at: string; check_seconds: number; stale_seconds: number; stale: string[]; services: MonitorService[] };
