@@ -166,9 +166,28 @@ def classify(url, text):
 DATED = re.compile(r"/(?:19|20)\d{2}(?:[-/]\d{1,2})?|(?:january|february|march|april|may|june|july|august|september|october|november|december)-\d{1,2}-\d{4}", I)
 
 
+MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+
+
+def url_date(url):
+    """(year, month) of the date in an address, or None when it has none. A year alone counts as month 0."""
+    match = DATED.search(url)
+    if not match:
+        return None
+    text = match.group(0).lower()
+    if text.startswith("/"):
+        numbers = re.findall(r"\d+", text)
+        return int(numbers[0]), int(numbers[1]) if len(numbers) > 1 else 0
+    month, _, year = text.split("-")
+    return int(year), MONTHS.index(month) + 1
+
+
 def rank_key(candidate):
-    """Best kind of document first; then what it commits to; then an undated, shorter address."""
-    return (-TIER.get(candidate.kind, 0), -candidate.content_score, bool(DATED.search(candidate.url)), -candidate.link_score, len(candidate.url))
+    """Best kind of document first; then what it commits to; then an undated, shorter address.
+    Between dated copies, the newest date wins: an older one is usually an archived version."""
+    dated = url_date(candidate.url)
+    newest = (-dated[0], -dated[1]) if dated else (0, 0)
+    return (-TIER.get(candidate.kind, 0), -candidate.content_score, dated is not None, newest, -candidate.link_score, len(candidate.url))
 
 
 def links(base, body, scope):

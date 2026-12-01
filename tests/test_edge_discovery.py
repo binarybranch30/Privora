@@ -52,8 +52,6 @@ async def test_another_tenants_page_on_a_shared_host_is_never_chosen():
     assert found.chosen is None or found.chosen.url.startswith("https://acme.gitbook.io/"), found.chosen.url
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-22: between two dated copies of one document, the first linked (archived) copy is chosen")
 async def test_the_latest_dated_copy_is_chosen_over_an_archived_one():
     pages = {
         "acme.example/": home([("/legal/dpa/2019-03", "Data Processing Addendum"),
