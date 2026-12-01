@@ -1,4 +1,10 @@
 {
   "name": "Privora",
-  "problem_statement": ["PRODUCT.md"]
+  "problem_statement": [
+    "PRODUCT.md"
+  ],
+  "exclude": [
+    "workspaces/"
+  ],
+  "_comment": "workspaces/ holds registry files and the Sandbox's synthetic documents, not Privora code."
 }
