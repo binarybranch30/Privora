@@ -96,7 +96,7 @@ def inline(text):
 
 
 def render_markdown(source):
-    """A small, predictable Markdown subset: headings, paragraphs, bullet lists, bold."""
+    """A small, predictable Markdown subset: headings (levels 1-6), paragraphs, bullet lists, bold."""
     out, paragraph, items = [], [], []
 
     def flush():
@@ -109,7 +109,7 @@ def render_markdown(source):
 
     for raw in source.splitlines():
         line = raw.strip()
-        heading = re.match(r"^(#{1,3})\s+(.*)$", line)
+        heading = re.match(r"^(#{1,6})\s+(.*)$", line)
         if not line:
             flush()
         elif heading:
@@ -278,9 +278,10 @@ def publish_revision(slug: str, request: Request, content: str = Form(...), note
     provider(slug)
     if not is_editor(request):
         raise HTTPException(401, "Sign in first")
-    content = content.replace("\r\n", "\n").strip() + "\n"
-    if len(content) < 40 or len(content) > MAX_POLICY:
+    content = content.replace("\r\n", "\n").strip()
+    if len(content) < 40 or len(content) > MAX_POLICY:   # checked before the closing newline is added
         raise HTTPException(422, "The terms must be between 40 and 60,000 characters")
+    content += "\n"
     with closing(db()) as connection, connection:
         number = publish(connection, slug, content, note, "tester")
     return RedirectResponse(f"/edit/{slug}?saved={number}", status_code=303)

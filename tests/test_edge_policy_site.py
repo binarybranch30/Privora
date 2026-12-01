@@ -35,8 +35,6 @@ async def test_empty_and_oversized_terms_are_refused(site):
     assert site.current("codepilot")["number"] == 2
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-28: length limits are off by one (39 characters accepted, exactly 60,000 refused)")
 async def test_length_limits_match_the_message(site):
     async with editor(site) as http:
         too_short = await http.post("/edit/codepilot/publish", data={"content": "x" * 39})
@@ -76,8 +74,6 @@ async def test_a_bullet_point_published_on_the_site_is_read(site):
     assert outcome(await fetch(site.app, "/p/codepilot/privacy"))["training"] != "PASS"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="EDGE-27: '#### Heading' is not a heading on the site, so the hashes become part of a policy sentence")
 async def test_level_four_headings_render_as_headings(site):
     async with editor(site) as http:
         content = site.baseline("codepilot") + "\n#### Model training\n"
