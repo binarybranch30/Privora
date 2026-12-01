@@ -13,6 +13,7 @@ import { ServicesView } from "@/components/services";
 import { TaskDrawer } from "@/components/task-drawer";
 import { TypeText, TypingHint } from "@/components/type-text";
 import { ChangeBanner, Toaster } from "@/components/toasts";
+import { VoicePanel } from "@/components/voice";
 import { api, ApiError, LOCAL_SESSION, openLocalSession, WORKSPACES, type Overview } from "@/lib/api";
 import { href, usePoll, useRoute } from "@/lib/hooks";
 import { setCalm, useCalm } from "@/lib/motion";
@@ -162,6 +163,7 @@ export default function App() {
       <div className="topbar">
         <div className="crumbs"><span>{label}</span><ChevronRight size={14} aria-hidden="true" /><b><TypeText key={workspace + section.id} text={section.label} speed={55} /></b></div>
         <div className="topbar-actions">
+          {auth === "ok" && <VoicePanel key={workspace} workspace={workspace} />}
           <button className="icon-btn theme-toggle" aria-label={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}
             title={theme === "dark" ? "Light theme" : "Dark theme"}
             onClick={event => setTheme(theme === "dark" ? "light" : "dark", { x: event.clientX, y: event.clientY })}>
