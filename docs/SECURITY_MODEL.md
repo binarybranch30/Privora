@@ -13,6 +13,8 @@ Privora decides transfers that go through its gateway. An agent that calls a pro
 | Provider terms | Untrusted text. Read by a deterministic reader; every claim carries its exact sentence. |
 | Receiver receipts | Written by the receiving service into the instance's own database |
 | Provider API responses (Anthropic receiver) | Untrusted output, stored as the task's result. Never read by the engine; it can't affect any decision |
+| Slack button callbacks (proposed, off by default) | Untrusted. Accepted only with a valid Slack signature under five minutes old; recorded, and can only keep work held or ask for a review, never approve |
+| Voice agent tool calls (proposed, off by default) | Untrusted questions with their own token, valid only on the read-only tools; no tool changes state |
 
 ## Authorization
 
@@ -34,6 +36,10 @@ Every request goes through `live_fetch.fetch_page`: HTTPS on port 443 only, no c
 ## Isolation and secrets
 
 Each workspace is a separate instance with its own database, role, admin secret, MCP secret and agent tokens. Agent tokens are stored only as SHA-256 hashes. Secrets live in git-ignored `.env.<workspace>` and `secrets/`. `ANTHROPIC_API_KEY` is read from `.env.production` and passed only to the Anthropic receiver process's environment; it is never logged or shown in settings output. The dashboard's automatic local sign-in works only on loopback with `NEXT_PUBLIC_PRIVORA_LOCAL_SESSION=1`; keep it off anywhere shared.
+
+## Outgoing integrations
+
+Email, Slack, spoken alerts and decision logs are built from names, counts, versions, readings and providers' published wording; they never read document contents or receivers' results. Their secrets (`LIVE_SMTP_URL` credentials, `ELEVENLABS_API_KEY`, `LIVE_SLACK_*`, `LIVE_VOICE_AGENT_TOKEN`) stay in the workspace env file and are never logged or returned. Unencrypted SMTP and `http://` webhooks or collectors are accepted only for this machine.
 
 ## Known limits
 

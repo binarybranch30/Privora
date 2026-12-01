@@ -145,7 +145,7 @@ def main():
     parser.add_argument("--password", default="")
     args = parser.parse_args()
     with Sink(args.port, out=args.out, username=args.user, password=args.password) as sink:
-        print(f"Saving mail sent to smtp://127.0.0.1:{sink.port} in {args.out}/ (Ctrl+C to stop)")
+        print(f"Saving mail sent to smtp://127.0.0.1:{sink.port} in {args.out}/ (Ctrl+C to stop)", flush=True)
         try:
             while True:
                 time.sleep(3600)
