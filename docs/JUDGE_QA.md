@@ -1,6 +1,6 @@
 # Judge Q&A
 
-Every answer here is true of the code in this repository. Where something is a limit, say so plainly.
+Every answer here is true of the code in this repository; each names the file or endpoint behind it. The dashboard answers were checked by clicking through a running copy of the stack on 1 December 2026. Where something is a limit, say so plainly.
 
 ## MCP basics
 
@@ -58,8 +58,58 @@ A new version is stored. If its *meaning* (the claims, fingerprinted as `claims_
 **Are the policies really fetched?**
 Yes, live over HTTPS from each provider's own website, every 15 minutes in Production. The Sandbox providers are fictional, but their terms are served by a separate website the judges can edit, and Privora discovers an edit exactly the way it would discover a real provider's update: by fetching the page.
 
+**Why does no language model decide? Wouldn't an LLM read terms better?**
+Because a decision has to be the same every time, explainable sentence by sentence, and impossible to talk into a "yes". A model reading terms can be wrong in ways nobody notices, can be steered by text in the page it reads (the provider writes that page), and gives different answers on different days. So the reader is a set of rules (`privora/claims.py`), every claim quotes its sentence, and anything the rules can't read confidently becomes *unclear*, which never counts as meeting the rule. A person resolves unclear wording with written evidence (`POST /api/services/{id}/review`), recorded as an attestation in every trace. The only language model in the repository writes commit messages and the README for the team (`tools/whackiest/`, below); none takes part in a transfer decision. Using Claude to *suggest* a reading for unclear wording, shown to a reviewer and never deciding, is planned (backlog C1) and needs the product owner's approval.
+
 **How does Privora find the right document from just a homepage?**
 It looks through the company's own site (homepage links, legal and trust pages, sitemaps), ranks pages by kind (data processing, business, API and AI-data terms above consumer privacy policies), then by what the reader finds in them. It tracks a page on its own only when it is sure; otherwise it shows what it found and asks. (`privora/discovery.py`)
+
+## Blast radius: what it can and can't tell you
+
+**What is the blast radius?**
+For one service: everything it has received through Privora, per version of its terms (deliveries, confidential deliveries, distinct documents, bytes from receipts, first and last sent, which agents and teams), what is held right now, and which confidential documents are registered to go there next. `GET /api/services/{id}/blast-radius` (optional `?version=`); it is on every service page and every policy-change page in the dashboard, with a map and an exposure list as CSV.
+
+**Where does it come from? Could it be estimated?**
+No estimates: every task records the terms version it was decided under, and every delivery has a receipt written by the receiving service with its byte count (`privora/app.py` `blast_radius`, `privora/downstream.py`). If there's no receipt, it isn't counted as delivered.
+
+**On a policy-change page, why does it say "0 held now" while work is held?**
+That panel is scoped to the *previous* version: what left under terms that no longer apply. Work held under the new version is in the change's own "What happened to the work" and in the Review queue.
+
+**Can it take data back?**
+No. Delivered data can't be recalled, and the panel says so. It tells you exactly what to follow up on (which documents, which agents, how much) with the provider.
+
+**What can't it see?**
+Anything that didn't go through the gateway: direct API calls, copy and paste, other tools. And what the provider did with the data after receiving it.
+
+## Privacy Autopilot (preview only)
+
+**What is Privacy Autopilot?**
+A deterministic scanner (`privora/sanitize.py`: patterns and context, no language model) that finds credentials, financial, personal, business-confidential and infrastructure data in a payload and decides ALLOW, SANITISE, REVIEW or BLOCK, with per-category rules (redact, tokenise, mask, review, block) adjusted by destination and agent.
+
+**Does it protect live traffic?**
+Not yet. The page says "Preview: not enforcing live traffic". You paste or drop in a text file and see what *would* leave (`POST /api/sanitize/preview`); the text is used for that one request and never stored, and the history keeps only counts and categories (`GET /api/sanitize/sessions`, in memory, cleared on restart). Running it in the delivery path, between reading the document and delivering it, is phase 2 (backlog P2): it changes a security boundary and is not approved.
+
+**Why not block secrets already?**
+Because a scanner in the delivery path can hold or alter real work, so it needs a per-workflow policy, an off switch that provably changes nothing, and the product owner's approval. Until then it is a preview, and we say so.
+
+## The Brownie tooling (wHACKiest Challenge 1)
+
+**What do the hooks do?**
+`python3 tools/whackiest/whackiest.py install` adds three git hooks. Before each commit they read the staged diff, pick a wHACKiest prefix (`whack`, `unbreak`, `polish`, `brainwave`, `experiment`, `blueprint`, `scribble`, `tune`, `checkpoint`) and put a suggested message in your editor to review; `commit-msg` enforces `<prefix>: <description>`. Mixed changes get their other categories and a suggested split. See `CONTRIBUTING.md` and `tools/whackiest/README.md`.
+
+**And the README Action?**
+`.github/workflows/whackiest-readme.yml` runs `tools/whackiest/action.yml` on every push to `master`: it reads the repository (Python parsed with `ast`: module docstrings, routes, MCP servers and tools), decides the project type (here: security), and keeps the marked "Project profile" block of `README.md` current, proposing changes as a pull request. Text outside the markers is never touched, and a run that would change only the block's fingerprint changes nothing.
+
+**Does it use AI?**
+Only if an `ANTHROPIC_API_KEY` is configured (locally, or as a repository secret for the Action). Then Claude writes the message or sections, with structured output that is validated; anything invalid falls back to the deterministic rules. No key exists yet, so everything you see was written by the rules. It is developer tooling only and never touches Privora's decisions.
+
+## Demo reliability
+
+**What if the public Policy Sandbox site is asleep or down?**
+A scheduled GitHub Action pings its `/robots.txt` every 10 minutes during the event (`.github/workflows/keep-policy-site-awake.yml`, on when the `POLICY_SITE_URL` repository variable is set). If it's still down, the laptop switches back to its local copy in about 10 seconds and serves it to the hotspot (`PRIVORA_POLICY_SITE_LAN=1`; `docs/DEMO_RUNBOOK.md`). Meanwhile Privora keeps deciding on the last terms it read for 5 minutes in the Sandbox.
+
+**Has it been run for a long time with restarts?**
+Yes: `scripts/soak_test.py` runs its own copy of the Sandbox at 120 tasks a minute, publishes a rule-breaking change every 2 minutes and reverts it, and kills the instance with SIGKILL twice mid-run. Then it checks the database: no duplicate deliveries, every task final or held with a reason, held work released after every revert. Results are in `docs/VERIFICATION.md`.
 
 ## Edge cases
 
@@ -79,6 +129,9 @@ It looks through the company's own site (homepage links, legal and trust pages, 
 | A site's robots.txt disallows us | Not fetched; the dashboard says why | `live_fetch.py` |
 | A provider publishes in another language | Discovery prefers the English copy | `discovery.py` |
 | A reviewer has an enterprise agreement the public terms don't show | They approve that exact version with written evidence; the trace marks it as an attestation | `app.py` review |
+| A reviewer changes their mind | `POST /api/services/{id}/revoke` with a reason: confidential work waits again; rewording the terms can't silently restore the approval | `app.py` revoke, `policy_state.py` |
+| The instance is killed mid-delivery | A task with a receipt is settled as delivered; one without becomes `INTERRUPTED` and is never resent. Checked with SIGKILL in the soak test | `tasks.py` `recover`, `scripts/soak_test.py` |
+| Someone runs the launcher twice, or from another copy | A lock refuses the second launch; the scripts stop only their own checkout's processes | `start.sh`, `docs/EDGE_CASES.md` area 8 |
 
 ## Limits (say these before you're asked)
 
@@ -89,8 +142,13 @@ It looks through the company's own site (homepage links, legal and trust pages, 
 - Terms spread across several pages are read one page at a time.
 - In Production, only Anthropic is wired to receive work, and until an API key is configured the work is done by Privora's local stand-in service, not by Anthropic. Providers added from the dashboard are watched but receive nothing until a workflow is configured.
 - It's a prototype: one worker per instance, run on one machine.
+- The blast radius reports; it never recalls. Privacy Autopilot is a preview and doesn't touch live traffic.
 - Prompt injection inside a document isn't Privora's job: it controls *where* data may go, not what a model does with it.
 
 ## Stack
 
-Python 3.12, FastAPI, the official MCP Python SDK (Streamable HTTP and stdio), SQLAlchemy and Alembic on PostgreSQL, HTTPX and Beautiful Soup for fetching, Next.js and React for the dashboard, Docker Compose for the database, pytest for tests.
+Python 3.12, FastAPI, the official MCP Python SDK (Streamable HTTP and stdio), SQLAlchemy and Alembic on PostgreSQL, HTTPX and Beautiful Soup for fetching, Next.js and React for the dashboard, Docker Compose for the database (or any local PostgreSQL with `./start.sh --no-docker`), pytest for tests.
+
+## In progress on other branches
+
+Being built in parallel and not on this branch yet, so not something to claim in the demo: approved alternative providers for held work (F1), four more policy topics (F2), four more fictional services and a voice service (S1, I8), a Sandbox reset and per-judge sessions (D2, D3), a monitor health banner (O2), Playwright end-to-end tests (D4), signed outgoing events and the integrations built on them (n8n, email, ElevenLabs, Slack: I1–I12). Several need the product owner's approval first (`docs/AGENT_BACKLOG.md`).

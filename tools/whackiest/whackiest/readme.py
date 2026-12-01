@@ -567,4 +567,13 @@ def generate(root: str, use_ai: bool = True, force: bool = False) -> Tuple[str, 
         sections, tagline, source = rule_sections(facts, plan), facts.description, "rules"
     block = render_block(facts, tagline if not existing.strip() or source == "claude" else "", sections, source, fingerprint,
                          include_docs=not covered("documentation", existing_headings(existing)))
-    return merge(existing, block, facts, tagline), facts, source
+    text = merge(existing, block, facts, tagline)
+    if _without_fingerprint(text) == _without_fingerprint(existing):
+        # The facts changed (say, a new CI workflow) but nothing the README shows did: don't rewrite it, so the
+        # Action doesn't open a pull request whose only change is the fingerprint.
+        return existing, facts, "unchanged"
+    return text, facts, source
+
+
+def _without_fingerprint(text: str) -> str:
+    return re.sub(re.escape(BEGIN) + r" fingerprint=\w+", BEGIN, text)

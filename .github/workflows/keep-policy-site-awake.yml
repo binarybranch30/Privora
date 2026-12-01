@@ -1,0 +1,57 @@
+# Keeps the public Policy Sandbox site (render.yaml, Render's free plan) awake during the event window.
+# Render's free instances sleep after about 15 minutes idle; a judge scanning the QR code would then wait
+# ~30 seconds for a cold start. This pings the site's /robots.txt every 10 minutes.
+#
+# Switched on and off with repository variables (Settings > Secrets and variables > Actions > Variables):
+#   POLICY_SITE_URL         https://<your-service>.onrender.com   (unset = this workflow does nothing)
+#   POLICY_SITE_KEEP_AWAKE  set to "off" to pause it without removing the URL
+# GitHub runs scheduled workflows only on the default branch, may delay them by several minutes under load,
+# and disables them after 60 days without repository activity. Read docs/DEMO_RUNBOOK.md for the fallback.
+name: Keep the Policy Sandbox site awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keep-policy-site-awake
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    if: ${{ vars.POLICY_SITE_URL != '' && vars.POLICY_SITE_KEEP_AWAKE != 'off' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping /robots.txt
+        env:
+          SITE: ${{ vars.POLICY_SITE_URL }}
+        run: |
+          set -u
+          site="${SITE%/}"
+          case "$site" in
+            https://*) ;;
+            *) echo "::error::POLICY_SITE_URL must be the site's https:// address"; exit 1 ;;
+          esac
+          case "${site#https://}" in
+            */*|*\?*|*@*|*' '*) echo "::error::POLICY_SITE_URL must be an origin only, like https://name.onrender.com"; exit 1 ;;
+          esac
+          # A sleeping free instance can take ~30-60 s to wake; allow for that, and try twice (at most ~3 minutes).
+          for attempt in 1 2; do
+            if out="$(curl -sS -o /dev/null --max-time 75 -w '%{http_code} %{time_total}' "$site/robots.txt")"; then
+              code="${out%% *}"; seconds="${out##* }"
+              echo "Attempt $attempt: HTTP $code in ${seconds}s"
+              if [ "$code" = 200 ]; then
+                echo "### Policy Sandbox site awake: HTTP 200 in ${seconds}s" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            else
+              echo "Attempt $attempt: no answer"
+            fi
+            sleep 10
+          done
+          echo "::error::The Policy Sandbox site did not answer /robots.txt with HTTP 200. Use the local fallback in docs/DEMO_RUNBOOK.md."
+          exit 1
