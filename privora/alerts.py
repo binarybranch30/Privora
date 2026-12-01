@@ -3,6 +3,9 @@
 Optional: set LIVE_ALERT_WEBHOOK in the workspace env file. When a change to a provider's terms first
 holds work, Privora POSTs one short JSON message for that change. Sending is fire-and-forget with a
 5-second timeout; a failing webhook is logged and never affects a decision or a task.
+
+With the event hub on (`LIVE_EVENT_HUB=on`), the same message becomes the `work.held` event instead: it is
+published through `privora.events` (signed, retried and logged), and LIVE_ALERT_WEBHOOK is one of its subscribers.
 """
 import asyncio
 import logging
@@ -35,8 +38,9 @@ def state_text(dimension, state):
 
 
 class HoldAlerts:
-    def __init__(self, url, *, workspace, dashboard_url, transport=None):
+    def __init__(self, url, *, workspace, dashboard_url, transport=None, publish=None):
         self.url, self.workspace, self.transport = url, workspace, transport
+        self.publish = publish          # event hub hook: called with the message instead of POSTing it
         self.dashboard_url = dashboard_url.rstrip("/")
         self.sent = set()
         self.sending = set()
@@ -53,6 +57,12 @@ class HoldAlerts:
             if message is None:
                 continue
             self.sent.add(change_id)
+            if self.publish is not None:
+                try:
+                    self.publish(message)
+                except Exception as error:  # noqa: BLE001 - an alert must never affect decisions
+                    LOG.warning("Hold event for change %s was not published (%s)", change_id, type(error).__name__)
+                continue
             try:
                 task = asyncio.get_running_loop().create_task(self.post(message))
             except RuntimeError:  # no event loop (a synchronous caller): nothing to send from

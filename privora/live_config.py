@@ -9,6 +9,12 @@ from sqlalchemy.engine import make_url
 from .alerts import check_webhook_url
 from .anthropic_receiver import DEFAULT_MODEL, MODEL_ID
 
+SWITCH_ON = {"1", "on", "true", "yes"}
+
+
+def switch(value):
+    return (value or "").strip().lower() in SWITCH_ON
+
 
 @dataclass(frozen=True)
 class LiveSettings:
@@ -30,6 +36,16 @@ class LiveSettings:
     # Optional: POST a short message here when a policy change makes work wait (the URL may hold a secret).
     alert_webhook: str = field(default="", repr=False)
     dashboard_url: str = "http://127.0.0.1:3000"
+    # Integrations (proposed, awaiting approval; all off by default). See docs/API_CONTRACTS.md.
+    event_hub: bool = False                                   # LIVE_EVENT_HUB=on: typed, signed outgoing events
+    webhooks: str = field(default="", repr=False)             # LIVE_WEBHOOKS=name|https://url|events|secret;...
+    automation_tokens: bool = False                           # LIVE_AUTOMATION_TOKENS=on: scoped API tokens
+    notices: bool = False                                     # LIVE_NOTICES=on: vendor-notice inbox
+    notice_senders: str = ""                                  # LIVE_NOTICE_SENDERS=service=domain,domain;...
+    notice_imap_url: str = field(default="", repr=False)      # LIVE_NOTICE_IMAP=imaps://user:pass@host/INBOX
+    notice_imap_seconds: int = 300
+    smtp_url: str = field(default="", repr=False)             # LIVE_SMTP_URL (reported as configured, used by email)
+    elevenlabs_api_key: str = field(default="", repr=False)   # ELEVENLABS_API_KEY (reported as configured, used by voice)
 
     @classmethod
     def load(cls):
@@ -53,6 +69,15 @@ class LiveSettings:
             anthropic_model=(values.get("ANTHROPIC_MODEL") or "").strip() or DEFAULT_MODEL,
             alert_webhook=(values.get("LIVE_ALERT_WEBHOOK") or "").strip(),
             dashboard_url=(values.get("LIVE_DASHBOARD_URL") or "").strip() or "http://127.0.0.1:3000",
+            event_hub=switch(values.get("LIVE_EVENT_HUB")),
+            webhooks=(values.get("LIVE_WEBHOOKS") or "").strip(),
+            automation_tokens=switch(values.get("LIVE_AUTOMATION_TOKENS")),
+            notices=switch(values.get("LIVE_NOTICES")),
+            notice_senders=(values.get("LIVE_NOTICE_SENDERS") or "").strip(),
+            notice_imap_url=(values.get("LIVE_NOTICE_IMAP") or "").strip(),
+            notice_imap_seconds=seconds(values.get("LIVE_NOTICE_IMAP_SECONDS"), 300),
+            smtp_url=(values.get("LIVE_SMTP_URL") or "").strip(),
+            elevenlabs_api_key=(values.get("ELEVENLABS_API_KEY") or "").strip(),
         )
         settings.validate()
         return settings
@@ -70,9 +95,26 @@ class LiveSettings:
             raise ValueError("ANTHROPIC_MODEL must be a model ID such as claude-sonnet-5-5")
         if self.alert_webhook:
             check_webhook_url(self.alert_webhook)
+        if self.webhooks:
+            from .events import parse_webhooks
+            parse_webhooks(self.webhooks)
+        if self.notice_senders or self.notice_imap_url:
+            from .notices import parse_imap_url, parse_senders
+            parse_senders(self.notice_senders)
+            if self.notice_imap_url:
+                parse_imap_url(self.notice_imap_url)
+        if not 30 <= self.notice_imap_seconds <= 86400:
+            raise ValueError("LIVE_NOTICE_IMAP_SECONDS must be between 30 and 86400")
         weak = [actor for actor, token in self.actor_tokens.items() if len(token) < 24 or token in (self.admin_secret, self.mcp_secret)]
         if weak:
             raise ValueError(f"Actor tokens must be unique and at least 24 characters: {sorted(weak)}")
+
+
+def seconds(value, default):
+    try:
+        return int(value) if value not in (None, "") else default
+    except ValueError:
+        raise ValueError("LIVE_NOTICE_IMAP_SECONDS must be a whole number of seconds") from None
 
 
 def load_actor_tokens(path, base=Path(".")):
