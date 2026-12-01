@@ -10,6 +10,7 @@ import { useAction, usePoll } from "@/lib/hooks";
 import { sandboxSite, serviceState, verdict } from "@/lib/state";
 import { useWorkspace } from "@/lib/workspace";
 import { ActivityChart, useActivity } from "../activity";
+import { BlastRadius } from "../blast";
 import { ApproveForm, DimCell } from "../bits";
 import { Badge, Collapsible, Dialog, Empty, ErrorText, Loading, PageHeader, RowLink, Section, When } from "../ui";
 
@@ -91,6 +92,8 @@ export function ServicePage() {
           : <ApproveForm serviceId={data.id} version={data.current_version} onDone={message => { setNote(message); refresh(); }} />}
       {latestReview && <p className="mt-3 text-xs text-muted">Last review: {latestReview.action === "APPROVED" ? "approved" : "withdrawn"} version {latestReview.version}, {dateTime(latestReview.at)}: “{latestReview.text}”</p>}
     </Section>}
+
+    {data.kind === "PROVIDER" && <BlastRadius workspace={workspace} serviceId={data.id} mode="service" />}
 
     <Section title="Who sends work here" description="Workflows are registered in the workspace configuration; an agent can't add a new destination." flush>
       {data.workflows.length === 0 ? <Empty>No workflow sends documents to this service.</Empty>

@@ -9,8 +9,9 @@ import { useAction, usePoll } from "@/lib/hooks";
 import { isOpen, pastTense, verdict } from "@/lib/state";
 import { useWorkspace } from "@/lib/workspace";
 import { ActivityChart, useActivity } from "../activity";
+import { BlastRadius } from "../blast";
 import { ApproveForm, DimCell } from "../bits";
-import { Badge, Classification, Collapsible, Dialog, ErrorText, Loading, PageHeader, RowLink, Section, Trace, When } from "../ui";
+import { Badge, Classification, Collapsible, Dialog, ErrorText, Loading, PageHeader, Section, Trace, When } from "../ui";
 
 const OUTCOME: Record<string, { word: string; tone: "ok" | "warn" | "bad" }> = {
   ALLOW: { word: "Continues", tone: "ok" }, REVIEW_REQUIRED: { word: "Held", tone: "warn" }, BLOCK: { word: "Blocked", tone: "bad" },
@@ -117,17 +118,8 @@ export function ChangePage() {
       </table></div>
     </Section>}
 
-    {data.previous_version !== null && <Section title="Already sent under the previous terms" flush
-      description={data.review_candidates.length
-        ? `${plural(data.review_candidates.length, "confidential document")} went to ${data.service} under version ${data.previous_version}, when the terms met your rule. Delivered data can't be recalled; this list is for your review, not proof of misuse.`
-        : `No confidential documents were delivered to ${data.service} under version ${data.previous_version}.`}>
-      {data.review_candidates.length > 0 && <div className="overflow-x-auto"><table className="tbl">
-        <thead><tr><th>Document</th><th>Sent by</th><th>Delivered</th></tr></thead>
-        <tbody>{data.review_candidates.map(task => <RowLink key={task.id} href={`${base}/requests/${task.id}`}>
-          <td className="font-medium">{task.resource.title}</td><td>{task.actor.name}</td><td className="text-muted"><When at={task.delivered_at} /></td>
-        </RowLink>)}</tbody>
-      </table></div>}
-    </Section>}
+    {data.previous_version !== null && data.relevance !== "UNRELATED" &&
+      <BlastRadius workspace={workspace} serviceId={data.service_id} version={data.previous_version} mode="change" />}
 
     {data.trace && <Collapsible summary="How Privora decided (decision trace for the latest held request)"><Trace steps={data.trace} /></Collapsible>}
     <Collapsible summary={`Full text of version ${data.version}`}><pre className="max-h-[480px] overflow-auto text-[13px] whitespace-pre-wrap">{data.content || "Not available."}</pre></Collapsible>
