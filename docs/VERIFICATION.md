@@ -62,3 +62,26 @@ Claude Code 2.1.332, connected to `http://127.0.0.1:8001/mcp/` with the `claude-
 ## Production terms
 
 All Production providers are read from their live public websites. None is approved automatically.
+
+## Backend gaps: tasks A–F (1 December 2026)
+
+Run in a Linux cloud container (Python 3.12 via uv, Node 22, Docker 29 with `postgres:17-alpine`), on branch `astitva/backend-gaps`.
+
+**Checks before every commit:** `uv run pytest -q`, `npm --prefix frontend run lint`, `npm --prefix frontend run build`, all passing each time. Final run: **143 tests passed** (124 before this work), lint clean, build succeeded. The frontend was not changed.
+
+| Task | Tests added |
+| --- | --- |
+| A. LLM code removed | `test_no_language_model_settings_or_extractor_remain`: `ChatExtractor` and the `chat_*` settings are gone, every monitor export still imported elsewhere remains, an old `LIVE_LLM_URL` line is ignored. `grep -rniw "llms\?\|chat_url\|ChatExtractor" privora/` now finds only the regex word lists in `claims.py`. (The literal `grep -ri "llm" privora/` also matches `re.fullmatch` in several files, because "fullmatch" contains "llm"; none of those is model code.) |
+| B. Who processed a delivery | `test_delivery_reports_who_actually_processed_the_document` (Production: `get_task_status`, `list_my_tasks` and the dashboard API say "Privora local stand-in", `left_this_machine: false`; a held task has no `delivery`; the tool description names `delivery.handled_by`), `test_sandbox_delivery_names_the_fictional_service` |
+| C. Withdraw an approval | `test_reviewer_can_withdraw_an_approval` (approve → confidential delivered → revoke → new confidential waits while public work and the other provider continue → re-reading the same terms keeps it withdrawn → approve again → delivered; 409 with nothing to withdraw and when already withdrawn, 404, 422, 403 without the mutation header, 401 without a session), `test_withdrawn_approval_is_not_restored_automatically` (Sandbox: a reworded version with the same meaning is neither carried forward nor auto-approved; the other provider's automatic approval is untouched) |
+| D. Audit export | `test_audit_export_for_auditors`: one held (`TRAINING_ALLOWED`) and one delivered task with the right reasons in CSV and JSON, UTF-8 BOM and CRLF, attachment filename, a formula-looking title neutralised, JSON events with traces, newest-first cap, 422 for an unknown format, 401 unauthenticated |
+| E. Anthropic receiver | `tests/test_anthropic_receiver.py` (8 tests, fake HTTP transport only: request shape and headers, an instruction per processor, success stores the API text once per request ID and reports "Anthropic API" / `left_this_machine: true`, timeout and HTTP errors fall back and say "Privora local stand-in (Anthropic unavailable)", no key and refusals are reported), plus `test_anthropic_receiver_without_a_key_falls_back_and_says_so` (real receiver subprocess) and `test_anthropic_settings_come_from_the_workspace_env_file` (the key is not in the settings' repr). **The real Anthropic API was not called**: no key was available, and this container's network blocks the host. |
+| F. Hold alerts | `test_a_policy_change_that_holds_work_is_announced_once`, `test_a_failing_webhook_never_affects_decisions`, `test_alert_webhook_must_be_https` (fake transport) |
+
+**Live run of the whole stack (`./start.sh --no-browser`)** in the same container: the policy site, both instances and the dashboard started. Production could not read anthropic.com or docs.github.com from this container (`FETCH_FAILED`, the network policy), so confidential Production work waited (`POLICY_UNAVAILABLE`), as designed.
+
+- Sandbox workload at 120 requests/min: 49 tasks delivered in 25 s, each with `delivery.handled_by: "fictional service (local)"`, none delivered without a receipt, no `delivery` on undelivered tasks.
+- `POST /api/services/codepilot/revoke`: 200, then 409 on a second call. Over the next 25 s, 14 CodePilot confidential tasks waited (`AWAITING_REVIEW`) while 6 CodePilot public tasks and 27 tasks to the three other providers were delivered; the others stayed `APPROVED`. The service detail showed version 1 `REVOKED` and the `REVOKED` review. Re-approving released all of them (45 CodePilot tasks delivered).
+- Production through a real MCP client with the `claude-code` token: the two public documents were delivered with `delivery.handled_by: "Privora local stand-in (Anthropic unavailable)"` and `left_this_machine: false`; the three confidential ones waited with `delivery: null`.
+- `GET /api/audit/export` on both instances, directly and through the dashboard proxy (`/api/ws/sandbox/audit/export`): CSV with BOM and `attachment; filename="privora-<workspace>-audit-2026-12-01.csv"`, rows newest first, JSON with events and traces; 401 without a session, directly and through the proxy. Re-run after the last code change: Sandbox 348 rows, Production 10.
+- Webhook: with `LIVE_ALERT_WEBHOOK` pointing at a local receiver, a CodePilot training edit published on the Policy Sandbox site produced exactly one POST ("Privora is holding 1 confidential task for CodePilot. AI training: never used for training → may be used for training"), although five tasks were held. Reverting on the site released all held work, and no further alert was sent.

@@ -311,8 +311,7 @@ class TaskQueue:
         if provider.receiver == "anthropic":
             # Only this receiver gets the key. Without one it falls back to the local stand-in and says so.
             args += ["--remote", "anthropic"]
-            env |= {"ANTHROPIC_API_KEY": getattr(self.settings, "anthropic_api_key", ""),
-                    "ANTHROPIC_MODEL": getattr(self.settings, "anthropic_model", "")}
+            env |= {"ANTHROPIC_API_KEY": self.settings.anthropic_api_key, "ANTHROPIC_MODEL": self.settings.anthropic_model}
             env |= {name: os.environ[name] for name in PROXY_VARIABLES if os.environ.get(name)}
         return await self.pool.get(f"receiver:{provider_id}", args, env)
 

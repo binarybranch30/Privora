@@ -130,7 +130,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     registered = registry.monitored()
     queue = TaskQueue(registry, settings, db_factory, lock, read_github=read_github)
     alerts = None
-    if getattr(settings, "alert_webhook", ""):
+    if settings.alert_webhook:
         alerts = HoldAlerts(settings.alert_webhook, workspace=registry.workspace.id,
                             dashboard_url=settings.dashboard_url, transport=alert_transport)
         queue.alerts = alerts
@@ -562,8 +562,8 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                       "requirements": r.requirements, "created_at": r.created_at,
                                       "current": r.version == registry.rule.version} for r in rows])
 
-    def audit_rows(db, limit):
-        """The newest tasks with what an auditor needs, plus their events. Loads related rows in bulk."""
+    def audit_rows(db, limit, *, with_events):
+        """The newest tasks with what an auditor needs (and, for JSON, their events). Loads related rows in bulk."""
         tasks = list(db.scalars(select(Task).order_by(Task.created_at.desc(), Task.id.desc()).limit(limit + 1)))
         truncated, tasks = len(tasks) > limit, tasks[:limit]
         ids = [task.id for task in tasks]
@@ -574,7 +574,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         receipts, events = {}, {}
         for part in chunks([task.id for task in tasks if task.status == "DELIVERED"]):
             receipts.update({row.request_id: row for row in db.scalars(select(Receipt).where(Receipt.request_id.in_(part)))})
-        for part in chunks(ids):
+        for part in chunks(ids if with_events else []):
             for event in db.scalars(select(TaskEvent).where(TaskEvent.task_id.in_(part)).order_by(TaskEvent.id)):
                 events.setdefault(event.task_id, []).append({
                     "at": iso(event.at), "status": event.status, "decision": event.decision, "reason": event.reason,
@@ -595,8 +595,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 "policy_version": task.policy_version, "rule_version": task.rule_version, "status": task.status,
                 "decision": task.decision, "reason": task.reason, "delivered_at": iso(task.delivered_at),
                 "handled_by": delivery["handled_by"] if delivery else None,
-                "events": events.get(task.id, []),
-            })
+            } | ({"events": events.get(task.id, [])} if with_events else {}))
         return rows, truncated
 
     @app.get("/api/audit/export", dependencies=[Depends(admin)])
@@ -604,7 +603,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         """Every task's decision, newest first (at most AUDIT_EXPORT_LIMIT), as a download for auditors."""
         exported = now()
         with db_factory() as db:
-            rows, truncated = audit_rows(db, AUDIT_EXPORT_LIMIT)
+            rows, truncated = audit_rows(db, AUDIT_EXPORT_LIMIT, with_events=format == "json")
         name = f"privora-{registry.workspace.id}-audit-{exported.date().isoformat()}.{format}"
         headers = {"Content-Disposition": f'attachment; filename="{name}"',
                    "X-Privora-Export-Truncated": "true" if truncated else "false"}
