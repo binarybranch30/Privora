@@ -298,3 +298,5 @@ html[data-vt="theme"]::view-transition-old(root), html[data-vt="theme"]::view-tr
 [data-motion="calm"] .ambient .blob, [data-motion="calm"] .ambient .sheen { animation: none !important; }
 [data-motion="calm"] .blast-node { opacity: 1; }
 [data-motion="calm"]::view-transition-group(*), [data-motion="calm"]::view-transition-old(*), [data-motion="calm"]::view-transition-new(*) { animation: none !important; }
+.palette-foot > span { display: inline-flex; align-items: center; gap: 6px; }
+.palette-foot .kbd, .search-trigger .kbd { display: inline-flex; align-items: center; }
