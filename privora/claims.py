@@ -89,6 +89,12 @@ TRAINING_TOPIC = re.compile(
     rf"|\b{ML_WORD}\b[^.;]{{0,20}}\b(?:development|improvement|research|enhancement)\b",
     I,
 )
+# "our use of your Content for training": training on content, though no model word is nearby.
+CONTENT_FOR_TRAINING = re.compile(
+    r"\bus(?:e|es|ed|ing)\b[^.;]{0,30}\b(?:content|data|inputs?|prompts?|conversations?|recordings?|audio)\b[^.;]{0,20}"
+    r"\bfor (?:model |ai )?training\b(?!\s+(?:of\s+)?(?:our\s+|your\s+)?(?:staff|employees|personnel|support|agents|team|people))",
+    I,
+)
 # A training setting needs no data noun: "Model improvement is turned on by default".
 TRAINING_SETTING = re.compile(
     rf"\b{ML_WORD} (?:improvement|training)\b[^.;]{{0,40}}\b(?:by default|turned on|switched on|enabled|opt[- ]?out|opt[- ]?in|turn it off)\b", I)
@@ -114,7 +120,7 @@ HUMAN_ACTOR = re.compile(
 # A claim must be about the customer's content or data, not products, people or services.
 DATA_NOUN = re.compile(
     r"\b(content|data|information|documents?|files?|texts?|inputs?|outputs?|prompts?|conversations?|messages?|"
-    r"submissions?|materials?|records?|code|tickets?|invoices?|uploads?|backups?)\b",
+    r"submissions?|materials?|records?|code|tickets?|invoices?|uploads?|backups?|recordings?|transcripts?|transcriptions?|audio)\b",
     I,
 )
 # Sharing needs someone actually handing data over: "we share ...", or "... is shared".
@@ -124,11 +130,20 @@ SHARING_ACT = re.compile(
     I,
 )
 # A party as the subject receiving the data: "Our partners may access your content", "Third parties may receive ...".
+# The party must be the one acting: "Our partners may access your content", not "third party services that you access"
+# or "an account you have with a third party, we'll receive information".
 PARTY_ACT = re.compile(
-    r"\b(?:partners?|affiliates?|third[- ]part(?:y|ies)|advertisers?|vendors?|service providers?|sub-?processors?|data brokers?|marketers?)\b"
-    r"[^.;]{0,30}\b(?:access(?:es)?|receiv(?:e|es)|obtain(?:s)?|view(?:s)?)\b",
+    r"\b(?:partners?|affiliates?|third[- ]part(?:y|ies)|advertisers?|vendors?|service providers?|sub-?processors?|data brokers?|marketers?)"
+    r"(?:\s+(?:may|might|can|could|will|would|also|then|do|does|only|sometimes|occasionally))*"
+    r"\s+(?:access(?:es)?|receiv(?:e|es)|obtain(?:s)?|view(?:s)?)\b",
     I,
 )
+# "third-party products, services ..." names someone else's offering, not a recipient of the customer's data.
+PARTY_AS_MODIFIER = re.compile(r"\bthird[- ]part(?:y|ies)\s+(?:products?|services?|apps?|applications?|sites?|websites?|content|platforms?|"
+                               r"tools?|integrations?|links?|offerings?|activities|events)\b(?!\s+providers?\b)", I)
+# What a third party publishes itself: "allow third parties to make their content available".
+THEIR_OWN = re.compile(r"\b(?:their|its) (?:own )?(?:content|information|data|materials?)\b", I)
+OURS = re.compile(r"\b(?:your|customer|customers'|user|users'|personal)\s+(?:\w+\s+)?(?:content|data|information)\b", I)
 # Negations that don't actually rule anything out: "it is not true that we do not", "we never fail to",
 # "we cannot guarantee that ... will not", "nothing ... prevents us", "we make no commitment not to".
 HEDGED_NEGATION = re.compile(
@@ -179,7 +194,9 @@ CUSTOMER_OBLIGATION = re.compile(
 ACCESS_CONTROL = re.compile(
     r"\b(?:authori[sz]ed to access|access (?:controls?|rights|privileges|provisioning|reviews?|is (?:limited|restricted|removed|revoked))"
     r"|job (?:functions?|duties|responsibilit\w*)|need[- ]to[- ]know|least[- ]privilege|background checks?|non-?disclosure"
-    r"|confidentiality (?:agreements?|obligations?)|security (?:training|awareness)|role changes?|gaining access)\b",
+    r"|confidentiality (?:agreements?|obligations?)|security (?:training|awareness)|role changes?|gaining access"
+    # "Every such access is approved by a second employee": how access already described is controlled.
+    r"|(?:every|each|any|all) such (?:access|instance|review|request))\b",
     I,
 )
 # What happens after the agreement ends is an exit obligation, not how long content is kept in use.
@@ -191,7 +208,8 @@ CONTENT = re.compile(r"\b(?:content|prompts?|inputs?|outputs?|documents?|files?|
 SUBJECT_START = re.compile(r"^(?:we|our|your|you|customer|customers)\b", I)
 SALE_OPT_OUT = re.compile(r"\bright to opt[- ]?out of (?:the )?sale\b|\bdo not sell or share\b", I)
 TITLE_LIKE = re.compile(r"^[^a-z]*(?:[A-Z][\w’'&-]*\s*[(),:/-]*\s*)+[.]?$")
-HUMAN_ACTION = re.compile(r"\b(review\w*|access\w*|read|reads|view\w*|look at|inspect\w*|label\w*|annotat\w*|examin\w*|see|monitor\w*)\b", I)
+HUMAN_ACTION = re.compile(r"\b(review\w*|access\w*|read|reads|view\w*|look at|inspect\w*|label\w*|annotat\w*|examin\w*|see|monitor\w*|"
+                          r"listen\w*|transcrib\w*)\b", I)
 
 # --- Value cues ------------------------------------------------------------
 OPT_OUT = re.compile(r"opt[- ]?out|unless you (?:disable|turn off|object|withdraw|change)|you (?:may|can) (?:disable|turn off|object)|by default", I)
@@ -434,7 +452,8 @@ def _training(clause, sentence):
     negated = bool(NEGATION.search(clause))
     # "Google trained models", "globally trained ML models": "trained" describes a model, not training on this data.
     topic = re.sub(r"\b(?:pre-?|globally |google |already )?trained (?:\w+ )?(?:ml |ai )?models?\b", "", clause, flags=I)
-    if not TRAINING_TOPIC.search(topic) and not (negated and SERVICE_IMPROVEMENT.search(clause)):
+    if not TRAINING_TOPIC.search(topic) and not CONTENT_FOR_TRAINING.search(clause) \
+            and not (negated and SERVICE_IMPROVEMENT.search(clause)):
         return None
     if not negated and re.search(r"fine[- ]?tun", clause, I) and CUSTOMER_TUNING.search(clause):
         return None
@@ -470,10 +489,19 @@ def _training(clause, sentence):
     return "AMBIGUOUS"
 
 
+# The customer may shorten retention ("Administrators can choose to delete recordings immediately after transcription"):
+# an option to delete sooner, not how long the provider keeps content.
+SHORTER_BY_CHOICE = re.compile(
+    r"\b(?:you|customers?|users?|admins?|administrators?|owners?)\b[^.;]{0,20}\b(?:can|may|are able to)\s+(?:choose|elect|opt|enable|"
+    r"configure|request|ask)\b[^.;]{0,40}\b(?:delet\w*|eras\w*|discard\w*|purg\w*|zero[- ]retention|immediately|earlier|sooner|shorter)\b",
+    I,
+)
+
+
 def _retention(clause, sentence):
     if not (RETENTION_VERB.search(clause) and RETENTION_TIME.search(clause) and DATA_NOUN.search(sentence)):
         return None
-    if TERMINATION.search(sentence):
+    if TERMINATION.search(sentence) or SHORTER_BY_CHOICE.search(clause):
         return None
     # "aren't stored in the 30-day logs": the period describes the logs, and the content isn't in them.
     if NEGATION.search(clause) and re.search(r"\b\d{1,4}-day\b", clause) and not re.search(r"\bfor\b[^.;]{0,20}\b\d{1,4}", clause):
@@ -517,7 +545,10 @@ def _retention(clause, sentence):
 
 def _sharing(clause, sentence):
     acts = (SHARING_VERB.search(clause) and SHARING_ACT.search(clause)) or PARTY_ACT.search(clause)
-    if not (acts and SHARING_PARTY.search(clause) and DATA_NOUN.search(sentence)) or INBOUND.search(clause):
+    parties = SHARING_PARTY.search(PARTY_AS_MODIFIER.sub("", clause))
+    if not (acts and parties and DATA_NOUN.search(sentence)) or INBOUND.search(clause):
+        return None
+    if THEIR_OWN.search(clause) and not OURS.search(clause):
         return None
     exception = EXCEPTION.search(clause)
     if LEGAL_DISCLOSURE.search(clause) or (SALE_OPT_OUT.search(clause) and not exception):
@@ -564,14 +595,19 @@ def _provider_human(clause):
     return False
 
 
+POLICY_NAME = re.compile(r"\b(?:prohibited|acceptable|restricted)\s+(?:use|content|uses)(?:\s+polic(?:y|ies))?\b", I)
+
+
 def _human_review(clause, _sentence):
+    clause = POLICY_NAME.sub("the use policy", clause)
     if not (_provider_human(clause) and HUMAN_ACTION.search(clause)) or ACCESS_CONTROL.search(clause):
         return None
     if re.search(r"\bwhere human review is appropriate\b|\bhuman oversight\b", clause, I):
         return None
     # The object must be what customers send: "your content", "customer data", prompts, files.
     # Generic "information" or "data" alone also covers policies and security standards.
-    if not re.search(r"\b(content|documents?|files?|inputs?|outputs?|prompts?|conversations?|submissions?|materials?|messages?|tickets?|code)\b"
+    if not re.search(r"\b(content|documents?|files?|inputs?|outputs?|prompts?|conversations?|submissions?|materials?|messages?|tickets?|code"
+                     r"|recordings?|audio|transcripts?)\b"
                      r"|\b(?:customer|your|user|users'?|submitted|personal)\s+(?:\w+\s+)?(?:data|information)\b", clause, I):
         return None
     negated = bool(NEGATION.search(clause))
@@ -644,15 +680,22 @@ SELECTED_REGION = re.compile(
     r"\b(?:selected|chosen|nominated|designated|preferred)\s+(?:hosting |data |processing |storage )?(?:region|location|country|data cent(?:re|er))\b"
     r"|\b(?:region|location|country|data cent(?:re|er))s?\s+(?:that\s+|which\s+)?(?:you|the customer|customers|your (?:organi[sz]ation|administrator|admin))\s+"
     r"(?:\w+\s+)?(?:select|selects|selected|choose|chooses|chose|chosen|pick|picks|specif\w+|nominat\w+|configur\w+)\b"
-    r"|\b(?:you|customers?|the customer|administrators?|admins?)\s+(?:\w+\s+){0,2}?(?:choose|select|pick|decide)\s+(?:a |the |your |which |where\b)",
+    r"|\b(?:you|customers?|the customer|administrators?|admins?)\s+(?:\w+\s+){0,2}?(?:choose|select|pick|decide)\s+(?:a |the |your |which |where\b)"
+    r"|\b(?:region|location|country)\s+(?:that\s+)?(?:is\s+|was\s+|you\s+)?(?:chosen|selected|picked)\b",
     I,
 )
 ANAPHORIC_REGION = re.compile(r"\b(?:that|this|the same|its|their)\s+(?:hosting |data |processing )?(?:region|location|country)\b|\bthere\b", I)
 REGION_QUALIFIER = re.compile(
     r"\b(?:primarily|mainly|mostly|generally|typically|usually|predominantly|principally|normally|for the most part|"
-    r"such as|for example|e\.g\.|including|among others|may also|might also|could also|where possible|whenever possible)\b",
+    r"among others|may also|might also|could also|where possible|whenever possible)\b",
     I,
 )
+# "in locations such as the US" leaves the list open; "including by the subprocessors listed above" doesn't add places.
+OPEN_LIST = re.compile(r"\b(?:such as|for example|e\.g\.|including|among them)\b", I)
+# An exception the customer controls: "except where a customer asks for a linguist located elsewhere".
+CUSTOMER_REQUESTED = re.compile(r"\b(?:a |the )?(?:customer|you|your (?:administrator|admin|organi[sz]ation))\s+(?:\w+\s+)?"
+                                r"(?:asks?|requests?|instructs?|chooses?|selects?|directs?|authori[sz]es?)\b|\bat (?:your|the customer's) "
+                                r"(?:request|direction|instruction)\b", I)
 CONFINED = re.compile(r"\b(?:outside|out of|leave|leaves|beyond|away from)\b", I)
 
 
@@ -681,6 +724,9 @@ def _residency(clause, sentence, recent=()):
         return None   # Storage without a place ("stored securely") says nothing about residency.
     if HEDGED_NEGATION.search(clause) or REGION_QUALIFIER.search(clause):
         return "AMBIGUOUS"
+    listed = OPEN_LIST.search(clause)
+    if listed and (_regions(clause[listed.end():]) or UNBOUNDED_REGION.search(clause[listed.end():])):
+        return "AMBIGUOUS"
     negated = bool(NEGATION.search(body))
     if negated:
         # "never leaves the EU", "not transferred outside the selected region": confined to what is named.
@@ -702,6 +748,8 @@ def _residency(clause, sentence, recent=()):
         # "... except to subprocessors that operate within that region" keeps the limit; anything else undoes it.
         if re.search(r"\bwithin (?:that|the same|the selected|the chosen|this|your) (?:region|location|country)\b", tail, I):
             pass
+        elif CUSTOMER_REQUESTED.search(tail):
+            found.add("CUSTOMER_SELECTED")   # leaves the named places only where the customer asks it to
         elif UNBOUNDED_REGION.search(tail):
             found = {"GLOBAL"}
         elif _regions(tail):
@@ -731,6 +779,19 @@ CONSENT = re.compile(r"\b(?:with|without) (?:your |the customer's |customer's |t
 EXCLUSIVE = re.compile(r"\b(?:only|solely|exclusively|strictly)\s+(?:to|for|in order to|as needed to|as necessary to)\b|\bsole purpose\b", I)
 ANY_OTHER_PURPOSE = re.compile(r"\b(?:any|no|other|unrelated|additional|secondary)\s+(?:other\s+)?(?:purposes?|reasons?|uses?)\b"
                                r"|\bpurposes? (?:unrelated|other than)\b", I)
+
+
+# "solely to build your indexes, answer your queries ...", "only to produce the minutes you ask for": every purpose
+# named is work done for the customer. Vague or open purposes ("our business purposes", "as described",
+# "including") are not.
+VAGUE_PURPOSE = re.compile(r"\b(?:business|commercial|legitimate|internal|other|related|lawful)\s+(?:purposes?|interests?|uses?)\b"
+                           r"|\bas (?:described|set out|permitted|explained)\b|\bincluding\b|\bsuch as\b|\bamong\b|\betc\b", I)
+FOR_THE_CUSTOMER = re.compile(r"\byour\b|\byou (?:\w+ )?(?:request|ask|configure|choose|select|enable|send|upload|submit)\w*\b"
+                              r"|\bfor you\b|\bthe (?:customer|user)s?\b", I)
+
+
+def _for_the_customer(purpose):
+    return bool(FOR_THE_CUSTOMER.search(purpose)) and not VAGUE_PURPOSE.search(purpose)
 
 
 def _secondary_use(clause, sentence, _recent=()):
@@ -772,7 +833,9 @@ def _secondary_use(clause, sentence, _recent=()):
             return "ADVERTISING"
         if IMPROVEMENT_PURPOSE.search(purpose):
             return "AGGREGATED" if AGGREGATE.search(purpose) else "PERMITTED"
-        if SERVICE_PURPOSE.search(purpose):
+        if VAGUE_PURPOSE.search(purpose):
+            return "AMBIGUOUS"   # "solely to run your account, including other related purposes": the list is open
+        if SERVICE_PURPOSE.search(purpose) or _for_the_customer(purpose):
             return "NONE"
         return "AMBIGUOUS"
     if ADVERTISING_PURPOSE.search(purpose):
