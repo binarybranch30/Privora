@@ -37,7 +37,9 @@ from .db import Base, now
 LOG = logging.getLogger(__name__)
 
 EVENT_TYPES = ("policy.changed", "policy.unreadable", "work.held", "work.released", "work.blocked", "review.needed",
-               "review.approved", "approval.withdrawn", "rule.changed", "autopilot.blocked", "notice.received", "test")
+               "review.approved", "approval.withdrawn", "rule.changed", "autopilot.blocked", "notice.received", "test",
+               # Keeping work moving (privora/continuity.py) and transition plans (privora/planning.py).
+               "work.overdue", "work.fallback", "work.stopped", "work.briefing", "deletion.requested")
 # Keys that could carry a document's text. Event data never needs them, so they are dropped wherever they appear.
 FORBIDDEN_KEYS = frozenset({"content", "body", "document", "document_text", "previous_content", "payload", "sanitised"})
 MAX_STRING = 600          # a policy quote or a summary sentence; never a document

@@ -26,6 +26,9 @@ LOG = logging.getLogger(__name__)
 SMTP_TIMEOUT = 15
 
 
+ATTENTION_SUBJECTS = {"work.overdue": "Held work passed its hold limit", "work.stopped": "Held work was stopped",
+                      "work.fallback": "A redacted copy will be sent", "work.briefing": "Morning briefing: work waiting"}
+
 class MailError(Exception):
     """Sending failed. The message never contains credentials or addresses."""
 
@@ -323,6 +326,9 @@ class EmailService:
         if not self.settings.email_ready:
             return
         data = _events.normalise(event)
+        if event.get("type") in _events.ATTENTION:
+            await self.attention(event, data)
+            return
         change_id = data.get("change_id")
         if not isinstance(change_id, int):
             return
@@ -332,6 +338,15 @@ class EmailService:
                 if self.settings.email_to:
                     await self.review_request(change_id)
                 await self.blast_notices(change_id)
+
+    async def attention(self, event, data):
+        """Overdue, stopped or redacted work, and the morning briefing, emailed to the owners as the event says it."""
+        key = f"event-{event.get('id')}"
+        if not (self.settings.email_to and data.get("text")) or key in self.sent_keys:
+            return
+        subject = ATTENTION_SUBJECTS.get(event.get("type"), "Held work needs attention")
+        lines = [data["text"]] + ([("link", "Open in Privora", event["link"])] if event.get("link") else [])
+        await self.send(self.composer.message(subject, lines, to=list(self.settings.email_to), kind=event["type"]), key=key)
 
     async def scheduler(self):
         """Daily digest at the configured hour (UTC) and the weekly summary on the configured day."""

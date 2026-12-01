@@ -46,15 +46,53 @@ class WorkspaceInfo(BaseModel):
     check_seconds: int = Field(900, ge=2, le=86_400)
     stale_seconds: int = Field(3600, ge=30, le=604_800)
     task_ttl_minutes: int = Field(240, ge=1, le=10_080)
-    # Proposed, awaiting approval: allow rule versions to set requirements on residency, secondary use,
-    # deletion and opt-out scope. Off by default; with it off such a rule is refused and nothing changes.
+    # Approved 2026-12-02: allow rule versions to set requirements on residency, secondary use, deletion and
+    # opt-out scope. Off unless the workspace file sets it; with it off such a rule is refused and nothing changes.
     extended_dimensions: bool = False
-    # Proposed, awaiting approval: move held confidential work to a workflow's pre-approved alternative
-    # provider when the rule allows that provider now. Off by default: held work only waits.
+    # Approved 2026-12-02: move held confidential work to a workflow's pre-approved alternative provider when
+    # the rule allows that provider now. Off unless the workspace file sets it: held work only waits.
     reroute: bool = False
-    # Proposed, awaiting approval: let a reviewer ask Claude for a suggested reading of unclear wording. Needs
-    # ANTHROPIC_API_KEY and the anthropic package too. Suggestions are shown only; no decision reads them.
+    # Approved 2026-12-02: let a reviewer ask Claude for a suggested reading of unclear wording. Needs
+    # ANTHROPIC_API_KEY too. Suggestions are shown only; no decision reads them.
     reading_suggestions: bool = False
+    # Keep work moving overnight (proposed, awaiting approval). Off unless business_hours is set ("09:00-18:00",
+    # in `timezone`, on `business_days`). Then held work never expires outside those hours: its expiry moves to
+    # the next opening plus morning_grace_minutes, and a morning briefing of what's waiting is published.
+    business_hours: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$")
+    business_days: str = "mon-fri"
+    timezone: str = "UTC"
+    morning_grace_minutes: int = Field(120, ge=0, le=1440)
+    # Proposed, awaiting approval: a workflow may send a redacted copy of held work once it has waited longer
+    # than its max_hold_minutes (when_held_too_long = "redact"). Off by default; with it off that is refused.
+    redacted_fallback: bool = False
+    # Upcoming terms changes: the review deadline is this many days before the new terms take effect.
+    review_lead_days: int = Field(7, ge=0, le=90)
+
+    @field_validator("timezone")
+    @classmethod
+    def known_timezone(cls, value):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError(f"Unknown time zone {value!r}; use a name such as Asia/Kolkata or Europe/London") from None
+        return value
+
+    @field_validator("business_days")
+    @classmethod
+    def known_days(cls, value):
+        from .continuity import parse_days
+        parse_days(value)
+        return value
+
+    @field_validator("business_hours")
+    @classmethod
+    def opens_before_closing(cls, value):
+        if value is not None:
+            start, end = value.split("-")
+            if start >= end:
+                raise ValueError("business_hours must open before it closes on the same day, for example 09:00-18:00")
+        return value
 
 
 class ConfidentialRequirements(BaseModel):
@@ -123,6 +161,17 @@ class ProviderConfig(BaseModel):
     # Who actually processes delivered work: Privora's local receiving service ("local"),
     # or the provider's real API ("anthropic", which falls back to the local service).
     receiver: Literal["local", "anthropic"] = "local"
+    # Used by transition plans: where a deletion request goes, and the provider's own page for opting out of
+    # training. Both are optional and come only from this trusted file.
+    privacy_contact: str = Field("", max_length=200)
+    opt_out_url: str = Field("", max_length=500)
+
+    @field_validator("opt_out_url")
+    @classmethod
+    def https_only(cls, value):
+        if value and urlsplit(value).scheme != "https":
+            raise ValueError("opt_out_url must be an https:// address")
+        return value
 
     @field_validator("processors")
     @classmethod
@@ -160,6 +209,13 @@ class WorkflowConfig(BaseModel):
     # (used only with workspace.reroute = true). Listing one here is the approval; each is still checked
     # by the engine at the time, exactly like the workflow's own provider.
     alternatives: list[str] = Field(default=[], max_length=5)
+    # Keep work moving: after held confidential work has waited this long, do `when_held_too_long`:
+    #   "escalate"  keep waiting and publish work.overdue (email, Slack, on-call webhooks)
+    #   "cancel"    stop it cleanly (CANCELLED, reason HOLD_LIMIT_REACHED) so the agent can do something else
+    #   "redact"    send a redacted copy to the same provider, treated as public data (needs
+    #               workspace.redacted_fallback; refused when the redaction finds anything it isn't sure of)
+    max_hold_minutes: int | None = Field(None, ge=1, le=10_080)
+    when_held_too_long: Literal["escalate", "cancel", "redact"] = "escalate"
 
 
 class Registry(BaseModel):
@@ -175,7 +231,7 @@ class Registry(BaseModel):
     def consistent(self):
         if self.rule.confidential.extended() and not self.workspace.extended_dimensions:
             raise ValueError(f"The rule sets requirements on {', '.join(self.rule.confidential.extended())}, which need "
-                             "workspace.extended_dimensions = true (proposed, awaiting approval)")
+                             "workspace.extended_dimensions = true")
         ids = [item.id for group in (self.sources, self.providers) for item in group]
         if len(ids) != len(set(ids)):
             raise ValueError("Source and provider IDs must be unique")
@@ -196,6 +252,9 @@ class Registry(BaseModel):
                 raise ValueError(f"Workflow {workflow.id} references unknown resources {missing}")
             if len(set(workflow.alternatives)) != len(workflow.alternatives) or workflow.provider in workflow.alternatives:
                 raise ValueError(f"Workflow {workflow.id} lists an alternative twice, or its own provider")
+            if workflow.when_held_too_long == "redact" and not self.workspace.redacted_fallback:
+                raise ValueError(f"Workflow {workflow.id} sends a redacted copy when held too long, which needs "
+                                 "workspace.redacted_fallback = true (proposed, awaiting approval)")
             for alternative in workflow.alternatives:
                 if alternative not in providers:
                     raise ValueError(f"Workflow {workflow.id} lists unknown alternative provider {alternative}")

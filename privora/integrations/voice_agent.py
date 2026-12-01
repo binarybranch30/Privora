@@ -1,4 +1,4 @@
-"""I7 · "Ask Privora": a strictly read-only tool surface for a voice agent (proposed, awaiting approval).
+"""I7 · "Ask Privora": a strictly read-only tool surface for a voice agent (approved 2026-12-02).
 
 Off unless LIVE_VOICE_AGENT_TOKEN is set. The token is accepted only on `/api/voice-agent/tools/*`, never on the
 dashboard API or MCP, and every tool only reads. There is deliberately no tool that approves, cancels, withdraws or

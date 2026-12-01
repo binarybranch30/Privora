@@ -47,6 +47,8 @@ class LiveSettings:
     notice_imap_seconds: int = 300
     smtp_url: str = field(default="", repr=False)             # LIVE_SMTP_URL (reported as configured, used by email)
     elevenlabs_api_key: str = field(default="", repr=False)   # ELEVENLABS_API_KEY (reported as configured, used by voice)
+    # LIVE_CALENDAR_TOKEN (proposed, awaiting approval): lets a calendar app subscribe to /api/calendar/feed.ics?key=...
+    calendar_token: str = field(default="", repr=False)
 
     @classmethod
     def load(cls):
@@ -80,6 +82,7 @@ class LiveSettings:
             notice_imap_seconds=seconds(values.get("LIVE_NOTICE_IMAP_SECONDS"), 300),
             smtp_url=(values.get("LIVE_SMTP_URL") or "").strip(),
             elevenlabs_api_key=(values.get("ELEVENLABS_API_KEY") or "").strip(),
+            calendar_token=(values.get("LIVE_CALENDAR_TOKEN") or "").strip(),
         )
         settings.validate()
         return settings
@@ -107,6 +110,9 @@ class LiveSettings:
                 parse_imap_url(self.notice_imap_url)
         if not 30 <= self.notice_imap_seconds <= 86400:
             raise ValueError("LIVE_NOTICE_IMAP_SECONDS must be between 30 and 86400")
+        if self.calendar_token and (len(self.calendar_token) < 24 or self.calendar_token in
+                                    (self.admin_secret, self.mcp_secret, *self.actor_tokens.values())):
+            raise ValueError("LIVE_CALENDAR_TOKEN must be at least 24 characters and differ from every other secret")
         weak = [actor for actor, token in self.actor_tokens.items() if len(token) < 24 or token in (self.admin_secret, self.mcp_secret)]
         if weak:
             raise ValueError(f"Actor tokens must be unique and at least 24 characters: {sorted(weak)}")

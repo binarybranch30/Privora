@@ -1,4 +1,4 @@
-"""I9 · Slack chat-ops (proposed, awaiting approval): policy changes as Block Kit messages with three buttons.
+"""I9 · Slack chat-ops (approved 2026-12-02): policy changes as Block Kit messages with three buttons.
 
 "Open in Privora" links to the change page. "Keep held" records who said so and changes nothing (the work is already
 held). "Request approval" records it, emails the reviewers when email is set up, and replies with the change page's
@@ -126,6 +126,15 @@ class SlackService:
         self.posted.add(change_id)
         return True
 
+    async def post_notice(self, event, data):
+        """A plain message for an event that needs attention (overdue, stopped, redacted copy, morning briefing)."""
+        blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": slack_text(data["text"])}}]
+        if event.get("link"):
+            blocks.append({"type": "actions", "elements": [
+                {"type": "button", "action_id": "privora_open", "text": {"type": "plain_text", "text": "Open in Privora"},
+                 "url": event["link"]}]})
+        await self.send(self.settings.slack_webhook, {"text": clean(data["text"], 300), "blocks": blocks})
+
     async def send(self, url, message):
         try:
             async with httpx.AsyncClient(timeout=5, transport=self.transport) as client:
@@ -137,6 +146,9 @@ class SlackService:
 
     async def on_event(self, event):
         data = _events.normalise(event)
+        if self.enabled and event.get("type") in _events.ATTENTION and data.get("text"):
+            await self.post_notice(event, data)
+            return
         if not self.enabled or event.get("type") != "policy.changed" or not isinstance(data.get("change_id"), int):
             return
         change = await self.ctx.endpoints.get("/api/changes/{change_id}", change_id=data["change_id"])

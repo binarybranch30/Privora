@@ -83,6 +83,18 @@ def event_sentence(event, *, service_name=None):
         return "Privacy Autopilot blocked a request."
     if kind == "notice.received":
         return f"A notice about upcoming changes to {service}'s terms arrived."
+    if kind == "work.overdue":
+        return (f"{plural(count, 'held request')} to {service} passed {'its' if count == 1 else 'their'} hold limit and still "
+                f"{'waits' if count == 1 else 'wait'} for a decision.") if count else f"Held work to {service} passed its hold limit."
+    if kind == "work.stopped":
+        return (f"{plural(count, 'held request')} to {service} {'was' if count == 1 else 'were'} stopped after the hold limit."
+                if count else f"Held work to {service} was stopped after the hold limit.")
+    if kind == "work.fallback":
+        return (f"A redacted copy of {plural(count, 'held request')} to {service} will be sent." if count
+                else f"A redacted copy of held work to {service} will be sent.")
+    if kind == "work.briefing":
+        held = data.get("held") if isinstance(data.get("held"), int) else 0
+        return f"Good morning. {plural(held, 'request')} {is_are(held)} waiting." if held else "Good morning. Nothing is waiting."
     if kind == "test":
         return "This is a test of Privora's spoken alerts."
     return "Privora recorded an event."

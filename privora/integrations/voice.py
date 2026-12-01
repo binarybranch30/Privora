@@ -23,7 +23,8 @@ TIMEOUT_SECONDS = 20
 MAX_AUDIO_BYTES = 3_000_000
 CLIP_ID = re.compile(r"^(change-[0-9]{1,12}|event-[A-Za-z0-9_.:-]{1,80}|brief-[0-9a-f]{16})$")
 SPOKEN_EVENTS = {"policy.unreadable", "work.blocked", "work.released", "review.approved", "approval.withdrawn",
-                 "rule.changed", "autopilot.blocked", "notice.received", "test"}
+                 "rule.changed", "autopilot.blocked", "notice.received", "test", "work.overdue", "work.stopped",
+                 "work.fallback", "work.briefing"}
 
 
 class VoiceError(Exception):

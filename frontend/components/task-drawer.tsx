@@ -34,6 +34,8 @@ export function TaskDrawer({ workspace, taskId, close }: { workspace: string; ta
       {data && <div style={{ display: "grid", gap: 30 }}>
         {data.reason && <p style={{ fontSize: 15 }}>{reason(data.reason)}.{data.status === "WAITING_POLICY" &&
           " It is kept safely and will continue on its own once the terms meet the rule again, or when a reviewer approves them."}</p>}
+        {data.fallback === "REDACTED" && <p className="message" style={{ fontSize: 13 }} data-testid="redacted-fallback">
+          Sent as a redacted copy after waiting past its hold limit.</p>}
         {(data.status === "WAITING_POLICY" || data.status === "QUEUED") && <section style={{ display: "grid", gap: 8, justifyItems: "start" }}>
           <button className="btn stop" onClick={() => void cancel()} disabled={cancelling}>{cancelling ? "Cancelling…" : "Cancel this request"}</button>
           <span className="faint" style={{ fontSize: 12 }}>The document is never sent. The agent sees the request as cancelled.</span>

@@ -15,6 +15,13 @@ extended_dimensions = true
 reroute = true
 # Approved 2026-12-02. Unclear wording gets a Claude-suggested reading (needs ANTHROPIC_API_KEY); never a decision.
 reading_suggestions = true
+# Proposed (keeping work moving): held work never expires outside these hours; a morning briefing at opening.
+business_hours = "09:00-18:00"
+business_days = "mon-fri"
+timezone = "Asia/Kolkata"
+morning_grace_minutes = 120
+# Upcoming terms changes get a review deadline this many days before they take effect (calendar feed).
+review_lead_days = 7
 
 [rule]
 id = "northstar-data-policy"
@@ -38,6 +45,7 @@ root = "sandbox/vault"
 # loopback fixture exception; point these at the public site for the hosted setup.
 [[providers]]
 id = "codepilot"
+privacy_contact = "privacy@codepilot.example"
 name = "CodePilot"
 category = "Code review"
 description = "Automated pull-request review for security and quality issues."
@@ -47,6 +55,7 @@ processors = ["code_findings"]
 
 [[providers]]
 id = "financeparse"
+privacy_contact = "privacy@financeparse.example"
 name = "FinanceParse"
 category = "Invoice extraction"
 description = "Pulls fields, line items and totals out of supplier invoices."
@@ -56,6 +65,7 @@ processors = ["invoice_fields"]
 
 [[providers]]
 id = "supportflow"
+privacy_contact = "privacy@supportflow.example"
 name = "SupportFlow"
 category = "Ticket triage"
 description = "Classifies and routes customer support tickets."
@@ -65,6 +75,7 @@ processors = ["ticket_classify"]
 
 [[providers]]
 id = "docmind"
+privacy_contact = "privacy@docmind.example"
 name = "DocMind"
 category = "Document intelligence"
 description = "Summaries, meeting notes and contract review."
@@ -74,6 +85,7 @@ processors = ["summarize", "contract_review"]
 
 [[providers]]
 id = "translatex"
+privacy_contact = "privacy@translatex.example"
 name = "TranslateX"
 category = "Translation"
 description = "Translates business documents with a reviewed glossary and says how much it covered."
@@ -83,6 +95,7 @@ processors = ["translate_text"]
 
 [[providers]]
 id = "meetingiq"
+privacy_contact = "privacy@meetingiq.example"
 name = "MeetingIQ"
 category = "Meeting minutes"
 description = "Turns meeting notes into owners, due dates, decisions and open questions."
@@ -92,6 +105,7 @@ processors = ["meeting_actions"]
 
 [[providers]]
 id = "vectorvault"
+privacy_contact = "privacy@vectorvault.example"
 name = "VectorVault"
 category = "Search index"
 description = "Chunks documents and indexes them for semantic search."
@@ -101,6 +115,7 @@ processors = ["chunk_index"]
 
 [[providers]]
 id = "marketforge"
+privacy_contact = "privacy@marketforge.example"
 name = "MarketForge"
 category = "Marketing copy checks"
 description = "Checks marketing copy for unsupported claims, risky terms, readability and brand consistency."
@@ -110,6 +125,7 @@ processors = ["marketing_check"]
 
 [[providers]]
 id = "voiceforge"
+privacy_contact = "privacy@voiceforge.example"
 name = "VoiceForge"
 category = "Meeting recordings"
 description = "Transcribes recorded meetings: speakers, talk time, decisions and actions. Recordings are voice data."
@@ -302,6 +318,8 @@ title = "Interview feedback · candidate 2207"
 # --- Workflows: which employee sends which documents to which service.
 [[workflows]]
 id = "riya-code-review"
+max_hold_minutes = 30       # proposed: then escalate
+when_held_too_long = "escalate"
 name = "Pull-request review"
 actor = "riya"
 provider = "codepilot"
@@ -320,6 +338,8 @@ resources = ["sdk-client", "sdk-quickstart"]
 
 [[workflows]]
 id = "arjun-ticket-triage"
+max_hold_minutes = 60       # proposed: then cancel
+when_held_too_long = "cancel"
 name = "Ticket triage"
 actor = "arjun"
 provider = "supportflow"
