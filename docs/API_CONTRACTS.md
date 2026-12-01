@@ -100,7 +100,7 @@ Every event is one envelope:
 | `work.released` | Held tasks resumed (grouped per provider and change, every 2 seconds) | `provider`, `change` {`id`} or null, `released`, `tasks` (ids, at most 20) |
 | `work.blocked` | Tasks blocked (grouped per provider and reason) | `provider`, `reason`, `blocked`, `tasks` |
 | `review.needed` | A new version needs a reviewer, or an automation asked for a review | `service`, `version`, `change_id`, `reason` (`REVIEW_REQUESTED` when asked), `requested_by` (token name or null), `note` |
-| `review.approved` | A reviewer approved, or terms that needed review meet the rule again | `service`, `version`, `origin` (`ADMIN_REVIEW`, `AUTO`, `CARRIED_FORWARD`), `change_id` |
+| `review.approved` | A reviewer approved, or terms that needed review meet the rule again | `service`, `version`, `origin` (the approval's origin, as in the service view: `ADMIN_REVIEW` or `AUTO`), `change_id` |
 | `approval.withdrawn` | A reviewer withdrew an approval, or a rule change did | `service`, `version`, `by` (`reviewer` or `rule`), `rule_version` |
 | `rule.changed` | A new rule version from the dashboard | `version`, `approvals_withdrawn`, `providers_approved`, `held_work_released` |
 | `autopilot.blocked` | A Privacy Autopilot preview decided BLOCK (preview only) | `session`, `destination`, `agent`, `findings`, `by_category`, `enforcement: "preview"` |
