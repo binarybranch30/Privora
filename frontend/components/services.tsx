@@ -7,6 +7,7 @@ import { ago, reason, valueText } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
 import { fetchProblem } from "./add-provider";
 import { Empty, Pill } from "./ui";
+import { TypeText } from "./type-text";
 
 const ORIGIN: Record<string, string> = {
   AUTO: "approved automatically: the terms meet every requirement",
@@ -20,7 +21,7 @@ export function ServicesView({ workspace, selected }: { workspace: string; selec
   const current = selected ?? providers.find(item => item.kind === "PROVIDER")?.id;
   const now = useNow();
   return <div className="view">
-    <header className="page-head"><div><h1>Services</h1>
+    <header className="page-head"><div><h1><TypeText text="Services" speed={70} delay={120} /></h1>
       <p>Each service’s published terms, as Privora last read them, checked against your organization’s rule.</p></div></header>
     {list.error && !list.data && <p className="message error">{list.error.message}</p>}
     <div className="split">

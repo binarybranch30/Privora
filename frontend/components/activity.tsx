@@ -5,6 +5,7 @@ import { api, type Task } from "@/lib/api";
 import { ago, reason } from "@/lib/format";
 import { useNow, usePoll } from "@/lib/hooks";
 import { Avatar, Classification, Empty, openable, Pill, Terminal } from "./ui";
+import { TypeText } from "./type-text";
 
 const FILTERS = [
   { id: "", label: "Everything" },
@@ -18,7 +19,7 @@ export function ActivityView({ workspace, openTask }: { workspace: string; openT
   const { data, error } = usePoll(signal => api<Task[]>(workspace, `tasks?limit=100${filter ? "&status=" + filter : ""}`, { signal }), 2000, workspace + filter);
   const now = useNow();
   return <div className="view">
-    <header className="page-head"><div><h1>Activity</h1>
+    <header className="page-head"><div><h1><TypeText text="Activity" speed={70} delay={120} /></h1>
       <p>Every request that reached the gateway, what Privora decided, and what the service returned.</p></div>
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
       <a className="btn" href={`/api/ws/${workspace}/audit/export?format=csv`} download>Export CSV</a>

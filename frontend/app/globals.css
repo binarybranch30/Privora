@@ -49,6 +49,10 @@
   --vignette: rgb(196 190 172 / 26%);
   --grain-blend: multiply;
   --grain-opacity: .05;
+  --tint-a: rgb(77 105 144 / 13%);     /* glass tints */
+  --tint-b: rgb(95 143 104 / 12%);
+  --glass: rgb(251 250 246 / 62%);
+  --glass-line: rgb(255 255 255 / 65%);
   /* Plain colours for anything animated: Chromium mis-interpolates plain colours against color-mix(). */
   --svc-ok-stroke: #8fa98b;
   --svc-review-stroke: #c9a66d;
@@ -112,6 +116,10 @@
   --vignette: rgb(0 0 0 / 60%);
   --grain-blend: overlay;
   --grain-opacity: .09;
+  --tint-a: rgb(61 220 151 / 10%);
+  --tint-b: rgb(79 209 197 / 7%);
+  --glass: rgb(16 20 18 / 58%);
+  --glass-line: rgb(255 255 255 / 5%);
   --svc-ok-stroke: #55a077;
   --svc-review-stroke: #a3854a;
   --hold-ring: rgb(230 173 79 / 45%);
@@ -927,3 +935,70 @@ a.tl:hover { background: var(--surface-2); }
 @keyframes verdict-shake { 20%, 60% { transform: translateX(-2px) rotate(-6deg); } 40%, 80% { transform: translateX(2px) rotate(6deg); } }
 @keyframes quote-in { from { opacity: 0; transform: translateY(-6px); } }
 @keyframes quote-mark { to { background-size: 100% 100%; } }
+
+/* ------------------------------------------------------ glass rail and top bar */
+.rail {
+  background:
+    radial-gradient(130% 42% at 0% 0%, var(--tint-a), transparent 70%),
+    radial-gradient(120% 38% at 100% 100%, var(--tint-b), transparent 70%),
+    var(--glass);
+  backdrop-filter: blur(20px) saturate(150%); -webkit-backdrop-filter: blur(20px) saturate(150%);
+  box-shadow: inset -1px 0 0 var(--glass-line);
+}
+.rail::after { /* a slow light travelling down the rail's edge */
+  content: ""; position: absolute; top: 0; right: -1px; width: 1px; height: 100%; pointer-events: none; opacity: .7;
+  background: linear-gradient(transparent, var(--brand), var(--allow), transparent) no-repeat 0 -40% / 100% 35%;
+  animation: rail-beam 8s ease-in-out infinite;
+}
+.brand { position: relative; }
+.brand span.word { background: linear-gradient(100deg, var(--ink) 40%, var(--brand) 50%, var(--ink) 60%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: brand-sheen 9s ease-in-out infinite; }
+.switcher select { background-color: var(--glass); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-color: var(--line); }
+.nav a { animation: nav-in .55s var(--ease) both; }
+.nav a:nth-of-type(2) { animation-delay: .04s; } .nav a:nth-of-type(3) { animation-delay: .08s; } .nav a:nth-of-type(4) { animation-delay: .12s; }
+.nav a:nth-of-type(5) { animation-delay: .16s; } .nav a:nth-of-type(6) { animation-delay: .2s; }
+.nav a:not([aria-current]):hover { background: var(--tint-a); }
+.nav-glow { background: linear-gradient(90deg, var(--tint-a), transparent 85%), var(--glass); border-color: var(--glass-line);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: var(--shadow), inset 0 1px 0 var(--glass-line); }
+.rail-foot { padding: 12px 12px 12px; margin: 0 2px 4px; border-radius: 14px; border: 1px solid var(--line);
+  background: linear-gradient(135deg, var(--tint-b), transparent 75%), var(--glass); box-shadow: inset 0 1px 0 var(--glass-line); }
+
+.topbar {
+  background:
+    linear-gradient(90deg, var(--tint-a), transparent 38%, transparent 62%, var(--tint-b)),
+    color-mix(in oklab, var(--ground) 60%, transparent);
+  backdrop-filter: blur(18px) saturate(150%); -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border-bottom: 1px solid var(--line);
+}
+.topbar::after { /* a thin light gliding along the bottom edge */
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none; opacity: .8;
+  background: linear-gradient(90deg, transparent, var(--brand), var(--allow), transparent) no-repeat -40% 0 / 35% 100%;
+  animation: hairline 7s ease-in-out infinite;
+}
+.search-trigger, .icon-btn { background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: inset 0 1px 0 var(--glass-line), var(--shadow-sm); }
+@media (min-width: 1001px) { .search-trigger { min-width: 320px; } }
+.search-trigger .label { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; }
+.eyebrow { background: linear-gradient(90deg, var(--tint-a), transparent), var(--glass); backdrop-filter: blur(8px); }
+
+/* Tinted glass on the figures, each in its own state colour */
+.kpi.allow { background: radial-gradient(120% 90% at 100% 0%, var(--allow-soft), transparent 62%), var(--surface); }
+.kpi.hold { background: radial-gradient(120% 90% at 100% 0%, var(--hold-soft), transparent 62%), var(--surface); }
+.kpi.block { background: radial-gradient(120% 90% at 100% 0%, var(--block-soft), transparent 62%), var(--surface); }
+.kpi.neutral, .kpi.pulse-tile { background: radial-gradient(120% 90% at 100% 0%, var(--tint-a), transparent 62%), var(--surface); }
+
+/* Typewriter */
+.type-text .caret, .typing-hint .caret { display: inline-block; width: max(2px, .06em); height: 1em; margin-left: .06em; vertical-align: -.12em;
+  background: var(--brand); border-radius: 1px; animation: cursor 1s steps(1) infinite; }
+.type-text.done .caret { animation: cursor 1s steps(1) 2, caret-out .35s 2s forwards; }
+.typing-hint { color: var(--ink-3); }
+
+@keyframes rail-beam { 0% { background-position: 0 -40%; } 100% { background-position: 0 140%; } }
+@keyframes hairline { 0% { background-position: -40% 0; } 100% { background-position: 140% 0; } }
+@keyframes brand-sheen { 0%, 70% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+@keyframes nav-in { from { opacity: 0; transform: translateX(-10px); } }
+@keyframes caret-out { to { opacity: 0; width: 0; margin-left: 0; } }
+
+@media (max-width: 760px) {
+  .rail::after { display: none; }
+  .search-trigger { min-width: 0; }
+}

@@ -10,6 +10,7 @@ import { ReviewView } from "@/components/review";
 import { RulesView } from "@/components/rules";
 import { ServicesView } from "@/components/services";
 import { TaskDrawer } from "@/components/task-drawer";
+import { TypeText, TypingHint } from "@/components/type-text";
 import { ChangeBanner, Toaster } from "@/components/toasts";
 import { api, ApiError, LOCAL_SESSION, openLocalSession, WORKSPACES, type Overview } from "@/lib/api";
 import { href, usePoll, useRoute } from "@/lib/hooks";
@@ -25,6 +26,7 @@ const NAV = [
   { id: "rules", label: "Rules", icon: Scale },
 ];
 const ORDER = NAV.map(item => item.id);
+const HINTS = ["Jump to a service, section or action", "Try “FinanceParse”", "Try “review queue”", "Try “dark theme”", "Try “export the audit”"];
 
 function Mark() {
   // The gate: two posts and a request passing between them.
@@ -128,7 +130,7 @@ export default function App() {
   return <div className="shell">
     <Ambient />
     <aside className="rail">
-      <div className="brand"><Mark />Privora</div>
+      <div className="brand"><Mark /><span className="word">Privora</span></div>
       <div className="switcher">
         <label htmlFor="workspace">Workspace</label>
         <select id="workspace" value={workspace} onChange={event => { window.location.hash = href(event.target.value, route.view); }}>
@@ -156,7 +158,7 @@ export default function App() {
 
     <main className="main" id="main">
       <div className="topbar">
-        <div className="crumbs"><span>{label}</span><ChevronRight size={14} aria-hidden="true" /><b>{section.label}</b></div>
+        <div className="crumbs"><span>{label}</span><ChevronRight size={14} aria-hidden="true" /><b><TypeText key={workspace + section.id} text={section.label} speed={55} /></b></div>
         <div className="topbar-actions">
           <button className="icon-btn theme-toggle" aria-label={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}
             title={theme === "dark" ? "Light theme" : "Dark theme"}
@@ -164,7 +166,7 @@ export default function App() {
             <Sun size={17} className="sun" aria-hidden="true" /><Moon size={17} className="moon" aria-hidden="true" />
           </button>
           <button className="search-trigger" onClick={() => setPalette(true)} aria-label="Open the command menu">
-            <Search size={15} aria-hidden="true" /><span className="label">Jump to a service, section or action</span><span className="kbd">⌘K</span>
+            <Search size={15} aria-hidden="true" /><span className="label"><TypingHint hints={HINTS} /></span><span className="kbd">⌘K</span>
           </button>
         </div>
       </div>

@@ -5,6 +5,7 @@ import { api, type RuleChangeResult, type RuleInput, type RuleVersion } from "@/
 import { valueText } from "@/lib/format";
 import { usePoll } from "@/lib/hooks";
 import { Empty } from "./ui";
+import { TypeText } from "./type-text";
 
 const OPTIONS = {
   training: ["PROHIBITED", "OPT_IN", "OPT_OUT", "PERMITTED"],
@@ -20,7 +21,7 @@ export function RulesView({ workspace }: { workspace: string }) {
   const [result, setResult] = useState<RuleChangeResult>();
   const current = data?.find(rule => rule.current);
   return <div className="view">
-    <header className="page-head"><div><h1>Rules</h1>
+    <header className="page-head"><div><h1><TypeText text="Rules" speed={70} delay={120} /></h1>
       <p>What your organization requires before confidential material may go to a service. Rules are versioned, so every past decision stays explainable.</p></div>
       {current && !editing && <button className="btn primary" onClick={() => { setEditing(true); setResult(undefined); }}>Edit rule</button>}
     </header>

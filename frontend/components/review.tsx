@@ -4,6 +4,7 @@ import { api, type Task } from "@/lib/api";
 import { ago, reason } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
 import { Avatar, Classification, Empty } from "./ui";
+import { TypeText } from "./type-text";
 
 export function ReviewView({ workspace, openTask }: { workspace: string; openTask: (id: string) => void }) {
   const { data, error } = usePoll(signal => api<Task[]>(workspace, "tasks?status=WAITING_POLICY&limit=200", { signal }), 2000, workspace);
@@ -14,7 +15,7 @@ export function ReviewView({ workspace, openTask }: { workspace: string; openTas
     groups.set(key, [...(groups.get(key) ?? []), task]);
   }
   return <div className="view">
-    <header className="page-head"><div><h1>Review queue</h1>
+    <header className="page-head"><div><h1><TypeText text="Review queue" speed={70} delay={120} /></h1>
       <p>Work Privora is holding because a service’s current terms don’t meet the rule. Nothing here is lost: it continues as soon as the terms are acceptable again, or once you approve them after checking.</p></div></header>
     {error && !data && <p className="message error">{error.message}</p>}
     {data && data.length === 0 && <div className="panel"><Empty title="Nothing is waiting">When a provider’s terms change in a way your rule doesn’t allow, the affected requests wait here.</Empty></div>}
