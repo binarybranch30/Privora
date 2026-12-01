@@ -76,6 +76,7 @@ export type Task = {
   provider: { id: string; name: string };
   policy_version: number | null; rule_version: number | null; policy_change_id: number | null; attempts: number;
   created_at: string; updated_at: string; expires_at: string | null; delivered_at: string | null; receipt: Receipt | null;
+  delivery?: { provider: string; handled_by: string; left_this_machine: boolean } | null;
 };
 
 export type TraceStep = { check: string; label: string; result: "PASS" | "FAIL" | "AMBIGUOUS" | "MISSING" | "OVERRIDDEN" | "INFO";
@@ -93,6 +94,7 @@ export type ServiceDetail = Provider & {
   versions: { number: number; observed_at: string; digest: string; claims_digest: string | null; authorized_by: string | null; source: string }[];
   content: string | null; claims: { dimension: string; value: string | null; status: string; quote: string; text: string }[];
   changes: ChangeBrief[]; workflows: { id: string; name: string; actor: string; provider: string; operation: string; resources: string[] }[];
+  reviews?: { version: number; action: "APPROVED" | "REVOKED"; text: string; at: string }[];
 };
 
 export type ChangeDetail = ChangeBrief & {
@@ -104,4 +106,14 @@ export type ChangeDetail = ChangeBrief & {
 };
 
 export type RuleVersion = { rule_id: string; version: number; summary: string; current: boolean; created_at: string;
+  reason?: string | null; created_by?: string;
   requirements: { CONFIDENTIAL: { training: string[]; retention_max_days: number; sharing: string[]; human_review: string[] }; PUBLIC: { allow: boolean } } };
+
+export type WorkspaceInfo = { id: string; name: string; environment: "production" | "sandbox"; auto_authorize: boolean;
+  check_seconds: number; stale_seconds: number; task_ttl_minutes: number;
+  rule: { id: string; version: number | null; summary: string; requirements: RuleVersion["requirements"] | Record<string, never> } };
+
+export type RuleInput = { training: string[]; retention_max_days: number; sharing: string[]; human_review: string[];
+  public_allowed: boolean; summary?: string; reason: string };
+
+export type RuleChangeResult = { version: number; approvals_withdrawn: number; providers_approved: number; held_work_released: number };
