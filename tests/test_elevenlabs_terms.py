@@ -9,8 +9,8 @@ including speech and audio, is used to train models is exactly what Privora must
 policy the reader's worst case per topic matches the careful reading: training PERMITTED, sharing PARTNERS,
 retention INDEFINITE, human review not stated. That page is the suggested one in Production.
 
-KNOWN_MISREADINGS are sentences the current reader gets wrong. They are strict expected failures: they document
-the gap for the Engine lane (privora/claims.py) and will flag when it is fixed.
+The sentences in FIXED_MISREADINGS and VOICE_VOCABULARY were misread before the Engine lane's reader fixes; they are
+now ordinary tests so a regression shows up as a failure.
 """
 import pytest
 
@@ -41,7 +41,7 @@ READINGS = [
      "resulting from uses of) your Content prior to that date.", "training", "AMBIGUOUS"),
 ]
 
-KNOWN_MISREADINGS = [
+FIXED_MISREADINGS = [
     # Collection and logins are data coming in, not ElevenLabs sharing anything (reader: PARTNERS).
     ("We collect information about how you use our Services (and/or third party services that you access through our Services).",
      "sharing", None),
@@ -55,9 +55,9 @@ KNOWN_MISREADINGS = [
      "the 'Terms and Privacy' section of your ElevenLabs account.", "training", "OPT_OUT"),
 ]
 
-# Voice vocabulary the reader doesn't yet treat as customer data: "recordings", "transcripts", "listen".
+# Voice vocabulary ("recordings", "transcripts", "listen") read as customer data.
 # Synthetic sentences of the kind a tester might publish for VoiceForge.
-VOICE_VOCABULARY_GAPS = [
+VOICE_VOCABULARY = [
     ("We retain meeting recordings for 365 days.", "retention", "365"),
     ("Our staff may listen to recordings to improve the quality of our services.", "human_review", "PERMITTED"),
     ("Transcripts are retained for ten (10) days.", "retention", "10"),
@@ -69,9 +69,8 @@ def test_elevenlabs_sentences_read_as_a_careful_person_reads_them(text, dimensio
     assert value(text, dimension) == expected
 
 
-@pytest.mark.xfail(strict=True, reason="Known misreading; for the Engine lane (privora/claims.py)")
-@pytest.mark.parametrize(("text", "dimension", "expected"), KNOWN_MISREADINGS + VOICE_VOCABULARY_GAPS)
-def test_known_misreadings_are_tracked(text, dimension, expected):
+@pytest.mark.parametrize(("text", "dimension", "expected"), FIXED_MISREADINGS + VOICE_VOCABULARY)
+def test_former_misreadings_now_read_correctly(text, dimension, expected):
     assert value(text, dimension) == expected
 
 
@@ -80,10 +79,7 @@ def test_moderation_access_is_not_read_as_no_access():
     text = ("13.1.3. Moderation Team: ElevenLabs’ safety team may, in the course of their responsibilities, access Customer "
             "Personal Data from outside of the Data Residency location for purposes of reviewing and managing Customer Content, "
             "including to ensure compliance with the Prohibited Use Policy.")
-    reading = value(text, "human_review")
-    if reading == "NONE":
-        pytest.xfail("Known misreading (reader: NONE); for the Engine lane")
-    assert reading in {"ABUSE_ONLY", "PERMITTED", "AMBIGUOUS"}
+    assert value(text, "human_review") == "ABUSE_ONLY"
 
 
 def test_voice_training_edits_are_caught_through_the_word_data():
