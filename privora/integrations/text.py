@@ -107,7 +107,7 @@ def brief_sentence(overview):
         latest_text = f"Latest change: {clean(latest.get('service'), 30)}"
         if topics:
             topic, _, after = topics[0]
-            latest_text += f", {topic.lower()} now {after}"
+            latest_text += f", {topic[:1].lower() + topic[1:] if not topic[:2].isupper() else topic} now {after}"
         parts.append(latest_text + ".")
     sentence = " ".join(parts)
     words = sentence.split()

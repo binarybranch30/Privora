@@ -1,0 +1,10 @@
+{
+  "_comment": "NOT VERIFIED. Claude Desktop's config file starts local (stdio) servers; mcp-remote bridges to Privora's HTTP endpoint. Put this in claude_desktop_config.json and replace the token. mcp-remote is downloaded by npx on first use.",
+  "mcpServers": {
+    "privora": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://127.0.0.1:8001/mcp/", "--header", "Authorization:Bearer ${PRIVORA_TOKEN}"],
+      "env": {"PRIVORA_TOKEN": "<actor token>"}
+    }
+  }
+}
