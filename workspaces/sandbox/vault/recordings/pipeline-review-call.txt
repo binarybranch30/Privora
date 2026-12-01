@@ -1,0 +1,13 @@
+Recording: Weekly pipeline review
+Format: synthetic stand-in for an audio file (opus, 48 kHz, mono); transcript and metadata only
+Duration: 00:04:00
+Captured: 27 November 2026, meeting room recorder
+Speakers: Rahul, Kabir
+
+[00:00:00] Rahul: Let's go through the pipeline. Orbital is at proposal stage, 120 seats.
+[00:00:40] Kabir: Marketing can run a case-study webinar with Orbital in March if they sign.
+[00:01:25] Rahul: Quarry Analytics went quiet after the pricing call. Their budget is frozen until April.
+[00:02:10] Kabir: Should we offer Quarry the beta discount again?
+[00:02:30] Rahul: No. We decided to keep the list price and follow up in March.
+[00:03:05] Kabir: I'll draft the webinar invite by next Tuesday.
+[00:03:40] Rahul: Thanks. Same time next week.
