@@ -455,6 +455,9 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             sources = {source.id for source in registry.sources}
             providers = [provider_summary(db, db.get(Service, key), item) for key, item in catalogue(db).items()
                          if key not in sources and db.get(Service, key)]
+            # Document sources with watched terms: confidential reads from them need their terms approved too.
+            watched_sources = [provider_summary(db, db.get(Service, item.id), item) for item in registry.sources
+                               if db.get(Service, item.id) and db.get(LiveSource, item.id)]
             actors = []
             for actor in registry.actors:
                 counts = dict(db.execute(select(Task.status, func.count()).where(Task.actor_id == actor.id).group_by(Task.status)).all())
@@ -468,7 +471,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             return jsonable_encoder({
                 "workspace": registry.workspace.model_dump(),
                 "counts": status_counts(db), "counts_24h": status_counts(db, day),
-                "providers": providers, "actors": actors,
+                "providers": providers, "sources": watched_sources, "actors": actors,
                 "workload": {"active": session is not None, "session_id": session.id if session else None,
                              "started_at": session.started_at if session else None, "rate_per_min": session.rate_per_min if session else None},
                 "latest_change": change_brief(db, latest) if latest else None,
@@ -490,15 +493,25 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                                                                Task.status == "WAITING_POLICY"))}
 
     @app.get("/api/tasks", dependencies=[Depends(admin)])
-    async def tasks(status: str | None = None, provider: str | None = None, actor: str | None = None, limit: int = 50):
+    async def tasks(response: Response, status: str | None = None, provider: str | None = None, actor: str | None = None,
+                    classification: str | None = None, change: int | None = None, limit: int = 50, offset: int = 0):
+        """Tasks, most recently updated first. The total matching count is in X-Total-Count for paging."""
         with db_factory() as db:
-            query = select(Task).order_by(Task.updated_at.desc()).limit(max(1, min(limit, 200)))
+            filters = []
             if status:
-                query = query.where(Task.status.in_(status.split(",")))
+                filters.append(Task.status.in_(status.split(",")))
             if provider:
-                query = query.where(Task.provider_id == provider)
+                filters.append(Task.provider_id == provider)
             if actor:
-                query = query.where(Task.actor_id == actor)
+                filters.append(Task.actor_id == actor)
+            if classification:
+                filters.append(Task.classification == classification)
+            if change is not None:
+                filters.append(Task.policy_change_id == change)
+            total = db.scalar(select(func.count()).select_from(Task).where(*filters))
+            response.headers["X-Total-Count"] = str(total)
+            query = (select(Task).where(*filters).order_by(Task.updated_at.desc(), Task.id)
+                     .offset(max(0, offset)).limit(max(1, min(limit, 200))))
             return jsonable_encoder([task_view(db, row, registry) for row in db.scalars(query)])
 
     @app.get("/api/tasks/{task_id}", dependencies=[Depends(admin)])
@@ -527,6 +540,33 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                       "classification": t.classification, "resource_id": t.resource_id,
                       "policy_change_id": e.policy_change_id} for e, t in rows]
             return jsonable_encoder({"events": items, "cursor": items[-1]["id"] if items else after})
+
+    @app.get("/api/activity", dependencies=[Depends(admin)])
+    async def activity(minutes: int = 30, provider: str | None = None):
+        """Decisions per minute for a recent window (delivered, held, blocked), plus the policy changes
+        observed in it, so a chart can show work being held from the moment terms changed."""
+        minutes = max(5, min(minutes, 180))
+        end = now().replace(second=0, microsecond=0) + timedelta(minutes=1)
+        start = end - timedelta(minutes=minutes)
+        kinds = {"DELIVERED": "delivered", "WAITING_POLICY": "held", "BLOCKED": "blocked"}
+        buckets = [{"at": start + timedelta(minutes=i), "delivered": 0, "held": 0, "blocked": 0} for i in range(minutes)]
+        with db_factory() as db:
+            query = (select(TaskEvent.at, TaskEvent.status).join(Task, Task.id == TaskEvent.task_id)
+                     .where(TaskEvent.at >= start, TaskEvent.status.in_(list(kinds))))
+            if provider:
+                query = query.where(Task.provider_id == provider)
+            for at, status in db.execute(query):
+                index = int((aware(at) - start).total_seconds() // 60)
+                if 0 <= index < minutes:
+                    buckets[index][kinds[status]] += 1
+            changes = select(Change).join(Service, Service.id == Change.service_id).where(
+                Change.observed_at >= start, Change.previous_id.is_not(None), Service.enabled.is_(True))
+            if provider:
+                changes = changes.where(Change.service_id == provider)
+            marks = [change_brief(db, row) for row in db.scalars(changes.order_by(Change.observed_at))]
+        return jsonable_encoder({"start": start, "minutes": minutes, "buckets": buckets,
+                                 "changes": [{"id": c["id"], "at": c["observed_at"], "service": c["service"], "version": c["version"],
+                                              "enforcement": c["enforcement"], "relevance": c["relevance"]} for c in marks]})
 
     @app.get("/api/services", dependencies=[Depends(admin)])
     async def services():
@@ -606,11 +646,27 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                 select(Task).where(Task.policy_change_id == change_id, Task.status == "WAITING_POLICY").order_by(Task.created_at).limit(50))]
             sample = db.scalar(select(TaskEvent).where(TaskEvent.policy_change_id == change_id, TaskEvent.trace.is_not(None))
                                .order_by(TaskEvent.id.desc()).limit(1))
+            # Agents resubmit the same documents, so held work reads best grouped by document.
+            groups = []
+            for workflow_id, resource_id, actor_id, classification, count, first, last in db.execute(
+                    select(Task.workflow_id, Task.resource_id, Task.actor_id, Task.classification, func.count(),
+                           func.min(Task.created_at), func.max(Task.created_at))
+                    .where(Task.policy_change_id == change_id, Task.status == "WAITING_POLICY")
+                    .group_by(Task.workflow_id, Task.resource_id, Task.actor_id, Task.classification)
+                    .order_by(func.count().desc(), Task.resource_id)).all():
+                resource, actor = db.get(LiveResource, resource_id), db.get(Actor, actor_id)
+                workflow = db.get(Workflow, workflow_id)
+                groups.append({"workflow": {"id": workflow_id, "name": workflow.name if workflow else workflow_id},
+                               "resource": {"id": resource_id, "title": resource.title if resource else resource_id,
+                                            "classification": classification},
+                               "actor": {"id": actor_id, "name": actor.display_name if actor else actor_id},
+                               "count": count, "first_held": first, "last_held": last})
             return jsonable_encoder(change_brief(db, change) | {
                 "passages": change.passages, "rule": change.rule,
                 "content": version.content if version else "", "previous_content": previous.content if previous else "",
                 "workflows": affected, "after_observation": dict(after), "delivered_elsewhere": elsewhere,
-                "review_candidates": candidates, "held_tasks": held, "trace": sample.trace if sample else None,
+                "review_candidates": candidates, "held_tasks": held, "held_groups": groups,
+                "trace": sample.trace if sample else None,
             })
 
     @app.get("/api/rules", dependencies=[Depends(admin)])
@@ -823,6 +879,21 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
             except TaskError as error:
                 raise HTTPException(409, str(error)) from None
         return {"status": "CANCELLED"}
+
+    @app.post("/api/changes/{change_id}/cancel-held", dependencies=[Depends(mutation)])
+    async def cancel_held(change_id: int):
+        """Cancel every request this policy change is holding. Each is cancelled like a single cancel, with its own event."""
+        async with lock:
+            with db_factory() as db:
+                if db.get(Change, change_id) is None:
+                    raise HTTPException(404, "Policy change not found")
+                ids = list(db.scalars(select(Task.id).where(Task.policy_change_id == change_id, Task.status == "WAITING_POLICY")))
+            cancelled = 0
+            for task_id in ids:
+                with suppress(TaskError):  # it may have resumed or expired since the list was read
+                    queue.cancel(task_id)
+                    cancelled += 1
+        return {"cancelled": cancelled}
 
     @app.post("/api/workload/session", dependencies=[Depends(mutation)])
     async def start_workload(body: WorkloadInput | None = None):

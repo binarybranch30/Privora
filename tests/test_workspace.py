@@ -825,3 +825,65 @@ async def test_admin_edits_the_rule_as_new_versions(harness):
         from privora.db import Rule
         with db_factory() as db:
             assert db.get(Rule, "test-rule").current_version == 3
+
+
+async def test_change_groups_held_work_and_can_cancel_it(harness):
+    build, policies, db_factory = harness
+    app = build()
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app), admin_client(app) as http:
+        await refresh("coder")
+        await refresh("helpdesk")
+        policies["coder"] = TRAINING
+        change_id = (await refresh("coder"))["change_id"]
+        for key in ("h1", "h2", "h3"):
+            queue.submit("ana", "ana-review", "secret-code", key)
+        queue.submit("ana", "ana-public", "public-note", "pub")
+        queue.submit("ben", "ben-triage", "ticket", "other")
+        await drain(queue)
+
+        detail = (await http.get(f"/api/changes/{change_id}")).json()
+        assert [(g["resource"]["id"], g["count"]) for g in detail["held_groups"]] == [("secret-code", 3)]
+        assert detail["held_groups"][0]["actor"]["id"] == "ana"
+
+        # The task list filters by change and classification and reports the total for paging.
+        listed = await http.get(f"/api/tasks?change={change_id}&limit=2")
+        assert listed.headers["X-Total-Count"] == "3" and len(listed.json()) == 2
+        assert len((await http.get(f"/api/tasks?change={change_id}&limit=2&offset=2")).json()) == 1
+        public = await http.get("/api/tasks?classification=PUBLIC")
+        assert public.headers["X-Total-Count"] == "1" and public.json()[0]["client_task_id"] == "pub"
+
+        assert (await http.post("/api/changes/999999/cancel-held")).status_code == 404
+        assert (await http.post(f"/api/changes/{change_id}/cancel-held", headers={"X-Privora-Live": ""})).status_code == 403
+        cancelled = await http.post(f"/api/changes/{change_id}/cancel-held")
+        assert cancelled.status_code == 200 and cancelled.json() == {"cancelled": 3}
+        state = statuses(db_factory)
+        assert {state[k] for k in ("h1", "h2", "h3")} == {("CANCELLED", "CANCELLED_BY_REVIEWER")}
+        assert state["pub"][0] == "DELIVERED" and state["other"][0] == "DELIVERED"
+        assert (await http.get(f"/api/changes/{change_id}")).json()["held_groups"] == []
+
+
+async def test_activity_counts_decisions_per_minute_and_marks_changes(harness):
+    build, policies, db_factory = harness
+    app = build()
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app), admin_client(app) as http:
+        await refresh("coder")
+        await refresh("helpdesk")
+        queue.submit("ana", "ana-review", "secret-code", "ok")
+        await drain(queue)
+        policies["coder"] = TRAINING
+        change_id = (await refresh("coder"))["change_id"]
+        queue.submit("ana", "ana-review", "secret-code", "held")
+        queue.submit("ben", "ben-triage", "ticket", "other")
+        await drain(queue)
+
+        body = (await http.get("/api/activity?minutes=10")).json()
+        assert body["minutes"] == 10 and len(body["buckets"]) == 10
+        totals = {kind: sum(b[kind] for b in body["buckets"]) for kind in ("delivered", "held", "blocked")}
+        assert totals == {"delivered": 2, "held": 1, "blocked": 0}
+        assert [(c["id"], c["service"], c["enforcement"]) for c in body["changes"]] == [(change_id, "Coder", "REVIEW_REQUIRED")]
+
+        only = (await http.get("/api/activity?minutes=10&provider=helpdesk")).json()
+        assert sum(b["delivered"] for b in only["buckets"]) == 1 and only["changes"] == []
+        assert (await http.get("/api/activity")).status_code == 200

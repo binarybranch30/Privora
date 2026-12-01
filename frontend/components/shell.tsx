@@ -1,214 +1,118 @@
 "use client";
 
-import { AnimatePresence, motion } from "framer-motion";
-import { Activity, Bell, Bot, ChevronsUpDown, FileSearch, Inbox, LayoutGrid, Menu, Plug, Search, Settings } from "lucide-react";
+import { FileDiff, Home, ListChecks, Menu, Scale, Server, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { api, WORKSPACES } from "@/lib/api";
-import { ago, reason } from "@/lib/format";
-import { useNow } from "@/lib/hooks";
-import { path, STATE_LABEL, useWorkspace } from "@/lib/workspace";
+import { useAction } from "@/lib/hooks";
+import { useWorkspace } from "@/lib/workspace";
+import { Toasts } from "./toasts";
+import { ErrorText } from "./ui";
 
-export const SECTIONS = [
-  { id: "", label: "Overview", icon: LayoutGrid },
-  { id: "integrations", label: "Integrations", icon: Plug },
-  { id: "policies", label: "Policy Intelligence", icon: FileSearch },
-  { id: "agents", label: "Agent Governance", icon: Bot },
-  { id: "reviews", label: "Reviews", icon: Inbox },
-  { id: "activity", label: "Activity & Audit", icon: Activity },
-  { id: "settings", label: "Settings", icon: Settings },
-] as const;
-
-function Mark() {
-  return <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-    <defs><linearGradient id="pm" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stopColor="#a993ff" /><stop offset="1" stopColor="#71d6f0" /></linearGradient></defs>
-    <ellipse cx="13" cy="13" rx="11" ry="4.6" fill="none" stroke="url(#pm)" strokeWidth="1.3" transform="rotate(-24 13 13)" />
-    <ellipse cx="13" cy="13" rx="11" ry="4.6" fill="none" stroke="url(#pm)" strokeWidth="1.3" strokeOpacity=".55" transform="rotate(36 13 13)" />
-    <circle cx="13" cy="13" r="3" fill="#e9e3ff" />
-  </svg>;
-}
-
-function sectionOf(pathname: string, workspace: string) {
-  const rest = pathname.replace(`/${workspace}`, "").replace(/^\//, "");
-  return rest.split("/")[0] ?? "";
-}
+const NAV = [
+  { path: "", label: "Home", icon: Home },
+  { path: "/changes", label: "Policy changes", icon: FileDiff },
+  { path: "/services", label: "Services", icon: Server },
+  { path: "/requests", label: "Requests", icon: ListChecks },
+  { path: "/rules", label: "Rules & setup", icon: Scale },
+];
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { workspace, label, overview, error, auth, state } = useWorkspace();
+  const { workspace, base, label, overview, error, auth } = useWorkspace();
   const pathname = usePathname();
-  const current = sectionOf(pathname, workspace);
-  const [menu, setMenu] = useState(false);
-  const [wsOpen, setWsOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const connected = Boolean(overview) && !error;
-  const waiting = overview?.waiting ?? 0;
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const section = pathname.slice(base.length).match(/^\/[^/]*/)?.[0] ?? "";
+  const needsReview = overview ? [...overview.providers, ...(overview.sources ?? [])].filter(p => p.status !== "APPROVED").length : 0;
+  const held = overview?.waiting ?? 0;
+  const sandbox = overview?.workspace.environment === "sandbox" || workspace === "sandbox";
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPaletteOpen(open => !open); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  return <div className="app">
-    <div className="atmos" aria-hidden="true" />
-    <aside className="rail" data-open={menu} aria-label="Main navigation">
-      <div className="brand"><Mark /><span>Privora<small>MCP privacy firewall</small></span></div>
-      <div className="ws-switch">
-        <button type="button" onClick={() => setWsOpen(open => !open)} aria-expanded={wsOpen} aria-haspopup="menu">
-          <span className={`ws-glyph ${overview?.workspace.environment === "sandbox" ? "sandbox" : ""}`}>{label[0]}</span>
-          <span style={{ minWidth: 0, flex: 1 }}><span className="ellipsis" style={{ display: "block", fontWeight: 600, fontSize: 13 }}>{label}</span>
-            <span className="faint mono" style={{ fontSize: 10.5 }}>{overview?.workspace.environment === "sandbox" ? "fictional organisation" : "workspace"}</span></span>
-          <ChevronsUpDown size={14} className="faint" />
-        </button>
-        <AnimatePresence>
-          {wsOpen && <motion.div className="ws-menu glass" role="menu" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}>
-            {WORKSPACES.map(item => <Link key={item.id} href={path(item.id, current)} role="menuitem" aria-current={item.id === workspace} onClick={() => setWsOpen(false)}>
-              <span className={`ws-glyph ${item.id === "sandbox" ? "sandbox" : ""}`}>{item.label[0]}</span>{item.label}
-            </Link>)}
-          </motion.div>}
-        </AnimatePresence>
-      </div>
-      <nav className="nav" aria-label="Sections">
-        <span className="nav-label">Workspace</span>
-        {SECTIONS.map(item => {
-          const Icon = item.icon, active = current === item.id;
-          return <Link key={item.id} href={path(workspace, item.id)} aria-current={active ? "page" : undefined} onClick={() => setMenu(false)}>
-            {active && <motion.span layoutId="nav-active" className="nav-active" transition={{ type: "spring", stiffness: 480, damping: 38 }} />}
-            <Icon size={16} aria-hidden="true" />{item.label}
-            {item.id === "reviews" && waiting > 0 && <span className="count num" aria-label={`${waiting} held`}>{waiting}</span>}
-          </Link>;
-        })}
-      </nav>
-      <div className="rail-foot">
-        <span className="conn"><span className={`dot ${connected ? "allow live" : "block"}`} />{connected ? "Gateway connected" : "Not connected"}</span>
-        <div className="profile"><span className="avatar">AD</span><span><span style={{ display: "block", fontWeight: 600 }}>Administrator</span><span className="faint mono" style={{ fontSize: 10.5 }}>{label} admin</span></span></div>
-      </div>
-    </aside>
-
-    <div className="main">
-      <header className="topbar">
-        <button type="button" className="icon-btn show-sm" onClick={() => setMenu(open => !open)} aria-label="Open navigation"><Menu size={16} /></button>
-        <button type="button" className="search" onClick={() => setPaletteOpen(true)}><Search size={15} /><span className="ellipsis">Search<span className="hide-sm"> services, agents, documents…</span></span><span className="kbd hide-sm">Ctrl K</span></button>
-        <span style={{ marginLeft: "auto" }} />
-        <span className={`status-word ${state}`} role="status"><span className={`dot ${state === "protected" ? "allow" : state === "monitoring" ? "info" : state === "attention" ? "hold" : "block"}`} />{STATE_LABEL[state]}</span>
-        <Notifications />
-      </header>
-      <main className="workspace" id="main">
-        {auth === "needed" ? <SignIn /> : !overview ? <Connecting error={error} label={label} /> : children}
-      </main>
+  const nav = <nav className="flex h-full flex-col gap-4 p-3" aria-label="Main">
+    <div className="flex items-center justify-between px-2 pt-1">
+      <Link href={base} className="flex items-center gap-2 text-[16px] font-semibold tracking-tight"><Logo /><span className="brand-text">Privora</span></Link>
+      <button type="button" className="btn btn-sm md:hidden" onClick={() => setOpen(false)} aria-label="Close menu"><X size={14} /></button>
     </div>
-    <AnimatePresence>{paletteOpen && <Palette close={() => setPaletteOpen(false)} />}</AnimatePresence>
+    <div>
+      <label htmlFor="workspace" className="label px-2">Workspace</label>
+      <select id="workspace" className="select" value={workspace} onChange={event => { setOpen(false); router.push(`/${event.target.value}${section}`); }}>
+        {WORKSPACES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+      </select>
+      <p className="mt-1.5 px-2 text-xs text-faint">{sandbox ? "Fictional company and services; real enforcement." : "Real providers' published terms."}</p>
+    </div>
+    <ul className="flex flex-col gap-0.5">
+      {NAV.map(item => {
+        const active = section === item.path;
+        const Icon = item.icon;
+        const count = item.path === "/changes" ? needsReview : item.path === "/requests" ? held : 0;
+        return <li key={item.path}>
+          <Link href={base + item.path} onClick={() => setOpen(false)} aria-current={active ? "page" : undefined}
+            className={`relative flex items-center gap-2.5 rounded-md px-2 py-1.5 transition-colors ${active ? "bg-hover font-medium text-fg before:absolute before:top-1.5 before:bottom-1.5 before:-left-3 before:w-[3px] before:rounded-full before:bg-accent" : "text-muted hover:bg-hover hover:text-fg"}`}>
+            <Icon size={16} aria-hidden />
+            <span className="flex-1">{item.label}</span>
+            {count > 0 && <span className="rounded-full bg-warn-soft px-1.5 text-xs font-medium text-warn tabular-nums"
+              title={item.path === "/changes" ? `${count} service(s) need review` : `${count} request(s) held`}>{count}</span>}
+          </Link>
+        </li>;
+      })}
+    </ul>
+    <div className="mt-auto px-2 pb-1 text-xs text-muted">
+      {overview && !error
+        ? <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-ok" aria-hidden />Connected · terms checked every {overview.workspace.check_seconds}s</span>
+        : <span className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-bad" aria-hidden />{auth === "needed" ? "Signed out" : "Not connected"}</span>}
+    </div>
+  </nav>;
+
+  return <div className="min-h-screen md:grid md:grid-cols-[232px_1fr]">
+    <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-panel px-4 py-2 md:hidden">
+      <button type="button" className="btn btn-sm" onClick={() => setOpen(true)} aria-label="Open menu"><Menu size={15} /></button>
+      <Logo /><span className="brand-text font-semibold">Privora</span><span className="truncate text-muted">{label}</span>
+    </header>
+    <aside className={`fixed inset-y-0 left-0 z-30 w-[260px] border-r border-line bg-panel md:sticky md:top-0 md:z-auto md:block md:h-screen md:w-auto ${open ? "block" : "hidden"}`}>{nav}</aside>
+    {open && <div className="fixed inset-0 z-20 bg-black/30 md:hidden" onClick={() => setOpen(false)} aria-hidden />}
+    <main className="min-w-0 px-4 py-6 md:px-8">
+      <div className="mx-auto max-w-[1200px]">
+        {auth === "needed" ? <SignIn /> : !overview ? <Connecting error={error} label={label} /> : <div key={pathname} className="page-enter">{children}</div>}
+      </div>
+    </main>
+    <Toasts />
   </div>;
 }
 
 function Connecting({ error, label }: { error?: Error; label: string }) {
-  return <div style={{ paddingTop: "8vh", maxWidth: 560 }}>
-    {error ? <div className="notice error" role="alert"><span><strong>{label} isn’t reachable.</strong> {error.message} Start this workspace with start.cmd or start.sh and this page reconnects on its own.</span></div>
-      : <div className="stack"><div className="skeleton" style={{ height: 28, width: 240 }} /><div className="skeleton" style={{ height: 380 }} /></div>}
+  if (!error) return <div className="py-16 text-center text-muted">Connecting to {label}…</div>;
+  return <div className="card mx-auto mt-16 max-w-lg p-5">
+    <h1 className="text-base">{label} isn&apos;t reachable</h1>
+    <p className="mt-1 text-muted">{error.message} Start the workspace with <span className="kbd">./start.sh</span> (or <span className="kbd">start.cmd</span>); this page reconnects on its own.</p>
   </div>;
 }
 
 function SignIn() {
   const { workspace, label, refresh } = useWorkspace();
   const [secret, setSecret] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const action = useAction();
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    setBusy(true); setError("");
-    try { await api(workspace, "session", { body: { secret } }); setSecret(""); refresh(); }
-    catch (failure) { setError((failure as Error).message); } finally { setBusy(false); }
+    const done = await action.run(() => api(workspace, "session", { body: { secret } }));
+    if (done) { setSecret(""); refresh(); }
   }
-  return <form onSubmit={event => void submit(event)} className="metal pad-l stack" style={{ maxWidth: 440, marginTop: "10vh", gap: 16 }}>
-    <h1>Sign in to {label}</h1>
-    <p className="muted">Each workspace has its own administrator credential, so signing in here gives no access to any other workspace.</p>
-    <input className="input" type="password" autoComplete="current-password" placeholder="Administrator secret" value={secret} onChange={event => setSecret(event.target.value)} required />
-    {error && <div className="notice error" role="alert">{error}</div>}
-    <button className="btn primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+  return <form onSubmit={event => void submit(event)} className="card mx-auto mt-16 max-w-sm p-5">
+    <h1 className="text-base">Sign in to {label}</h1>
+    <p className="mt-1 mb-4 text-[13px] text-muted">Each workspace has its own administrator secret (<span className="kbd">LIVE_ADMIN_SECRET</span> in <span className="kbd">.env.{workspace}</span>). Signing in here gives no access to other workspaces.</p>
+    <label htmlFor="secret" className="label">Administrator secret</label>
+    <input id="secret" className="input" type="password" autoComplete="current-password" value={secret} onChange={event => setSecret(event.target.value)} required />
+    <ErrorText message={action.error} />
+    <button className="btn btn-primary mt-4 w-full justify-center" disabled={action.busy}>{action.busy ? "Signing in…" : "Sign in"}</button>
   </form>;
 }
 
-type Note = { id: string; tone: "hold" | "block" | "info"; title: string; detail: string; href: string; at?: string | null };
-
-function Notifications() {
-  const { workspace, overview, events } = useWorkspace();
-  const [open, setOpen] = useState(false);
-  const now = useNow(15000);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => { if (box.current && !box.current.contains(event.target as Node)) setOpen(false); };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [open]);
-  const notes = useMemo<Note[]>(() => {
-    if (!overview) return [];
-    const list: Note[] = [];
-    if (overview.waiting > 0) list.push({ id: "held", tone: "hold", title: `${overview.waiting} request${overview.waiting === 1 ? "" : "s"} held`, detail: "Waiting for terms that meet the rule, or a reviewer.", href: path(workspace, "reviews") });
-    for (const provider of overview.providers) {
-      if (provider.fetch_status !== "OK" && provider.fetch_status !== "PENDING") list.push({ id: `read-${provider.id}`, tone: "block", title: `Can’t read ${provider.name}’s terms`, detail: provider.fetch_status.replaceAll("_", " ").toLowerCase(), href: path(workspace, "integrations", provider.id), at: provider.last_attempt });
-    }
-    if (overview.latest_change) list.push({ id: `change-${overview.latest_change.id}`, tone: "info", title: `${overview.latest_change.service} published new terms`, detail: reason(overview.latest_change.reason), href: path(workspace, "policies", overview.latest_change.service_id), at: overview.latest_change.observed_at });
-    const blocked = events.filter(event => event.status === "BLOCKED").slice(-3);
-    for (const event of blocked) list.push({ id: `blk-${event.id}`, tone: "block", title: "A request was blocked", detail: reason(event.reason), href: path(workspace, "activity", event.task_id), at: event.at });
-    return list;
-  }, [overview, events, workspace]);
-  return <div className="pop-anchor" ref={box}>
-    <button type="button" className="icon-btn" aria-label={`Notifications (${notes.length})`} aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <Bell size={16} />
-      <AnimatePresence>{notes.length > 0 && <motion.span key={notes.length} className="badge num" initial={{ scale: 0.4 }} animate={{ scale: 1 }} exit={{ scale: 0 }}>{notes.length}</motion.span>}</AnimatePresence>
-    </button>
-    <AnimatePresence>
-      {open && <motion.div className="popover glass" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
-        <div className="between" style={{ padding: "6px 8px 10px" }}><h3>Notifications</h3><span className="faint mono">{notes.length}</span></div>
-        {notes.length === 0 ? <p className="faint" style={{ padding: "6px 8px 12px" }}>Nothing needs attention.</p>
-          : notes.map(note => <Link key={note.id} href={note.href} className="note" onClick={() => setOpen(false)}>
-            <span className={`dot ${note.tone}`} style={{ marginTop: 6 }} />
-            <span style={{ minWidth: 0 }}><span style={{ display: "block", fontWeight: 600, fontSize: 13 }}>{note.title}</span>
-              <span className="faint" style={{ fontSize: 12 }}>{note.detail}{note.at ? ` · ${ago(note.at, now)}` : ""}</span></span>
-          </Link>)}
-      </motion.div>}
-    </AnimatePresence>
-  </div>;
-}
-
-function Palette({ close }: { close: () => void }) {
-  const { workspace, overview, events } = useWorkspace();
-  const router = useRouter();
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const items = useMemo(() => {
-    const all: { label: string; hint: string; href: string }[] = [
-      ...SECTIONS.map(item => ({ label: item.label, hint: "Section", href: path(workspace, item.id) })),
-      ...(overview?.providers ?? []).map(p => ({ label: p.name, hint: "Service", href: path(workspace, "integrations", p.id) })),
-      ...(overview?.actors ?? []).map(a => ({ label: a.name, hint: `Agent · ${a.department}`, href: path(workspace, "agents", a.id) })),
-      ...[...new Map(events.map(e => [e.resource_id, e])).values()].slice(-20).map(e => ({ label: e.resource_id, hint: "Document", href: path(workspace, "activity", e.task_id) })),
-    ];
-    const q = query.trim().toLowerCase();
-    return (q ? all.filter(item => item.label.toLowerCase().includes(q) || item.hint.toLowerCase().includes(q)) : all).slice(0, 12);
-  }, [query, overview, events, workspace]);
-  const go = (href: string) => { router.push(href); close(); };
-  return <>
-    <motion.div className="scrim" onClick={close} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />
-    <motion.div className="palette glass" role="dialog" aria-modal="true" aria-label="Search" style={{ x: "-50%" }}
-      initial={{ opacity: 0, y: -10, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -10, scale: 0.98 }}>
-      <input autoFocus placeholder="Search services, agents, documents, sections…" value={query}
-        onChange={event => { setQuery(event.target.value); setActive(0); }}
-        onKeyDown={event => {
-          if (event.key === "Escape") close();
-          if (event.key === "ArrowDown") { event.preventDefault(); setActive(i => Math.min(items.length - 1, i + 1)); }
-          if (event.key === "ArrowUp") { event.preventDefault(); setActive(i => Math.max(0, i - 1)); }
-          if (event.key === "Enter" && items[active]) go(items[active].href);
-        }} />
-      <ul>{items.length === 0 ? <li><span className="faint" style={{ padding: 12 }}>No matches.</span></li>
-        : items.map((item, index) => <li key={`${item.href}-${item.label}`}>
-          <button type="button" data-active={index === active} onMouseEnter={() => setActive(index)} onClick={() => go(item.href)}>
-            <span style={{ flex: 1 }} className="ellipsis">{item.label}</span><span className="faint mono">{item.hint}</span>
-          </button>
-        </li>)}</ul>
-    </motion.div>
-  </>;
+/** The mark: a gate with one request passing through and one stopped at it. */
+function Logo() {
+  return <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden>
+    <defs><linearGradient id="privora-mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="var(--brand-from)" /><stop offset="1" stopColor="var(--brand-to)" /></linearGradient></defs>
+    <rect x="1" y="1" width="22" height="22" rx="6" fill="url(#privora-mark)" />
+    <rect x="10" y="5" width="4" height="14" rx="2" fill="white" opacity="0.95" />
+    <circle cx="5.5" cy="9" r="1.8" fill="white" /><circle cx="18.5" cy="9" r="1.8" fill="white" />
+    <circle cx="7.5" cy="15" r="1.8" fill="white" opacity="0.6" />
+  </svg>;
 }

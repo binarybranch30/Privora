@@ -32,12 +32,14 @@ Sign in with `POST /api/session {"secret": ...}` and header `X-Privora-Live: 1`;
 | --- | --- |
 | `GET /api/health` | Unauthenticated liveness: workspace ID and worker state |
 | `GET /api/workspace` | Workspace settings and the current rule |
-| `GET /api/overview` | Counts, providers with their readings, actors, workload state, latest change, waiting count |
-| `GET /api/tasks?status=&provider=&actor=&limit=` | Tasks, newest first, with receipts |
+| `GET /api/overview` | Counts, providers with their readings, `sources` (document sources whose terms are watched), actors, workload state, latest change, waiting count |
+| `GET /api/tasks?status=&provider=&actor=&classification=&change=&limit=&offset=` | Tasks, most recently updated first, with receipts. `X-Total-Count` gives the number of matches for paging; `change` is a policy change ID |
 | `GET /api/tasks/{id}` | One task with its events and decision traces |
-| `GET /api/events?after=&limit=` | Task events after an ID (drives the gateway animation) |
+| `GET /api/events?after=&limit=` | Task events after an ID (drives the live traffic map) |
+| `GET /api/activity?minutes=&provider=` | Decisions per minute for the last 5–180 minutes (`buckets`: `at`, `delivered`, `held`, `blocked`) and the policy changes observed in that window (`changes`) |
 | `GET /api/services`, `GET /api/services/{id}` | Monitored services; detail adds versions, full text, claims, changes, workflows and `reviews` (newest first: `version`, `action` `APPROVED` or `REVOKED`, `text`, `at`) |
-| `GET /api/changes`, `GET /api/changes/{id}` | Observed policy changes (enabled services); detail adds passages, affected workflows, held tasks, trace |
+| `GET /api/changes`, `GET /api/changes/{id}` | Observed policy changes (enabled services); detail adds passages, affected workflows, held tasks, `held_groups` (held tasks grouped by workflow and document with counts), trace |
+| `POST /api/changes/{id}/cancel-held` | Cancel every task this change is holding, each like `POST /api/tasks/{id}/cancel`. Returns `{"cancelled": n}` |
 | `GET /api/rules` | Rule versions, newest first: `version`, `summary`, `requirements`, `created_at`, `reason`, `created_by` (`config` or `dashboard`), `current` |
 | `POST /api/rules {"training", "retention_max_days", "sharing", "human_review", "public_allowed"?, "summary"?, "reason"}` | Create the next rule version (values checked like the registry file's; `reason` 10–2000 characters). Earlier versions never change. Automatic approvals that no longer meet the new rule are withdrawn (reason `RULE_CHANGED`), reviewer approvals stay, and with automatic approval on, providers that now meet it are approved; held work is re-checked. Returns `version`, `approvals_withdrawn`, `providers_approved`, `held_work_released`. `409` if identical to the current version. |
 | `GET /api/audit/export?format=csv` or `format=json` | Admin session. A download (`Content-Disposition: attachment; filename="privora-<workspace>-audit-<YYYY-MM-DD>.<format>"`) with one row per task, newest first, at most 10,000 (`X-Privora-Export-Truncated: true` when there were more). Columns: `task_id`, `created_at`, `updated_at`, `actor_id`, `actor_name`, `workflow_id`, `workflow_name`, `document_id`, `document_title`, `classification`, `provider_id`, `provider_name`, `policy_version`, `rule_version`, `status`, `decision`, `reason`, `delivered_at`, `handled_by` (times in ISO 8601 UTC). CSV is UTF-8 with a byte-order mark and CRLF line endings so Excel opens it cleanly; a cell starting with `=`, `+`, `-` or `@` is prefixed with `'` so it can't run as a formula. JSON is `{"workspace", "exported_at", "count", "limit", "truncated", "tasks"}`, and each task also has its `events` with their decision traces. |
