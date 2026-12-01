@@ -74,7 +74,7 @@ function Marked({ text, spans, selected, onSelect, sanitised }: {
 type Phase = "start" | "travel" | "check" | "allow" | "onward" | "arrived" | "hold" | "tray" | "block";
 const FLOW_W = 1000, FLOW_H = 270, GATE = 500, ROW_Y = 132;
 const SPOT: Record<Phase, [number, number]> = {
-  start: [262, ROW_Y], travel: [418, ROW_Y], check: [418, ROW_Y], allow: [GATE, ROW_Y], onward: [700, ROW_Y], arrived: [700, ROW_Y],
+  start: [262, ROW_Y], travel: [418, ROW_Y], check: [418, ROW_Y], allow: [GATE, ROW_Y], onward: [622, ROW_Y], arrived: [622, ROW_Y],
   hold: [418, ROW_Y], tray: [GATE, 222], block: [404, ROW_Y],
 };
 const TOKEN_PHASE: Record<Phase, string> = { start: "travel", travel: "travel", check: "check", allow: "allow", onward: "onward", arrived: "arrived",
