@@ -394,3 +394,14 @@ The user explicitly approved these four decisions in the project conversation.
   - Every suggestion still goes through `verify()`: the topic must be unclear, the reading must be a known value, and the quote must appear word for word in the stored text.
   - Suggestions stay advisory and never change a claim, approval, rule or decision.
 - **Labels:** the label names the model that made the suggestion, and the API response includes `provider`.
+
+## 2026-12-02: Request metrics and the Observability page (Brownie Challenge 3) · Proposed, awaiting approval
+
+- **What:** an ASGI middleware (`privora/observability.py`) times every HTTP request an instance serves and keeps per-minute counts, failures and latency samples, plus a log of the last 100 requests. A read endpoint, `GET /api/observability`, makes them available to the dashboard's new Observability page. It is additive and read-only, and it changes no decision.
+- **Why approval:** it records metadata about every request, including agents' MCP calls, so it touches the security model.
+- **What is recorded:** method, matched route template (never the raw path, query string or body), status code, duration and an anonymous client key.
+- **The client key:** an HMAC-SHA-256 of the session cookie, bearer token or client address under a random key made at start-up, cut to 16 hex characters. It can't be reversed into a credential and doesn't survive a restart.
+- **Storage:** memory only, bounded: 60 one-minute buckets, at most 5,000 latency samples per minute and 1,000 per route per minute, and a 100-entry log. No database table and no migration.
+- **Access:** reading needs the admin session or a read-scoped automation token, like every dashboard read. Each workspace instance measures only itself; nothing is shared between workspaces.
+- **The endpoint's own polling:** left out of the figures, and reported as a separate count.
+- **Undo:** remove the `add_middleware` line, the route in `privora/app.py`, the module and the page.

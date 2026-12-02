@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, CalendarClock, ChevronRight, GitCompareArrows, HeartPulse, Inbox, ListChecks, Moon, Plug, Scale, Search, ShieldCheck, Sun, Waypoints } from "lucide-react";
+import { Activity, Building2, CalendarClock, ChevronRight, GitCompareArrows, HeartPulse, Inbox, ListChecks, Moon, Plug, Scale, Search, ShieldCheck, Sun, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityView } from "@/components/activity";
 import { AutopilotView } from "@/components/autopilot";
@@ -8,6 +8,7 @@ import { ChangesView } from "@/components/changes";
 import { CommandPalette } from "@/components/command";
 import { IntegrationsView } from "@/components/integrations";
 import { MonitorView } from "@/components/monitor";
+import { ObservabilityView } from "@/components/observability";
 import { OverviewView } from "@/components/overview";
 import { ReviewView } from "@/components/review";
 import { RulesView } from "@/components/rules";
@@ -32,6 +33,7 @@ const NAV = [
   { id: "activity", label: "Activity", icon: ListChecks },
   { id: "rules", label: "Rules", icon: Scale },
   { id: "monitor", label: "Monitor health", icon: HeartPulse },
+  { id: "observability", label: "Observability", icon: Activity },
   { id: "integrations", label: "Integrations", icon: Plug },
 ];
 const ORDER = NAV.map(item => item.id);
@@ -216,6 +218,7 @@ function View({ view, id, workspace, overview, refresh, openTask }: {
     case "rules": return <RulesView workspace={workspace} />;
     case "autopilot": return <AutopilotView workspace={workspace} />;
     case "monitor": return <MonitorView workspace={workspace} checkSeconds={overview.workspace.check_seconds} />;
+    case "observability": return <ObservabilityView workspace={workspace} />;
     case "integrations": return <IntegrationsView workspace={workspace} />;
     default: return <OverviewView workspace={workspace} overview={overview} refresh={refresh} openTask={openTask} />;
   }

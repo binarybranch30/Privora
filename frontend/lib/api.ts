@@ -196,3 +196,15 @@ export type Continuity = {
   workflows: { id: string; name: string; provider: string; max_hold_minutes: number | null; when_held_too_long: HoldAction; alternatives: string[] }[];
   last_24h: { kept_overnight: number; overdue: number; redacted_sent: number; redaction_refused: number; stopped: number; expired: number };
 };
+
+/** GET /api/observability: request metrics this instance measured itself (in memory, since it started). */
+export type MinuteStats = { minute: string; requests: number; client_errors: number; server_errors: number; avg_ms: number | null; p95_ms: number | null };
+export type RouteStats = { route: string; requests: number; client_errors: number; server_errors: number; avg_ms: number | null; p95_ms: number | null };
+export type RequestLogEntry = { at: string; method: string; route: string; status: number; ms: number; client: string; client_id: string };
+export type Observability = {
+  generated_at: string; since: string; window_minutes: number; requests_last_minute: number;
+  window: { requests: number; failed: number; client_errors: number; server_errors: number; failure_rate: number; error_rate: number; avg_ms: number | null; p95_ms: number | null };
+  active: { window_seconds: number; clients: number; by_kind: Record<string, number> };
+  series: MinuteStats[]; routes: RouteStats[]; recent: RequestLogEntry[];
+  excluded: { route: string; requests: number }; lifetime: { requests: number; excluded: number };
+};
