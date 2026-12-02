@@ -44,7 +44,11 @@ export type Provider = {
   policy_url: string | null; fetch_status: string; last_checked: string | null; last_attempt: string | null;
   status: string; reason: string; approval_origin: string | null; current_version: number | null; approved_version: number | null;
   dimensions: DimensionState[]; tasks: Record<string, number>;
+  /** Readings of the extended topics (residency, secondary use, ...). `enforced` when the current rule version checks it. */
+  extended_dimensions?: ExtendedDimensionState[];
 };
+
+export type ExtendedDimensionState = Omit<DimensionState, "dimension"> & { dimension: string; enforced: boolean };
 
 export type DimensionChange = { dimension: DimensionState["dimension"]; before: Pick<DimensionState, "status" | "value" | "quotes" | "ambiguous"> | null;
   after: Pick<DimensionState, "status" | "value" | "quotes" | "ambiguous"> };
@@ -64,6 +68,8 @@ export type Overview = {
   providers: Provider[]; actors: Actor[];
   workload: { active: boolean; session_id: string | null; started_at: string | null; rate_per_min: number | null };
   latest_change: ChangeBrief | null; waiting: number;
+  /** Held work moved to a pre-approved alternative in the last 24 hours. Missing on older servers. */
+  rerouted_24h?: number;
 };
 
 export type Receipt = { received_at: string; byte_count: number | null; processor: string | null; receiver: string | null; result: Record<string, unknown> | null };
@@ -78,6 +84,23 @@ export type Task = {
   created_at: string; updated_at: string; expires_at: string | null; delivered_at: string | null; receipt: Receipt | null;
   /** "REDACTED" when a redacted copy was sent after the task waited past its hold limit. */
   fallback?: string | null;
+  /** Set only while the task is held (WAITING_POLICY): when the wait began and the workflow's hold limit. */
+  hold?: TaskHold | null;
+  /** Set when the task was moved to a pre-approved alternative: the provider its workflow normally uses. */
+  rerouted_from?: { id: string; name: string } | null;
+};
+
+export type TaskHold = { since: string | null; limit_minutes: number | null; action: HoldAction | null; deadline: string | null; overdue: boolean };
+
+/** GET /api/agents/recent: people whose agents called Privora's MCP tools recently. */
+export type RecentAgents = { window_seconds: number; calls: number;
+  agents: { actor: { id: string; name: string }; calls: number; tools: Record<string, number>; last_tool: string; last_at: string }[] };
+
+/** GET /api/notices: vendor emails announcing terms changes (404 when the inbox is off). */
+export type VendorNotice = {
+  id: string; received_at: string | null; sender: string | null; sender_domain: string | null; subject: string;
+  status: "MATCHED" | "UNMATCHED" | "AMBIGUOUS_SENDER"; service: { id: string; name: string } | null;
+  effective_date: string | null; days_until: number | null; effective_quote: string | null; summary: string;
 };
 
 export type TraceStep = { check: string; label: string; result: "PASS" | "FAIL" | "AMBIGUOUS" | "MISSING" | "OVERRIDDEN" | "INFO";

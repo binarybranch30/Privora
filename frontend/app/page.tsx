@@ -18,7 +18,7 @@ import { TransitionsView } from "@/components/transitions";
 import { TypeText, TypingHint } from "@/components/type-text";
 import { ChangeBanner, Toaster } from "@/components/toasts";
 import { VoicePanel } from "@/components/voice";
-import { api, ApiError, LOCAL_SESSION, openLocalSession, WORKSPACES, type Overview } from "@/lib/api";
+import { api, ApiError, LOCAL_SESSION, openLocalSession, WORKSPACES, type Continuity, type Overview } from "@/lib/api";
 import { href, usePoll, useRoute } from "@/lib/hooks";
 import { setCalm, useCalm } from "@/lib/motion";
 import { setTheme, useTheme } from "@/lib/theme";
@@ -176,6 +176,7 @@ export default function App() {
       <div className="topbar">
         <div className="crumbs"><span>{label}</span><ChevronRight size={14} aria-hidden="true" /><b><TypeText key={workspace + section.id} text={section.label} speed={55} /></b></div>
         <div className="topbar-actions">
+          {auth === "ok" && <HoursChip key={workspace + ":hours"} workspace={workspace} />}
           {auth === "ok" && <VoicePanel key={workspace} workspace={workspace} />}
           <button className="icon-btn theme-toggle" aria-label={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}
             title={theme === "dark" ? "Light theme" : "Dark theme"}
@@ -204,6 +205,32 @@ export default function App() {
     {task && <TaskDrawer workspace={workspace} taskId={task} close={closeTask} />}
     {palette && <CommandPalette workspace={workspace} overview={overview.data} nav={NAV} calm={calm} theme={theme} close={closePalette} />}
   </div>;
+}
+
+/** "Mon 09:00" in the workspace's own time zone. */
+function opening(value: string, timeZone: string) {
+  const date = new Date(value);
+  try {
+    return new Intl.DateTimeFormat([], { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(date);
+  } catch {
+    return date.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  }
+}
+
+/** Whether the office is open, so a reader knows if held work is being kept overnight. Hidden without business hours. */
+function HoursChip({ workspace }: { workspace: string }) {
+  const { data } = usePoll(signal => api<Continuity>(workspace, "continuity", { signal }), 60_000, workspace);
+  const hours = data?.business_hours;
+  if (!data || !hours || data.open_now === null) return null;
+  const closes = hours.hours.split("-")[1]?.trim();
+  const next = data.next_opening ? opening(data.next_opening, hours.timezone) : null;
+  const [full, short] = data.open_now
+    ? [`Office open${closes ? ` · closes ${closes}` : ""}`, closes ? `Open · until ${closes}` : "Open"]
+    : [`Closed${next ? ` · held work kept until ${next}` : ""}`, next ? `Closed · until ${next}` : "Closed"];
+  return <a className={"hours-chip" + (data.open_now ? " open" : "")} href={href(workspace, "transitions")}
+    title={`Business hours ${hours.hours.replace("-", "–")}, ${hours.days} (${hours.timezone}). Opens Upcoming changes.`}>
+    <i aria-hidden="true" /><span className="long">{full}</span><span className="short">{short}</span>
+  </a>;
 }
 
 function View({ view, id, workspace, overview, refresh, openTask }: {

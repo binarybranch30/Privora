@@ -394,3 +394,20 @@ Run on branch `claude/brownie-observability-38aeae`, branched from `master` at `
 - **Second CI run (`127bd9b`):** the rail fix worked, and the Full motion click went through. "calm motion…" then failed on 21 animations caught running on the Overview: row-in, stamp, door ring, bar drop and the KPI bump. Calm motion shortens these to 0.01 ms, and the snapshot landed in the same frame as a live decision from the running workload.
   - `runningAnimations` in `frontend/e2e/audit.ts` now ignores animations whose active duration is 1 ms or less. Infinite and real-length animations still fail the check.
   - Local `npm --prefix frontend run e2e` afterwards: 16 passed.
+
+## 2026-12-02 · Showing every feature on the dashboard
+
+Run on branch `feat/visualize-features`.
+
+- **Backend:** held tasks carry `hold` (start time, hold limit, action, deadline, overdue); the overview reports `rerouted_24h`; `GET /api/agents/recent` lists who called which MCP tools in the last 5 minutes (in memory; names and tool names only, never arguments). Covered by `tests/test_visualize.py` (4 tests).
+- **`pytest -q`:** 1609 passed.
+- **Frontend:**
+  - a hold countdown on held tasks (Review, Activity, task drawer);
+  - an office-hours chip in the top bar;
+  - "CodePilot → DocMind · moved to backup" on rerouted tasks, plus a "Moved to a backup" tile on the Overview;
+  - a "More topics" table on each service;
+  - an "Agents connected through MCP" panel on the Overview;
+  - a "Vendor emails received" list on Upcoming changes.
+- **`npm run lint` and `build`:** clean.
+- **`npm run e2e`:** 16 passed (WCAG contrast in both themes, 375 px and 768 px layouts, the 14 px projector check). The first run flagged the new chip at 13 px; it is now 14 px.
+- **Not covered by e2e:** a held task with a hold limit, and the vendor-email list with real rows.

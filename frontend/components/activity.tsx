@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, type Task } from "@/lib/api";
 import { ago, reason } from "@/lib/format";
 import { useNow, usePoll } from "@/lib/hooks";
-import { Avatar, Classification, Empty, openable, Pill, Terminal } from "./ui";
+import { Avatar, Classification, Empty, HoldMeter, openable, Pill, ServiceRoute, Terminal } from "./ui";
 import { TypeText } from "./type-text";
 
 const FILTERS = [
@@ -37,9 +37,10 @@ export function ActivityView({ workspace, openTask }: { workspace: string; openT
       <tbody>{data.map(task => <tr key={task.id + task.status} className="enter" {...openable(() => openTask(task.id))}>
         <td><span className="who"><Avatar name={task.actor.name} /><span>{task.actor.name}</span></span></td>
         <td><span style={{ display: "grid", gap: 3 }}>{task.resource.title}<span><Classification value={task.resource.classification} /></span></span></td>
-        <td className="hide-sm">{task.provider.name}</td>
+        <td className="hide-sm"><ServiceRoute task={task} /></td>
         <td><span style={{ display: "grid", gap: 4, justifyItems: "start" }}><Pill status={task.status} />
-          {task.status !== "DELIVERED" && task.reason && <span className="faint" style={{ fontSize: 12 }}>{reason(task.reason)}</span>}</span></td>
+          {task.status !== "DELIVERED" && task.reason && <span className="faint" style={{ fontSize: 12 }}>{reason(task.reason)}</span>}
+          <HoldMeter hold={task.hold} now={now} /></span></td>
         <td className="hide-sm muted">{summary(task)}</td>
         <td className="hide-sm faint num" style={{ textAlign: "right" }}>{ago(task.updated_at, now)}</td>
       </tr>)}</tbody>

@@ -605,6 +605,20 @@ class TaskQueue:
                 LOG.warning("Task reconcile pass failed (%s)", type(error).__name__)
 
 
+def hold_view(db, task, registry):
+    """For held work: when this wait began and the workflow's hold limit, so the dashboard can count down."""
+    if task.status != "WAITING_POLICY":
+        return None
+    since = held_since(db, task)
+    config = registry.workflow(task.workflow_id) if registry is not None else None
+    minutes = config.max_hold_minutes if config is not None else None
+    since = aware(since) if since else None
+    return {"since": since, "limit_minutes": minutes,
+            "action": config.when_held_too_long if config is not None and minutes else None,
+            "deadline": since + timedelta(minutes=minutes) if since and minutes else None,
+            "overdue": bool(since and minutes and now() >= since + timedelta(minutes=minutes))}
+
+
 def as_public(resource):
     """The same source, decided as public data: how the engine judges a redacted copy."""
     return SimpleNamespace(service_id=resource.service_id, classification="PUBLIC")
@@ -666,6 +680,7 @@ def task_view(db, task, registry, *, with_receipt=True):
         "policy_version": task.policy_version, "rule_version": task.rule_version, "policy_change_id": task.policy_change_id,
         "attempts": task.attempts, "created_at": task.created_at, "updated_at": task.updated_at,
         "expires_at": task.expires_at, "delivered_at": task.delivered_at, "fallback": task.fallback,
+        "hold": hold_view(db, task, registry),
         "delivery": delivery_view(registry, task, provider, stored),
         # Set when the task was moved to a pre-approved alternative: the provider its workflow normally uses.
         "rerouted_from": ({"id": workflow.provider_id, "name": getattr(db.get(Service, workflow.provider_id), "name", workflow.provider_id)}
