@@ -49,8 +49,17 @@ all run on your machine and need nothing below.
 | ChatGPT developer mode / custom MCP app | No: public HTTPS, or OpenAI's Secure MCP Tunnel | **OAuth only** (no bearer or custom header option) | A tunnel, `LIVE_MCP_PUBLIC_HOSTS`, **and OAuth 2.1 mapped to actors** (not built). `submit_task` is a write: Business or Enterprise/Edu plans |
 | OpenAI Responses API `type: "mcp"` / `HostedMCPTool` | No: public internet, or Secure MCP Tunnel | `headers` (bearer works) or an OAuth `authorization` token | A tunnel and `LIVE_MCP_PUBLIC_HOSTS` |
 
-**Steps, once a tunnel is up** (Cloudflare Tunnel or ngrok, pointing at the Sandbox instance's port, **routing only
-`/mcp/`**: the same port also serves the dashboard API):
+**Steps, once a tunnel is up.** Point the tunnel at `scripts/public_gateway.py`, never at the instance itself. It
+forwards only `/mcp/`, the calendar feed, Slack button callbacks and the voice-agent tools, drops cookies, and gets
+404 for everything else, including the dashboard API:
+
+```bash
+uv run python scripts/public_gateway.py --upstream http://127.0.0.1:8002 --port 8470
+cloudflared tunnel --url http://127.0.0.1:8470
+```
+
+The gateway rewrites `Host` to the instance's loopback address, so with it you don't need `LIVE_MCP_PUBLIC_HOSTS`
+(that setting is for a tunnel pointed straight at the instance).
 
 1. In the workspace env file, set `LIVE_MCP_PUBLIC_HOSTS=<tunnel host>`, for example `privora-demo.example.com`, and restart.
    Without it the MCP library refuses any non-loopback `Host` header (421, DNS-rebinding protection). Every request still
