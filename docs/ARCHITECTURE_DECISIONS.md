@@ -304,6 +304,85 @@ The user explicitly approved these four decisions in the project conversation.
   - **Rerouting (F1):** a workflow that lists `alternatives`. No Sandbox workflow does yet, because every Sandbox provider offers a different processor.
   - **Extended dimensions (F2):** only enforced once a rule version lists accepted values for them. Neither workspace's rule does yet.
 
+## Keeping work moving when terms change at a bad time · Approved 2026-12-02
+
+- **Why:** a change overnight held work until it expired (`task_ttl_minutes`) before anyone was awake, and held work had no limit other than expiry.
+- **Business hours** (`privora/continuity.py`). Set `business_hours` ("09:00-18:00"), `business_days` and `timezone` in `[workspace]`.
+  - A task whose expiry passes outside those hours is kept until the next opening plus `morning_grace_minutes` (event `HOLD_EXTENDED`).
+  - At each opening, `work.briefing` summarises what is waiting. It goes to email, Slack and spoken alerts.
+  - With `business_hours` unset, nothing changes.
+- **Hold limit per workflow:** `max_hold_minutes`, with `when_held_too_long` set to one of:
+  - `escalate`: keep waiting, record `OVERDUE` once, publish `work.overdue`.
+  - `cancel`: `CANCELLED` with reason `HOLD_LIMIT_REACHED`, so the agent sees why; publishes `work.stopped`.
+  - `redact`: send a redacted copy to the same provider, described below.
+  - Without `max_hold_minutes`, nothing changes.
+- **Redacted copy, the only option that sends anything.** It needs `workspace.redacted_fallback = true`, and the registry refuses `redact` without it. This is a security-boundary change: part of a confidential document leaves for a provider whose terms fail the confidential rule.
+  - The engine decides the copy as public data, so the rule must allow public transfers and the provider must be registered and enabled.
+  - The worker reads the document and replaces every detected value: financial, personal, confidential and infrastructure values are redacted, and a credential blocks.
+  - If the detector is unsure of anything (a name, an address), or finds a credential, nothing is sent. The task keeps waiting (`FALLBACK_REFUSED`, reason `FALLBACK_NEEDS_REVIEW`) and is escalated instead.
+  - A task tries the fallback at most once.
+  - The receipt records the copy's fingerprint, and the `REDACTED` event records counts per category, never values.
+  - Redaction removes recognisable values only; the rest of the document still goes. The organisation accepts that per workflow, in the trusted file.
+- **Schema:** `tasks.fallback` (nullable). Migration `e1f2a3b4c5d6`.
+- **Sandbox only:** business hours (Asia/Kolkata, Mon–Fri 09:00–18:00), plus hold limits on `riya-code-review` (30 min, escalate) and `arjun-ticket-triage` (60 min, cancel). Production is unchanged, and no workspace enables `redacted_fallback`.
+- **Needs the product owner's decision:**
+  - whether to keep business hours and hold limits in the Sandbox and add them to Production;
+  - whether to allow `redacted_fallback` at all, and for which workflows.
+
+## Transition plans and deletion requests · Approved 2026-12-02
+
+- `privora/planning.py`. The plan for a provider is computed on each read and stored nowhere. It combines:
+  - the newest vendor notice and its preview of the new terms;
+  - the affected confidential workflows, with hold limits and alternatives. Each alternative is checked by the engine now, read-only.
+  - the last seven days of work, and what is held now;
+  - what was already delivered, from the receipts;
+  - a quoted sentence when the new terms say they also cover content sent before. The notice preview gains `retroactive`, a deterministic pattern.
+- The plan ends in a checklist with statuses. Items: read the new terms, turn off training (with `opt_out_url`), alternatives, hold limits, business hours, people affected, deletion request, decision deadline.
+- **Read-only:** a plan changes no claim, approval, task or decision.
+- **Deletion requests** (table `deletion_requests`). A draft is written from the receipts: request IDs, times, sizes and SHA-256 fingerprints, never content. It asks for deletion including training data, logs and backups where possible, cites GDPR Article 17 where it applies, and asks for an answer within 30 days.
+  - Privora never sends it. A person sends it from their own mailbox and marks it sent, confirmed or refused.
+  - Marking it sent sets a follow-up date 30 days later and publishes `deletion.requested`.
+- **Registry:** each provider gains optional `privacy_contact` and `opt_out_url` (https only). The Sandbox lists `privacy@<id>.example` for its fictional providers.
+- **API:**
+  - `GET /api/transitions` and `GET /api/transitions/{id}`: admin session or a read token.
+  - `POST /api/transitions/{id}/deletion-requests` and `POST /api/deletion-requests/{id}`: session plus the mutation header.
+  - `GET /api/deletion-requests`.
+  - `GET /api/continuity`.
+
+## Calendar feed for upcoming terms changes · Approved 2026-12-02
+
+- `privora/calendar_feed.py` writes iCalendar (RFC 5545) with stable UIDs. Events:
+  - the effective date of each upcoming change;
+  - the review deadline, `review_lead_days` before (default 7);
+  - a follow-up 30 days after a deletion request was sent.
+- Events carry provider names, dates, a one-line verdict and dashboard links. They contain no terms text and no document names.
+- `GET /api/calendar` (JSON) and `GET /api/calendar.ics` (download) need an admin session or a read token.
+- **The new access path, the part that needs approval:** `GET /api/calendar/feed.ics?key=...` lets a calendar app subscribe. It is off unless `LIVE_CALENDAR_TOKEN` is set.
+  - The token must be 24+ characters and differ from every other secret.
+  - A wrong or missing key gets 404.
+  - Calendar apps can't send headers, so the key travels in the address. Anyone with the address can read the dates; rotate the token to revoke it.
+  - A calendar service in the cloud (Google, Outlook.com) can only reach it through a public address, such as the tunnel in docs/INTEGRATIONS_SETUP.md.
+
+## MCP endpoint reachable through a tunnel (LIVE_MCP_PUBLIC_HOSTS) · Approved 2026-12-02
+
+- **Why:** claude.ai custom connectors, ChatGPT and OpenAI-hosted MCP tools call servers from the vendor's cloud, so they can't reach `127.0.0.1`. The MCP library's DNS-rebinding protection refuses any non-loopback `Host` header (421), so even a tunnel fails today.
+- **The setting:** `LIVE_MCP_PUBLIC_HOSTS=<host>[,<host>]` (plain host names, validated) adds those hosts and their `https://` origins to the allowed list. Loopback stays allowed. Unset, nothing changes.
+- **Still enforced:** every MCP request still needs an actor's bearer token.
+- **Not done:** OAuth, which ChatGPT requires. claude.ai also needs it, unless the organisation has the Request-headers beta.
+- **Security notes:**
+  - Expose only `/mcp/` through the tunnel. The same port serves the dashboard API.
+  - On Team/Enterprise a Request-headers credential is shared by everyone, so they would all appear as one actor.
+- **Docs:** `integrations/clients/README.md`.
+
+## PR #8 merge · Approved 2026-12-02
+
+- Naitik approved merging PR #8 (relayed by Sarthak, 2026-12-02). The approval covers:
+  - business hours and hold limits;
+  - transition plans and deletion requests (table `deletion_requests`, column `tasks.fallback`, migration `e1f2a3b4c5d6`);
+  - the calendar feed and `LIVE_CALENDAR_TOKEN`;
+  - `LIVE_MCP_PUBLIC_HOSTS`.
+- `workspace.redacted_fallback` was not named in the approval, so it stays off in every workspace until it is switched on separately.
+
 ## 2026-12-02: Gemini as an alternative model for reading suggestions (C1)
 
 - **Decision (Naitik):** reading suggestions may use Google Gemini instead of Claude. It is set with `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`, default `gemini-3.8-flash`) in the workspace's `.env.<workspace>`.

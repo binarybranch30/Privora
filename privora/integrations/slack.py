@@ -1,4 +1,4 @@
-"""I9 · Slack chat-ops (proposed, awaiting approval): policy changes as Block Kit messages with three buttons.
+"""I9 · Slack chat-ops (approved 2026-12-02): policy changes as Block Kit messages with three buttons.
 
 "Open in Privora" links to the change page. "Keep held" records who said so and changes nothing (the work is already
 held). "Request approval" records it, emails the reviewers when email is set up, and replies with the change page's
@@ -31,6 +31,8 @@ MAX_BODY_BYTES = 64_000
 ACTIONS = {"privora_open": "OPENED", "privora_keep_held": "KEPT_HELD", "privora_request_approval": "APPROVAL_REQUESTED"}
 SLACK_ID = re.compile(r"^[A-Z0-9]{2,20}$")
 
+
+BOT_POST_URL = "https://slack.com/api/chat.postMessage"
 
 class SignatureError(Exception):
     pass
@@ -106,7 +108,7 @@ class SlackService:
 
     @property
     def enabled(self):
-        return bool(self.settings.slack_webhook)
+        return bool(self.settings.slack_webhook or (self.settings.slack_bot_token and self.settings.slack_channel))
 
     @property
     def interactive(self):
@@ -117,14 +119,46 @@ class SlackService:
 
     async def post_change(self, change_id, *, force=False):
         if not self.enabled:
-            raise LookupError("Slack is off. Set LIVE_SLACK_WEBHOOK in the workspace env file.")
+            raise LookupError("Slack is off. Set LIVE_SLACK_WEBHOOK, or LIVE_SLACK_BOT_TOKEN and LIVE_SLACK_CHANNEL, "
+                              "in the workspace env file.")
         if change_id in self.posted and not force:
             return False
         change = await self.ctx.endpoints.get("/api/changes/{change_id}", change_id=change_id)
         message = blocks_for(change, workspace=self.settings.workspace, link=self.link(change_id))
-        await self.send(self.settings.slack_webhook, message)
+        await self.post(message)
         self.posted.add(change_id)
         return True
+
+    async def post_notice(self, event, data):
+        """A plain message for an event that needs attention (overdue, stopped, redacted copy, morning briefing)."""
+        blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": slack_text(data["text"])}}]
+        if event.get("link"):
+            blocks.append({"type": "actions", "elements": [
+                {"type": "button", "action_id": "privora_open", "text": {"type": "plain_text", "text": "Open in Privora"},
+                 "url": event["link"]}]})
+        await self.post({"text": clean(data["text"], 300), "blocks": blocks})
+
+    async def post(self, message):
+        """Post to the channel: as the app's bot when LIVE_SLACK_BOT_TOKEN is set, else through the incoming webhook."""
+        if self.settings.slack_bot_token and self.settings.slack_channel:
+            await self.post_as_bot(message)
+        else:
+            await self.send(self.settings.slack_webhook, message)
+
+    async def post_as_bot(self, message):
+        try:
+            async with httpx.AsyncClient(timeout=5, transport=self.transport) as client:
+                response = await client.post(BOT_POST_URL, json=message | {"channel": self.settings.slack_channel},
+                                             headers={"Authorization": f"Bearer {self.settings.slack_bot_token}"})
+        except httpx.HTTPError as error:
+            raise ConnectionError(f"Slack couldn't be reached ({type(error).__name__})") from None
+        try:
+            answer = response.json()
+        except ValueError:
+            answer = {}
+        if response.status_code >= 400 or not answer.get("ok"):
+            # Slack's own error code only (e.g. not_in_channel, invalid_auth, missing_scope); never the token.
+            raise ConnectionError(f"Slack refused the message ({answer.get('error') or f'HTTP {response.status_code}'})")
 
     async def send(self, url, message):
         try:
@@ -137,6 +171,9 @@ class SlackService:
 
     async def on_event(self, event):
         data = _events.normalise(event)
+        if self.enabled and event.get("type") in _events.ATTENTION and data.get("text"):
+            await self.post_notice(event, data)
+            return
         if not self.enabled or event.get("type") != "policy.changed" or not isinstance(data.get("change_id"), int):
             return
         change = await self.ctx.endpoints.get("/api/changes/{change_id}", change_id=data["change_id"])

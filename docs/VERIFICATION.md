@@ -344,6 +344,18 @@ Run on branch `feat/switch-on-approved-features`. Every new default is listed in
 - **First CI run of `e2e.yml` on a pull request:** it failed at `npx playwright install --with-deps chromium` with "Playwright does not support chromium on ubuntu26.04-x64", because `ubuntu-latest` is now Ubuntu 26.04. The job is now pinned to `ubuntu-24.04`.
 - **Second e2e CI run (Ubuntu 24.04):** `playwright install --with-deps` hung for 18 minutes in `apt-get update` against the Azure Ubuntu mirror, so I cancelled it. The step now installs only the browser, since the runner image already ships Chrome's libraries, and has a 10-minute limit.
 
+## 2026-12-02 · Keeping work moving, transition plans, calendar feed
+
+Run on branch `feat/continuity-transitions-calendar`.
+
+- **`pytest -q`:** 1568 passed, run twice.
+  - **`tests/test_continuity.py` (18 tests):** business hours and time zones; overnight expiry kept until the next opening; hold limits that escalate, cancel or send a redacted copy; the redacted copy refused for a credential and when the rule forbids public data; `work.overdue` and `work.briefing` reaching the event hub; the `/api/continuity` report.
+  - **`tests/test_planning.py` (13 tests):** plans before and after a change, and when the new terms couldn't be read; deletion requests drafted from receipts (checked to hold no document content) and their status moves; the API; the calendar's JSON and `.ics` output, RFC 5545 folding, and the subscription key (404 without it or with a wrong one); retroactive-wording quotes; calendar-token validation.
+- **`python -m workspaces.sandbox.check_baselines`:** `ambiguous: 0` for all nine services. The Sandbox file now sets business hours, two hold limits and privacy contacts.
+- **`npm --prefix frontend run lint` and `build`:** clean.
+- **`npm --prefix frontend run e2e`:** 15 passed. The suite's section list includes the new "Upcoming changes" page, so it is covered by the WCAG contrast checks (light and dark) and the 375 px and 768 px layout checks.
+- **Not run:** real email, Slack or ElevenLabs delivery of the new events (stand-ins only); a calendar app subscribing to the feed; the redacted fallback with real documents (it is off in every workspace).
+
 ## 2026-12-02: Gemini for reading suggestions
 
 - **Live call to `gemini-3.8-flash`:** with sample terms that had two unclear topics, it returned `OK` with 2 suggestions (training `OPT_OUT`, retention `INDEFINITE`). Both quotes passed `verify()`, and none were discarded.

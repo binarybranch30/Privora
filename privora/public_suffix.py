@@ -1,4 +1,4 @@
-"""The Public Suffix List (E1, proposed, awaiting approval): which hosts are shared by many unrelated owners.
+"""The Public Suffix List (E1, approved 2026-12-02): which hosts are shared by many unrelated owners.
 
 A vendored, pinned copy lives in `privora/data/public_suffix_list.dat`; `privora/data/public_suffix_list.json` records
 its version, upstream commit and SHA-256, and `scripts/update_public_suffix_list.py` replaces both. The copy is checked

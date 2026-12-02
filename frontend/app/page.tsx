@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, Building2, ChevronRight, GitCompareArrows, HeartPulse, Inbox, ListChecks, Moon, Plug, Scale, Search, ShieldCheck, Sun, Waypoints } from "lucide-react";
+import { Activity, Building2, CalendarClock, ChevronRight, GitCompareArrows, HeartPulse, Inbox, ListChecks, Moon, Plug, Scale, Search, ShieldCheck, Sun, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityView } from "@/components/activity";
 import { AutopilotView } from "@/components/autopilot";
@@ -14,6 +14,7 @@ import { ReviewView } from "@/components/review";
 import { RulesView } from "@/components/rules";
 import { ServicesView } from "@/components/services";
 import { TaskDrawer } from "@/components/task-drawer";
+import { TransitionsView } from "@/components/transitions";
 import { TypeText, TypingHint } from "@/components/type-text";
 import { ChangeBanner, Toaster } from "@/components/toasts";
 import { VoicePanel } from "@/components/voice";
@@ -26,6 +27,7 @@ const NAV = [
   { id: "overview", label: "Overview", icon: Waypoints },
   { id: "services", label: "Services", icon: Building2 },
   { id: "changes", label: "Policy changes", icon: GitCompareArrows },
+  { id: "transitions", label: "Upcoming changes", icon: CalendarClock },
   { id: "autopilot", label: "Privacy Autopilot", icon: ShieldCheck },
   { id: "review", label: "Review queue", icon: Inbox },
   { id: "activity", label: "Activity", icon: ListChecks },
@@ -210,6 +212,7 @@ function View({ view, id, workspace, overview, refresh, openTask }: {
   switch (view) {
     case "services": return <ServicesView workspace={workspace} selected={id} />;
     case "changes": return <ChangesView workspace={workspace} selected={id} openTask={openTask} />;
+    case "transitions": return <TransitionsView workspace={workspace} selected={id} />;
     case "review": return <ReviewView workspace={workspace} openTask={openTask} />;
     case "activity": return <ActivityView workspace={workspace} openTask={openTask} />;
     case "rules": return <RulesView workspace={workspace} />;

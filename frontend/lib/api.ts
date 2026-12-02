@@ -76,6 +76,8 @@ export type Task = {
   provider: { id: string; name: string };
   policy_version: number | null; rule_version: number | null; policy_change_id: number | null; attempts: number;
   created_at: string; updated_at: string; expires_at: string | null; delivered_at: string | null; receipt: Receipt | null;
+  /** "REDACTED" when a redacted copy was sent after the task waited past its hold limit. */
+  fallback?: string | null;
 };
 
 export type TraceStep = { check: string; label: string; result: "PASS" | "FAIL" | "AMBIGUOUS" | "MISSING" | "OVERRIDDEN" | "INFO";
@@ -131,6 +133,69 @@ export type MonitorService = {
 };
 
 export type MonitorHealth = { checked_at: string; check_seconds: number; stale_seconds: number; stale: string[]; services: MonitorService[] };
+
+// ------------------------------------------------------------ upcoming terms changes (transitions)
+
+export type TransitionOutcome = "WOULD_HOLD" | "WOULD_MEET_RULE" | "UNKNOWN" | "HOLDING_NOW" | "NO_CHANGE_ANNOUNCED";
+export type DeletionStatus = "DRAFT" | "SENT" | "CONFIRMED" | "REFUSED" | "WITHDRAWN";
+export type HoldAction = "escalate" | "cancel" | "redact";
+
+export type TransitionService = { id: string; name: string; status: string; category: string;
+  privacy_contact: string | null; opt_out_url: string | null };
+
+export type TransitionSummary = {
+  service: TransitionService; phase: "BEFORE" | "AFTER" | null; outcome: TransitionOutcome;
+  effective_date: string | null; days_until: number | null; review_by: string | null; open_actions: number; link: string | null;
+  held_now: number; retroactive: boolean; deletion: DeletionStatus | null;
+};
+
+export type TransitionAction = { id: string; title: string; detail: string; status: "DONE" | "TODO" | "IN_PROGRESS" | "INFO"; link: string | null };
+
+export type DeletionRequest = {
+  id: string; service_id: string; status: DeletionStatus; created_at: string; created_by?: string;
+  recipient: string | null; subject: string; body: string; task_count: number; byte_count: number;
+  first_sent_at: string | null; last_sent_at: string | null; sent_at: string | null; follow_up_on: string | null;
+  closed_at: string | null; note: string | null;
+};
+
+export type TransitionWorkflow = {
+  id: string; name: string; actor: string; actor_name: string; documents: string[]; document_count: number;
+  max_hold_minutes: number | null; when_held_too_long: HoldAction;
+  alternatives: { id: string; name: string; ready: boolean; reason: string | null }[];
+};
+
+export type TransitionPlan = Omit<TransitionSummary, "held_now" | "retroactive" | "deletion"> & {
+  notice: { id: string; subject: string; received_at: string | null; effective_quote: string | null; sender_domain: string | null } | null;
+  preview: {
+    status: string | null; url: string | null; outcome: string | null; sender_verified: boolean;
+    changed: { dimension: string; topic: string; now: string; new: string }[];
+    problems: { dimension: string; topic: string; result: string; requires: string; says: string; quotes: string[] }[];
+  } | null;
+  /** The sentence in the new terms saying they also cover content sent before, if any. */
+  retroactive: string | null;
+  traffic: { days: number; confidential: number; public: number; confidential_per_day: number; held_now: number };
+  already_sent: { tasks: number; confidential: number; redacted: number; bytes: number; first: string | null; last: string | null;
+    documents: string[]; document_count: number };
+  workflows: TransitionWorkflow[];
+  continuity: { business_hours: string | null; timezone: string; reroute: boolean; redacted_fallback: boolean };
+  actions: TransitionAction[];
+  deletion_requests: DeletionRequest[];
+};
+
+export type CalendarEvent = {
+  uid: string; date: string; kind: "EFFECTIVE" | "REVIEW_DEADLINE" | "DELETION_FOLLOW_UP";
+  service: { id: string; name: string }; summary: string; description: string; url: string | null; days_until: number;
+};
+
+export type CalendarFeed = { events: CalendarEvent[]; subscribe: boolean };
+
+export type Continuity = {
+  business_hours: { hours: string; days: string; timezone: string; morning_grace_minutes: number } | null;
+  open_now: boolean | null; next_opening: string | null; reroute: boolean; redacted_fallback: boolean;
+  review_lead_days: number; task_ttl_minutes: number;
+  workflows: { id: string; name: string; provider: string; max_hold_minutes: number | null; when_held_too_long: HoldAction; alternatives: string[] }[];
+  last_24h: { kept_overnight: number; overdue: number; redacted_sent: number; redaction_refused: number; stopped: number; expired: number };
+};
 
 /** GET /api/observability: request metrics this instance measured itself (in memory, since it started). */
 export type MinuteStats = { minute: string; requests: number; client_errors: number; server_errors: number; avg_ms: number | null; p95_ms: number | null };

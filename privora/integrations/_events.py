@@ -62,7 +62,7 @@ def normalise(event):
     if data.get("service_id") is None and data.get("provider_id") is not None:
         data["service_id"] = data["provider_id"]
     if not isinstance(data.get("count"), int):
-        for key in ("blocked", "released", "held_tasks", "held"):
+        for key in ("blocked", "released", "held_tasks", "held", "overdue", "redacted", "stopped"):
             if isinstance(data.get(key), int):
                 data["count"] = data[key]
                 break
@@ -73,6 +73,9 @@ def normalise(event):
 
 
 EVENT_TYPES = ("policy.changed", "policy.unreadable", "work.held", "work.released", "work.blocked", "review.needed",
-               "review.approved", "approval.withdrawn", "rule.changed", "autopilot.blocked", "notice.received", "test")
+               "review.approved", "approval.withdrawn", "rule.changed", "autopilot.blocked", "notice.received", "test",
+               "work.overdue", "work.fallback", "work.stopped", "work.briefing", "deletion.requested")
+# Events that need a person's attention: posted to Slack and emailed as they are, using the event's own sentence.
+ATTENTION = ("work.overdue", "work.fallback", "work.stopped", "work.briefing")
 
-__all__ = ["subscribe", "unsubscribe", "publish", "normalise", "HUB", "EVENT_TYPES"]
+__all__ = ["subscribe", "unsubscribe", "publish", "normalise", "HUB", "EVENT_TYPES", "ATTENTION"]

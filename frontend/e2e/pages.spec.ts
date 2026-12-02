@@ -7,7 +7,7 @@ import { contrastFailures, horizontalOverflow, runningAnimations, smallNumbers }
 import { open, WS } from "./helpers";
 
 const VIEWS = [
-  ["overview", "checked at the gate"], ["services", "Services"], ["changes", "Policy changes"], ["autopilot", "protected before it leaves"],
+  ["overview", "checked at the gate"], ["services", "Services"], ["changes", "Policy changes"], ["transitions", "Upcoming changes"], ["autopilot", "protected before it leaves"],
   ["review", "Review queue"], ["activity", "Activity"], ["rules", "Rule"], ["monitor", "Monitor health"],
   ["observability", "Observability"], ["integrations", "Integrations"],
 ] as const;

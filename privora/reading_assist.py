@@ -1,4 +1,4 @@
-"""Claude-suggested readings of unclear policy wording (C1, proposed, awaiting approval).
+"""Claude-suggested readings of unclear policy wording (C1, approved 2026-12-02).
 
 When the deterministic reader marks a topic as unclear, a reviewer may ask Claude for a suggested reading. A
 suggestion is shown to the reviewer, labelled as a model suggestion, and nothing else: it never changes a claim,

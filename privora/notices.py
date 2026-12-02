@@ -47,6 +47,23 @@ from .policy_state import current_requirements, version_row, version_states
 LOG = logging.getLogger(__name__)
 MAX_LINKS = 50
 REFRESH_COOLDOWN_SECONDS = 30
+# New terms that reach back to content already sent ("applies to content you previously submitted"). Deterministic:
+# the quoted sentence is shown to a person; nothing is decided from it.
+RETROACTIVE = re.compile(
+    r"\b(?:previously|already|earlier|past)\s+(?:submitted|provided|shared|uploaded|sent|stored|collected)\b"
+    r"|\b(?:existing|historical|past|prior)\s+(?:content|data|conversations?|chats?|prompts?|inputs?|files?)\b"
+    r"|\bapplies?\s+to\s+(?:all\s+)?(?:content|data)\s+(?:you\s+)?(?:have\s+)?(?:previously|already)\b"
+    r"|\b(?:before|prior\s+to)\s+(?:the\s+)?(?:effective\s+date|this\s+update|these\s+changes)\b", re.I)
+
+
+def retroactive_quote(text):
+    """The first sentence suggesting the new terms also cover content sent before they take effect, or None."""
+    for sentence in re.split(r"(?<=[.!?])\s+", " ".join((text or "").split())):
+        if RETROACTIVE.search(sentence):
+            return sentence[:400]
+    return None
+
+
 TERMS_WORDS = re.compile(r"privacy|terms|legal|policy|policies|dpa|data[-_ ]?processing|tos|agreement|updates?|changes?", re.I)
 DOMAIN = re.compile(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 
@@ -515,6 +532,7 @@ class NoticeInbox:
                 "read_at": now().isoformat(), "rule_version": requirement.version if requirement else None,
                 "outcome": "WOULD_MEET_RULE" if meets else "WOULD_HOLD", "problems": problems, "changed": changed,
                 "affected": affected if not meets else [], "sender_verified": False,
+                "retroactive": retroactive_quote(content),
                 "note": "Preview only: this page was not stored as a version and changes no approval or task. "
                         "The sender of the email was not authenticated, so treat the linked page as unverified."}
 

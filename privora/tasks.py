@@ -11,6 +11,7 @@ import os
 import sys
 from contextlib import AsyncExitStack
 from datetime import timedelta, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 from mcp import ClientSession, StdioServerParameters
@@ -18,6 +19,7 @@ from mcp.client.stdio import stdio_client
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from .continuity import BusinessHours, briefing, due_briefing, has_event, held_since, redact_for_fallback
 from .db import Change, Receipt, Rule, Service, Version, now
 from .engine import evaluate_transfer
 from .live_connector import github_text
@@ -188,6 +190,9 @@ class TaskQueue:
         self.wake = asyncio.Event()
         self.alerts = None              # optional HoldAlerts, told about policy changes that hold work
         self.held_changes = set()
+        self.hours = BusinessHours(registry.workspace)
+        self.briefing = None            # optional callback(summary) at each business-hours opening
+        self.briefed_on = None
 
     # ----------------------------------------------------------- submission
     def submit(self, actor_id, workflow_id, resource_id, client_task_id, session_id=None):
@@ -358,11 +363,17 @@ class TaskQueue:
                 task = self._next_queued(db)
                 if task is None:
                     return False
-                if task.expires_at and aware(task.expires_at) < now():
-                    self._move(db, task, "EXPIRED", reason="TASK_EXPIRED")
+                if self._expired(db, task):
                     return True
                 resource = db.get(LiveResource, task.resource_id)
-                decision, ctx = evaluate(db, self.registry, provider_id=task.provider_id, resource=resource)
+                redacted = task.fallback == "REDACTED"
+                decision, ctx = evaluate(db, self.registry, provider_id=task.provider_id,
+                                         resource=as_public(resource) if redacted else resource)
+                if redacted and decision.decision != "ALLOW":
+                    # The provider no longer takes even public data: wait like any held task, and don't try again.
+                    task.fallback = None
+                    self._move(db, task, "WAITING_POLICY", decision=decision, ctx=ctx, event="FALLBACK_REFUSED")
+                    return True
                 if decision.decision == "BLOCK":
                     self._move(db, task, "BLOCKED", decision=decision, ctx=ctx)
                     return True
@@ -375,11 +386,21 @@ class TaskQueue:
                 job = {"id": task.id, "provider": task.provider_id, "attempts": task.attempts,
                        "processor": db.get(Workflow, task.workflow_id).processor,
                        "resource": {"kind": resource.source_kind, "source": resource.service_id, "repository": resource.repository,
-                                    "path": resource.path, "commit": resource.commit}}
+                                    "path": resource.path, "commit": resource.commit}, "redact": redacted}
             sent = False
+            redaction = None
             try:
                 async with asyncio.timeout(self.delivery_timeout(job["provider"])):
                     body = await self.read(job["resource"])
+                    if job["redact"]:
+                        ok, body, redaction = redact_for_fallback(body)
+                        if not ok:
+                            with self.db_factory.begin() as db:
+                                task = db.get(Task, job["id"])
+                                task.fallback = None
+                                self._move(db, task, "WAITING_POLICY", reason="FALLBACK_NEEDS_REVIEW", event="FALLBACK_REFUSED",
+                                           trace=[redaction_step(redaction, sent=False)])
+                            return True
                     receiver = await self.receiver(job["provider"])
                     # A receiver that died while idle fails here, before any of this task is sent.
                     async with asyncio.timeout(PING_SECONDS):
@@ -403,7 +424,12 @@ class TaskQueue:
                         self._move(db, task, "FAILED", reason="SOURCE_OR_RECEIVER_UNAVAILABLE")
                 return True
             with self.db_factory.begin() as db:
-                self._delivered(db, db.get(Task, job["id"]))
+                task = db.get(Task, job["id"])
+                if redaction is not None:
+                    db.add(TaskEvent(task_id=task.id, status="REDACTED", reason="REDACTED_FALLBACK",
+                                     policy_version=task.policy_version, rule_version=task.rule_version,
+                                     trace=[redaction_step(redaction, sent=True)]))
+                self._delivered(db, task)
         return True
 
     def _delivered(self, db, task):
@@ -450,8 +476,7 @@ class TaskQueue:
         with self.db_factory.begin() as db:
             cache = {}
             for task in db.scalars(select(Task).where(Task.status == "WAITING_POLICY").order_by(Task.created_at).limit(1000)):
-                if task.expires_at and aware(task.expires_at) < now():
-                    self._move(db, task, "EXPIRED", reason="TASK_EXPIRED")
+                if self._expired(db, task):
                     continue
                 resource = db.get(LiveResource, task.resource_id)
                 key = (task.provider_id, resource.service_id, resource.classification)
@@ -465,11 +490,87 @@ class TaskQueue:
                     self._move(db, task, "BLOCKED", decision=decision, ctx=ctx)
                 elif self._reroute(db, task, resource, cache=cache):
                     resumed += 1
-                elif decision.reason != task.reason or ctx["policy_version"] != task.policy_version:
-                    self._move(db, task, "WAITING_POLICY", decision=decision, ctx=ctx)
+                else:
+                    outcome = self._hold_limit(db, task, resource)
+                    if outcome == "QUEUED":
+                        resumed += 1
+                    elif outcome != "CANCELLED" and (decision.reason != task.reason or ctx["policy_version"] != task.policy_version):
+                        self._move(db, task, "WAITING_POLICY", decision=decision, ctx=ctx)
+            self._brief(db)
         if resumed:
             self.wake.set()
         return resumed
+
+    # ------------------------------------------------------ keeping work moving
+    def _expired(self, db, task):
+        """Expire a task whose time is up. Outside business hours (when set) it is kept until the next opening plus
+        the morning grace instead, so nobody wakes to work that died overnight. Returns True when it expired."""
+        if not task.expires_at or aware(task.expires_at) >= now():
+            return False
+        if self.hours.enabled and not self.hours.is_open(now()):
+            task.expires_at = self.hours.next_open(now()) + self.hours.grace
+            task.updated_at = now()
+            db.add(TaskEvent(task_id=task.id, status="HOLD_EXTENDED", decision=task.decision, reason="OUTSIDE_BUSINESS_HOURS",
+                             policy_change_id=task.policy_change_id, policy_version=task.policy_version,
+                             rule_version=task.rule_version,
+                             trace=[{"check": "hours", "label": "Kept until business hours", "result": "INFO",
+                                     "expected": "work isn't left to expire while nobody is there",
+                                     "observed": f"expires {aware(task.expires_at).isoformat()} instead", "quotes": []}]))
+            return False
+        self._move(db, task, "EXPIRED", reason="TASK_EXPIRED")
+        return True
+
+    def _hold_limit(self, db, task, resource):
+        """Apply the workflow's hold limit to a task that is still held. Returns "QUEUED" (a redacted copy will be
+        sent), "CANCELLED", "NOTED" (escalated, still waiting) or None (no limit, not reached, or already handled)."""
+        config = self.registry.workflow(task.workflow_id)
+        if config is None or not config.max_hold_minutes or task.status != "WAITING_POLICY":
+            return None
+        since = held_since(db, task)
+        if since is None or now() - aware(since) < timedelta(minutes=config.max_hold_minutes):
+            return None
+        action = config.when_held_too_long
+        if action == "cancel":
+            self._move(db, task, "CANCELLED", reason="HOLD_LIMIT_REACHED")
+            return "CANCELLED"
+        tried = has_event(db, task, "FALLBACK_REFUSED") or has_event(db, task, "FALLBACK")
+        if action == "redact" and self.registry.workspace.redacted_fallback and not tried:
+            decision, ctx = evaluate(db, self.registry, provider_id=task.provider_id, resource=as_public(resource))
+            if decision.decision == "ALLOW":
+                return self._send_redacted(db, task, config, since, decision, ctx)
+            self._move(db, task, "WAITING_POLICY", reason=task.reason, event="FALLBACK_REFUSED", trace=decision.trace_dicts())
+        # Escalate (also when a redacted copy was refused): once per wait, and the task keeps waiting.
+        if has_event(db, task, "OVERDUE"):
+            return None
+        db.add(TaskEvent(task_id=task.id, status="OVERDUE", decision=task.decision, reason="HOLD_LIMIT_REACHED",
+                         policy_change_id=task.policy_change_id, policy_version=task.policy_version,
+                         rule_version=task.rule_version))
+        return "NOTED"
+
+    def _send_redacted(self, db, task, config, since, decision, ctx):
+        step = {"check": "fallback", "label": "Redacted copy after the hold limit", "result": "INFO",
+                "expected": f"held work waits at most {config.max_hold_minutes} min, then a redacted copy is sent",
+                "observed": f"held since {aware(since).isoformat()} ({task.reason}); the copy is checked again before sending",
+                "quotes": []}
+        task.fallback, task.status, task.updated_at = "REDACTED", "QUEUED", now()
+        task.reason = "REDACTED_FALLBACK"
+        db.add(TaskEvent(task_id=task.id, status="FALLBACK", decision=decision.decision, reason="REDACTED_FALLBACK",
+                         policy_change_id=task.policy_change_id, policy_version=ctx["policy_version"],
+                         rule_version=ctx["rule_version"], trace=[step] + decision.trace_dicts()))
+        return "QUEUED"
+
+    def _brief(self, db):
+        """At a business-hours opening, hand the briefing callback what is waiting (once a day)."""
+        if self.briefing is None:
+            return
+        opening = due_briefing(self.hours, self.briefed_on)
+        if opening is None:
+            return
+        self.briefed_on = opening.date()
+        try:
+            self.briefing(briefing(db, self.registry, since=opening - timedelta(hours=24)))
+        except Exception as error:  # noqa: BLE001 - a briefing must never affect the queue
+            LOG.warning("Morning briefing failed (%s)", type(error).__name__)
 
     def recover(self):
         """After a restart: settle tasks that were mid-delivery. Never resend them."""
@@ -502,6 +603,21 @@ class TaskQueue:
                     self.reconcile_waiting()
             except Exception as error:  # noqa: BLE001
                 LOG.warning("Task reconcile pass failed (%s)", type(error).__name__)
+
+
+def as_public(resource):
+    """The same source, decided as public data: how the engine judges a redacted copy."""
+    return SimpleNamespace(service_id=resource.service_id, classification="PUBLIC")
+
+
+def redaction_step(summary, *, sent):
+    replaced = summary["replaced"]
+    return {"check": "redaction", "label": "Redacted copy" if sent else "Redacted copy not sent", "result": "INFO" if sent else "FAIL",
+            "expected": "every detected value replaced, and nothing the detector is unsure of",
+            "observed": (f"{replaced} value{'s' if replaced != 1 else ''} replaced; categories: "
+                         + (", ".join(f"{name} {count}" for name, count in summary["by_category"].items()) or "none found")
+                         + ("" if sent else f". Not sent: the check said {summary['decision']}, so a person decides.")),
+            "quotes": []}
 
 
 HANDLED_BY = {
@@ -549,7 +665,7 @@ def task_view(db, task, registry, *, with_receipt=True):
         "provider": {"id": task.provider_id, "name": provider.name if provider else task.provider_id},
         "policy_version": task.policy_version, "rule_version": task.rule_version, "policy_change_id": task.policy_change_id,
         "attempts": task.attempts, "created_at": task.created_at, "updated_at": task.updated_at,
-        "expires_at": task.expires_at, "delivered_at": task.delivered_at,
+        "expires_at": task.expires_at, "delivered_at": task.delivered_at, "fallback": task.fallback,
         "delivery": delivery_view(registry, task, provider, stored),
         # Set when the task was moved to a pre-approved alternative: the provider its workflow normally uses.
         "rerouted_from": ({"id": workflow.provider_id, "name": getattr(db.get(Service, workflow.provider_id), "name", workflow.provider_id)}

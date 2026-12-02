@@ -74,6 +74,8 @@ class Task(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # "REDACTED" while the task is queued to send a redacted copy after waiting past its workflow's hold limit.
+    fallback: Mapped[str | None] = mapped_column(String(16))
 
 
 class TaskEvent(Base):

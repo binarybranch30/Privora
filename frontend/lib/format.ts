@@ -35,6 +35,10 @@ export const REASONS: Record<string, string> = {
   POLICY_CONFLICTS_WITH_RULE: "Terms conflict with the rule",
   POLICY_REVIEW_REQUIRED: "New terms need review",
   POLICY_APPROVED: "Approved by a reviewer",
+  HOLD_LIMIT_REACHED: "Stopped after the hold limit",
+  REDACTED_FALLBACK: "Redacted copy",
+  FALLBACK_NEEDS_REVIEW: "Redacted copy needs a person",
+  OUTSIDE_BUSINESS_HOURS: "Outside business hours",
 };
 
 export function reason(code: string | null | undefined) {
@@ -46,13 +50,15 @@ export const STATUS_LABEL: Record<string, string> = {
   QUEUED: "Queued", RUNNING: "Sending", WAITING_POLICY: "Held", DELIVERED: "Delivered", BLOCKED: "Blocked",
   EXPIRED: "Expired", INTERRUPTED: "Interrupted", FAILED: "Failed", CANCELLED: "Cancelled",
   ADMITTED: "Admitted", RESUMED: "Resumed",
+  HOLD_EXTENDED: "Kept until business hours", OVERDUE: "Passed its hold limit", FALLBACK: "Redacted copy queued",
+  REDACTED: "Sent as a redacted copy", FALLBACK_REFUSED: "Redacted copy refused",
 };
 
 export function tone(status: string | null | undefined): "allow" | "hold" | "block" | "neutral" {
   if (!status) return "neutral";
   if (["DELIVERED", "ADMITTED", "RESUMED", "APPROVED", "PASS", "ALLOW", "OK"].includes(status)) return "allow";
-  if (["WAITING_POLICY", "REVIEW_REQUIRED", "AMBIGUOUS", "MISSING", "QUEUED", "RUNNING", "OVERRIDDEN"].includes(status)) return "hold";
-  if (["BLOCKED", "FAIL", "BLOCK", "EXPIRED", "INTERRUPTED", "FAILED"].includes(status)) return "block";
+  if (["WAITING_POLICY", "REVIEW_REQUIRED", "AMBIGUOUS", "MISSING", "QUEUED", "RUNNING", "OVERRIDDEN", "HOLD_EXTENDED", "OVERDUE", "FALLBACK"].includes(status)) return "hold";
+  if (["BLOCKED", "FAIL", "BLOCK", "EXPIRED", "INTERRUPTED", "FAILED", "FALLBACK_REFUSED"].includes(status)) return "block";
   return "neutral";
 }
 
@@ -116,4 +122,38 @@ export function duration(seconds: number) {
   if (s < 3600) return `${Math.floor(s / 60)}\u00a0min${s % 60 ? ` ${s % 60}\u00a0s` : ""}`;
   const minutes = Math.floor((s % 3600) / 60);
   return `${Math.floor(s / 3600)}\u00a0h${minutes ? ` ${minutes}\u00a0min` : ""}`;
+}
+
+/** A calendar date ("2026-11-30") as a local date, so it never shifts a day across time zones. */
+export function calendarDate(value: string) {
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  return new Date(year, (month || 1) - 1, day || 1);
+}
+
+/** "30 Nov", with the year when it isn't this year. */
+export function shortDate(value: string | null | undefined, now = Date.now()) {
+  if (!value) return "";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? calendarDate(value) : new Date(value);
+  return date.toLocaleDateString([], { day: "numeric", month: "short", ...(date.getFullYear() !== new Date(now).getFullYear() ? { year: "numeric" } : {}) });
+}
+
+/** A day count in plain words: "today", "tomorrow", "in 12 days", "yesterday", "3 days ago". */
+export function inDays(days: number) {
+  if (days === 0) return "today";
+  if (days === 1) return "tomorrow";
+  if (days === -1) return "yesterday";
+  return days > 0 ? `in ${days} days` : `${-days} days ago`;
+}
+
+/** Minutes as "45 min", "90 min" or "6 h". */
+export function minutesText(value: number) {
+  return value < 120 || value % 60 ? `${value}\u00a0min` : `${value / 60}\u00a0h`;
+}
+
+/** Bytes as "512 bytes", "1.4 KB", "3.2 MB". */
+export function bytes(count: number) {
+  if (count < 1024) return `${count} bytes`;
+  if (count < 1024 * 1024) return `${(count / 1024).toFixed(1)} KB`;
+  if (count < 1024 ** 3) return `${(count / 1024 / 1024).toFixed(1)} MB`;
+  return `${(count / 1024 ** 3).toFixed(1)} GB`;
 }

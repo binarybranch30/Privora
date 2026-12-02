@@ -10,14 +10,17 @@ and nothing else; a notice triggers a re-read and a preview that never touches t
 """
 import asyncio
 import logging
+import secrets
 from contextlib import suppress
-from typing import Annotated, Any
+from datetime import timedelta
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from . import calendar_feed, planning
 from . import tokens as automation
 from .alerts import HoldAlerts, state_text
 from .claims import LABELS
@@ -28,11 +31,19 @@ from .notices import ImapPoller, NoticeInbox, NoticeInput, parse_senders
 
 LOG = logging.getLogger(__name__)
 PUMP_SECONDS = 2
+PUMPED = ("RESUMED", "BLOCKED", "OVERDUE", "FALLBACK", "CANCELLED")
 OFF_TOKENS = "Automation tokens are off in this workspace (set LIVE_AUTOMATION_TOKENS=on)"
 OFF_NOTICES = "The vendor-notice inbox is off in this workspace (set LIVE_NOTICES=on)"
 OFF_HUB = "The event hub is off in this workspace (set LIVE_EVENT_HUB=on)"
 # Dashboard paths a token may never read, whatever its scopes: token management and integration settings.
 TOKEN_FORBIDDEN_PATHS = ("/api/integrations", "/api/tokens", "/api/session")
+
+
+class DeletionUpdate(BaseModel):
+    status: Literal["SENT", "CONFIRMED", "REFUSED", "WITHDRAWN"] | None = None
+    recipient: str | None = Field(None, max_length=200)
+    body: str | None = Field(None, max_length=50_000)
+    note: str | None = Field(None, max_length=500)
 
 
 class TestInput(BaseModel):
@@ -94,6 +105,7 @@ class Integrations:
                 self.alerts.prime(db)
             if schedule:
                 self.background.append(asyncio.create_task(self._pump_loop()))
+            self.queue.briefing = self._briefing
         if self.poller is not None and schedule:
             self.background.append(asyncio.create_task(self.poller.run()))
 
@@ -288,15 +300,23 @@ class Integrations:
                         "This is a preview; agent traffic is not affected."}, self.link("autopilot"))
         self._safely(build)
 
+    def _briefing(self, summary):
+        from .continuity import briefing_text
+        if not summary["held"] and not summary["kept_overnight"]:
+            return
+        self.publish("work.briefing", summary | {"text": briefing_text(summary, self.registry.workspace.name)},
+                     self.link("review"))
+
     async def pump_once(self):
-        """Turn newly persisted task events into work.released and work.blocked events, grouped per pass."""
+        """Turn newly persisted task events into work.* events (released, blocked, overdue, fallback, stopped),
+        grouped per pass."""
         if self.hub is None or self.cursor is None:
             return 0
         with self.db_factory() as db:
             rows = db.execute(select(TaskEvent.id, TaskEvent.status, TaskEvent.reason, TaskEvent.policy_change_id,
                                      Task.id, Task.provider_id)
                               .join(Task, Task.id == TaskEvent.task_id)
-                              .where(TaskEvent.id > self.cursor, TaskEvent.status.in_(("RESUMED", "BLOCKED")))
+                              .where(TaskEvent.id > self.cursor, TaskEvent.status.in_(PUMPED))
                               .order_by(TaskEvent.id).limit(2000)).all()
             if not rows:
                 latest = db.scalar(select(func.max(TaskEvent.id))) or self.cursor
@@ -305,7 +325,9 @@ class Integrations:
             self.cursor = rows[-1][0]
             groups = {}
             for _, status, reason, change_id, task_id, provider_id in rows:
-                key = (status, provider_id, change_id if status == "RESUMED" else reason)
+                if status == "CANCELLED" and reason != "HOLD_LIMIT_REACHED":
+                    continue
+                key = (status, provider_id, change_id if status in ("RESUMED", "OVERDUE", "FALLBACK") else reason)
                 groups.setdefault(key, []).append(task_id)
             names = {provider_id: self._service(db, provider_id) for _, provider_id, _ in groups}
         for (status, provider_id, detail), task_ids in groups.items():
@@ -316,11 +338,28 @@ class Integrations:
                     "tasks": task_ids[:20],
                     "text": f"Privora released {plural(len(task_ids), 'held task')} for {who['name']}; they are being delivered."},
                     self.link("changes", detail) if detail else self.link("services", provider_id))
-            else:
+            elif status == "BLOCKED":
                 self.publish("work.blocked", {
                     "provider": who, "reason": detail, "blocked": len(task_ids), "tasks": task_ids[:20],
                     "text": f"Privora blocked {plural(len(task_ids), 'task')} for {who['name']} ({detail})."},
                     self.link("activity"))
+            elif status == "OVERDUE":
+                self.publish("work.overdue", {
+                    "provider": who, "change": {"id": detail} if detail else None, "overdue": len(task_ids),
+                    "tasks": task_ids[:20],
+                    "text": f"{plural(len(task_ids), 'held task')} for {who['name']} passed the hold limit and still "
+                            "wait for a decision."}, self.link("review"))
+            elif status == "FALLBACK":
+                self.publish("work.fallback", {
+                    "provider": who, "change": {"id": detail} if detail else None, "redacted": len(task_ids),
+                    "tasks": task_ids[:20],
+                    "text": f"{plural(len(task_ids), 'held task')} for {who['name']} passed the hold limit; a redacted "
+                            "copy will be sent instead."}, self.link("activity"))
+            else:
+                self.publish("work.stopped", {
+                    "provider": who, "reason": detail, "stopped": len(task_ids), "tasks": task_ids[:20],
+                    "text": f"Privora stopped {plural(len(task_ids), 'held task')} for {who['name']}: they waited past "
+                            "the hold limit. The agents were told and can try something else."}, self.link("activity"))
         return len(rows)
 
     async def _pump_loop(self):
@@ -348,6 +387,45 @@ class Integrations:
                 "event_hub": {"enabled": self.hub is not None},
                 "automation_tokens": {"enabled": bool(self.settings.automation_tokens), "scopes": list(automation.SCOPES)},
                 "notices": {"enabled": self.inbox is not None, "imap": self.poller is not None}}
+
+    # ------------------------------------------------------------ continuity and calendar
+    def _upcoming(self, db):
+        if self.inbox is None:
+            return []
+        return self.inbox.upcoming(db)
+
+    def _calendar_response(self):
+        with self.db_factory() as db:
+            items = calendar_feed.entries(db, self.registry, self._upcoming(db), link=self.link)
+        body = calendar_feed.render(items, calendar_name=f"Privora · {self.registry.workspace.name}")
+        return Response(body, media_type="text/calendar; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="privora-{self.workspace}.ics"',
+                                 "Cache-Control": "no-store"})
+
+    def continuity(self, db):
+        """How held work is kept moving in this workspace, and what that did in the last 24 hours."""
+        from .continuity import BusinessHours
+        from .db import now
+        workspace = self.registry.workspace
+        hours = BusinessHours(workspace)
+        since = now() - timedelta(hours=24)
+        counts = dict(db.execute(select(TaskEvent.status, func.count(func.distinct(TaskEvent.task_id)))
+                                 .where(TaskEvent.at >= since, TaskEvent.status.in_(
+                                     ("HOLD_EXTENDED", "OVERDUE", "FALLBACK", "REDACTED", "FALLBACK_REFUSED", "EXPIRED")))
+                                 .group_by(TaskEvent.status)).all())
+        stopped = db.scalar(select(func.count(func.distinct(TaskEvent.task_id))).where(
+            TaskEvent.at >= since, TaskEvent.status == "CANCELLED", TaskEvent.reason == "HOLD_LIMIT_REACHED")) or 0
+        workflows = [{"id": item.id, "name": item.name, "provider": item.provider, "max_hold_minutes": item.max_hold_minutes,
+                      "when_held_too_long": item.when_held_too_long, "alternatives": list(item.alternatives)}
+                     for item in self.registry.workflows]
+        return {"business_hours": hours.describe(workspace), "open_now": hours.is_open(now()) if hours.enabled else None,
+                "next_opening": hours.next_open(now()).isoformat() if hours.enabled else None,
+                "reroute": workspace.reroute, "redacted_fallback": workspace.redacted_fallback,
+                "review_lead_days": workspace.review_lead_days, "task_ttl_minutes": workspace.task_ttl_minutes,
+                "workflows": workflows,
+                "last_24h": {"kept_overnight": counts.get("HOLD_EXTENDED", 0), "overdue": counts.get("OVERDUE", 0),
+                             "redacted_sent": counts.get("REDACTED", 0), "redaction_refused": counts.get("FALLBACK_REFUSED", 0),
+                             "stopped": stopped, "expired": counts.get("EXPIRED", 0)}}
 
     # ------------------------------------------------------------ routes
     def router(self, admin):
@@ -417,6 +495,81 @@ class Integrations:
                         + (f" Note: {note}" if note else "")}, self.link("services", service_id))
             return {"requested": True, "service": service_id, "version": version, "status": status,
                     "published": published is not None}
+
+        # ---------------------------------------------- keeping work moving, transitions, calendar
+        @router.get("/api/continuity", dependencies=[Depends(admin)])
+        async def continuity():
+            with self.db_factory() as db:
+                return jsonable_encoder(self.continuity(db))
+
+        @router.get("/api/transitions", dependencies=[Depends(admin)])
+        async def transitions():
+            with self.db_factory() as db:
+                return jsonable_encoder({"transitions": planning.overview(db, self.registry, link=self.link)})
+
+        @router.get("/api/transitions/{service_id}", dependencies=[Depends(admin)])
+        async def transition(service_id: str):
+            try:
+                with self.db_factory() as db:
+                    return jsonable_encoder(planning.plan(db, self.registry, service_id, link=self.link))
+            except planning.PlanError as error:
+                raise HTTPException(error.status, str(error)) from None
+
+        @router.post("/api/transitions/{service_id}/deletion-requests", dependencies=[Depends(self.session_mutation)])
+        async def draft_deletion(service_id: str):
+            try:
+                with self.db_factory.begin() as db:
+                    notice = planning.notice_for(db, service_id)
+                    row = planning.draft_deletion(db, self.registry, service_id, created_by="admin",
+                                                  effective=notice.effective_date if notice else None)
+                    view = planning.request_view(row)
+            except planning.PlanError as error:
+                raise HTTPException(error.status, str(error)) from None
+            return jsonable_encoder(view)
+
+        @router.get("/api/deletion-requests", dependencies=[Depends(admin)])
+        async def deletion_requests():
+            with self.db_factory() as db:
+                return jsonable_encoder([planning.request_view(row) for row in planning.open_requests(db)])
+
+        @router.post("/api/deletion-requests/{request_id}", dependencies=[Depends(self.session_mutation)])
+        async def update_deletion(request_id: str, body: DeletionUpdate):
+            try:
+                with self.db_factory.begin() as db:
+                    row = planning.update_deletion(db, request_id, status=body.status, recipient=body.recipient,
+                                                   body=body.body, note=body.note)
+                    view = planning.request_view(row)
+                    service = db.get(Service, row.service_id)
+            except planning.PlanError as error:
+                raise HTTPException(error.status, str(error)) from None
+            if body.status == "SENT":
+                name = service.name if service else view["service_id"]
+                self.publish("deletion.requested", {
+                    "provider": {"id": view["service_id"], "name": name}, "request_id": view["id"],
+                    "requests": view["task_count"], "follow_up_on": view["follow_up_on"],
+                    "text": f"A deletion request for {view['task_count']} requests was sent to {name}. "
+                            f"Follow up on {view['follow_up_on']} if there's no answer."},
+                    self.link("transitions", view["service_id"]))
+            return jsonable_encoder(view)
+
+        @router.get("/api/calendar", dependencies=[Depends(admin)])
+        async def calendar():
+            with self.db_factory() as db:
+                items = calendar_feed.entries(db, self.registry, self._upcoming(db), link=self.link)
+            return jsonable_encoder({"events": [item | {"date": item["date"].isoformat()} for item in items],
+                                     "subscribe": bool(self.settings.calendar_token)})
+
+        @router.get("/api/calendar.ics", dependencies=[Depends(admin)])
+        async def calendar_file():
+            return self._calendar_response()
+
+        @router.get("/api/calendar/feed.ics")
+        async def calendar_feed_for_apps(key: str = ""):
+            """For calendar apps, which can't send headers. Off unless LIVE_CALENDAR_TOKEN is set; a wrong key is 404."""
+            token = self.settings.calendar_token
+            if not token or not key or not secrets.compare_digest(key.encode(), token.encode()):
+                raise HTTPException(404, "Not found")
+            return self._calendar_response()
 
         @router.post("/api/notices", dependencies=[Depends(self.scoped("refresh"))])
         async def receive_notice(body: NoticeInput, request: Request):
