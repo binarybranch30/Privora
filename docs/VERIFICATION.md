@@ -379,3 +379,6 @@ Run on branch `claude/brownie-observability-38aeae`, branched from `master` at `
   - "calm motion…" timed out: with the tenth nav link, the rail's footer (the Full motion switch) ended up below the 1280×720 window with Linux fonts. It fit with macOS fonts, which is why the local run passed. The rail now uses tighter spacing on screens up to 820 px tall and scrolls when it still doesn't fit.
   - "reduced motion…" saw a KPI bump animation (shortened to 0.01 ms) still running at the instant it checked. That's on the Overview, which this branch doesn't change.
   - After the fix, `npm --prefix frontend run e2e` locally: 16 passed.
+- **Second CI run (`127bd9b`):** the rail fix worked, and the Full motion click went through. "calm motion…" then failed on 21 animations caught running on the Overview: row-in, stamp, door ring, bar drop and the KPI bump. Calm motion shortens these to 0.01 ms, and the snapshot landed in the same frame as a live decision from the running workload.
+  - `runningAnimations` in `frontend/e2e/audit.ts` now ignores animations whose active duration is 1 ms or less. Infinite and real-length animations still fail the check.
+  - Local `npm --prefix frontend run e2e` afterwards: 16 passed.

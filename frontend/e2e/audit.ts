@@ -127,8 +127,11 @@ export async function smallNumbers(page: Page, scope: string, min = 14) {
 
 /** Animations still running on their own (CSS or Web Animations). Calm motion should leave none. */
 export async function runningAnimations(page: Page) {
+  // Calm motion shortens every animation to .01 ms rather than removing it, so a live decision that lands in
+  // the same frame as this snapshot (likely on a slow CI runner) shows one "running". Only animations that
+  // actually last (longer than 1 ms, including infinite ones) count.
   return page.evaluate(() => document.getAnimations()
-    .filter(animation => animation.playState === "running")
+    .filter(animation => animation.playState === "running" && Number(animation.effect?.getComputedTiming().activeDuration ?? Infinity) > 1)
     .map(animation => {
       const target = (animation.effect as KeyframeEffect | null)?.target as Element | null;
       const name = (animation as CSSAnimation).animationName ?? "web-animation";
