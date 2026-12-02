@@ -427,7 +427,7 @@ function CalendarPanel({ workspace, now }: { workspace: string; now: number }) {
           <span className="faint">{KIND[item.kind] ?? item.kind}</span></span>
       </li>)}</ul>}
     {data && <p className="faint tr-small">{data.subscribe
-      ? <>Calendar apps can subscribe so these dates stay current: use <code>/api/ws/{workspace}/calendar/feed.ics?key=</code> on this dashboard’s address, followed by the <code>LIVE_CALENDAR_TOKEN</code> from this workspace’s env file.</>
+      ? <>Calendar apps can subscribe so these dates stay current: use <code>/api/calendar/feed.ics?key=</code> on the public gateway’s address (see <code>docs/INTEGRATIONS_SETUP.md</code>), followed by the <code>LIVE_CALENDAR_TOKEN</code> from this workspace’s env file.</>
       : <>To let calendar apps subscribe and stay current, set <code>LIVE_CALENDAR_TOKEN</code> in this workspace’s env file and restart it. Until then, download the file.</>}</p>}
   </section>;
 }

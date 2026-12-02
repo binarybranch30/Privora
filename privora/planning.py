@@ -235,7 +235,7 @@ def plan(db, registry, service_id, *, link=lambda *parts: None, today=None):
         people = sorted({item["actor_name"] for item in workflows})
         add("people", "Tell the people whose work will wait",
             f"{', '.join(people)}: {traffic['confidential']} confidential requests to {service.name} in the last "
-            f"{traffic['days']} days (about {traffic['confidential_per_day']} a day).", "INFO")
+            f"{traffic['days']} days (about {traffic['confidential_per_day']:g} a day).", "INFO")
     if sent["tasks"] and (problems or holding or retroactive or outcome == "UNKNOWN"):
         latest = requests[0] if requests else None
         status = ("DONE" if latest and latest.status in ("SENT", "CONFIRMED") else
