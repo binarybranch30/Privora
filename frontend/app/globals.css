@@ -1279,3 +1279,47 @@ code { font-family: var(--mono); font-size: .92em; padding: 1px 5px; border-radi
   .monitor-table td[data-label]:not([data-label="Status"])::before { content: attr(data-label); display: block; font-size: 12px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; }
   .panel.table-wrap:has(.monitor-table) { padding: 4px 8px; }
 }
+
+/* Observability (Brownie Challenge 3): request metrics measured by the instance itself. */
+.obs-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; margin: -14px 0 16px; }
+.obs-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.obs-kpis .value .unit { font-size: .45em; font-weight: 500; letter-spacing: 0; color: var(--ink-2); }
+.obs-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+.obs-charts h2, .obs-section h2 { margin-bottom: 12px; }
+.obs-section { margin-bottom: 18px; }
+.obs-legend { gap: 6px 14px; margin-bottom: 10px; }
+.obs-chart { display: block; width: 100%; height: 140px; overflow: visible; border-bottom: 1px solid var(--line-strong); }
+.obs-chart .grid { stroke: var(--line); stroke-dasharray: 3 3; stroke-width: 1; }
+.obs-chart .hit { fill: transparent; }
+.obs-chart .hit:hover { fill: color-mix(in oklab, var(--brand) 8%, transparent); }
+.obs-chart .bar.ok { fill: var(--brand); opacity: .8; }
+.obs-chart .bar.hold { fill: var(--hold); }
+.obs-chart .bar.block { fill: var(--block); }
+.obs-chart .live .bar.ok { opacity: 1; }
+.obs-chart .idle { fill: var(--line-strong); }
+.obs-chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.obs-chart .line.avg { stroke: var(--brand); }
+.obs-chart .line.p95 { stroke: var(--hold); stroke-dasharray: 5 3; }
+.obs-axis { display: flex; justify-content: space-between; margin-top: 6px; font: 12px var(--mono); color: var(--ink-3); }
+.obs-axis .now { color: var(--brand-deep); font-weight: 600; }
+.obs-route { font: 13px var(--mono); overflow-wrap: anywhere; word-break: break-word; }
+.table .r, .table th.r { text-align: right; }
+.obs-log td { padding-top: 9px; padding-bottom: 9px; }
+.obs-when { display: none; }
+.obs-more { margin-top: 10px; }
+@media (max-width: 1200px) { .obs-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1000px) { .obs-charts { grid-template-columns: minmax(0, 1fr); } }
+/* Phones: one stacked card per endpoint instead of a table that scrolls sideways. */
+@media (max-width: 760px) {
+  .obs-kpis { grid-template-columns: minmax(0, 1fr); }
+  .obs-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .obs-table, .obs-table tbody { display: block; }
+  .obs-table tr { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px 10px; padding: 12px 10px; border-bottom: 1px solid var(--line); }
+  .obs-table tbody tr:last-child { border-bottom: 0; }
+  .obs-table th[scope="row"], .obs-table td { display: block; padding: 0; border: 0; text-align: left; }
+  .obs-table th[scope="row"] { grid-column: 1 / -1; }
+  .obs-table td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; }
+  .panel.table-wrap:has(.obs-table) { padding: 4px 8px; }
+  .obs-log th, .obs-log td { padding-left: 6px; padding-right: 6px; }
+  .obs-when { display: block; font-size: 12px; margin-top: 2px; }
+}

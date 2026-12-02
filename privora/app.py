@@ -42,6 +42,7 @@ from .discovery import DiscoveryError, discover as discover_terms, start_url
 from .live_fetch import FetchError, SiteScope, fetch_live_policy, fixture_url, permitted_url, registrable_domain
 from .live_models import LiveIdentity, LiveResource, LiveReview, LiveSource
 from .mcp_common import locked_service
+from .observability import RequestMetrics, RequestMetricsMiddleware
 from .models import Actor, PolicyClaim, RuleVersion, Task, TaskEvent, Workflow, WorkloadSession
 from .policy_state import (apply_rule_change, approve_current, current_requirements, record_observation, revoke_current,
                            version_row, version_states)
@@ -480,6 +481,12 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    # Request metrics for the observability page. Added after the MCP check so it is the outer layer
+    # and also times requests that check refuses.
+    metrics = RequestMetrics()
+    app.state.metrics = metrics
+    app.add_middleware(RequestMetricsMiddleware, metrics=metrics, routes=app)
+
     def admin(request: Request):
         if has_session(request) or integrations.token_read(request):   # a read-scoped automation token may GET
             return
@@ -535,6 +542,11 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                     for name in EXTENDED_DIMENSIONS] if states else [],
             "tasks": counts,
         }
+
+    @app.get("/api/observability", dependencies=[Depends(admin)])
+    async def observability(minutes: int = 5):
+        """Live request metrics for this instance: traffic per minute, failures, latency, active clients."""
+        return metrics.snapshot(minutes)
 
     @app.get("/api/workspace", dependencies=[Depends(admin)])
     async def workspace():

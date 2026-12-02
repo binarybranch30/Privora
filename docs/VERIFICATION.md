@@ -353,3 +353,25 @@ Run on branch `feat/switch-on-approved-features`. Every new default is listed in
 - **Not run:**
   - Frontend lint and build, because no frontend code changed.
   - `ruff`, because it isn't installed in the venv.
+
+## 2026-12-02: Brownie Challenge 3, observability dashboard
+
+Run on branch `claude/brownie-observability-38aeae`, branched from `master` at `fddb5d4`, on macOS with local PostgreSQL on port 25439.
+
+- **`pytest tests/test_observability.py`:** 8 passed. The tests drive real requests through the app (sign-in, overview, a missing task, an unknown path, MCP without a credential, a real MCP tool call with an actor token, a route that raises) and check:
+  - exact request counts;
+  - 4xx and 5xx counts and rates;
+  - average and P95 latency;
+  - route templates instead of raw IDs;
+  - active clients by kind;
+  - that this page's own polling is excluded;
+  - that no admin secret, cookie or token appears in the response or in the stored state.
+  
+  The unit tests at the end use a fake clock to check minute buckets, the nearest-rank P95, active-client expiry after 5 minutes, and the latency-sample caps.
+- **`pytest -q` (full suite, `TEST_DATABASE_URL` on the local PostgreSQL):** 1545 passed.
+- **`npm --prefix frontend run lint`:** clean. **`npx tsc --noEmit`:** clean. **`npm --prefix frontend run build`:** compiled.
+- **`npm --prefix frontend run e2e`:** 16 passed.
+  - The new test opens Observability, requests a missing task through the Next proxy, and waits until the failed-request tile goes up. It then checks that the log shows `GET /api/tasks/{task_id}` without the raw ID.
+  - Observability is in the page list, so the WCAG contrast checks (light and dark) and the 375 px and 768 px layout checks also cover it.
+  - The final run also included a temporary screenshot spec (17 passed in total), which I deleted afterwards. I looked at the screenshots at 1440 px (light and dark) and 375 px.
+- **Not run:** the page against the long-running local stack on :3000, and screen readers by hand.
