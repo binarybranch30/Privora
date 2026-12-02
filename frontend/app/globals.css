@@ -1451,3 +1451,67 @@ details.tr-more summary:hover { color: var(--ink-2); }
 @media (max-width: 760px) { .more-topics .table th, .more-topics .table td { padding-left: 6px; padding-right: 6px; } }
 /* Upcoming changes: vendor emails, across the full width under the two cards. */
 .tr-notices { grid-column: 1 / -1; }
+/* Fallbacks: each workflow's route as a small branching flow. The lit path is where work goes now. */
+.page-head .fb-counts { margin-top: 8px; font-size: 14px; }
+.page-head .fb-counts code { overflow-wrap: anywhere; }
+.page-head .fb-off { margin-top: 8px; font-size: 14px; color: var(--hold-deep); }
+.fb-section { margin-top: 28px; }
+.fb-section + .fb-section { margin-top: 40px; }
+.fb-section > h2 { font-size: 17px; margin-bottom: 14px; }
+.fb-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 16px; }
+.fb-card { padding: 22px 24px; display: grid; gap: 14px; container-type: inline-size; min-width: 0;
+  transition: border-color .4s var(--ease), background-color .4s var(--ease); }
+.fb-card.waiting { border-color: var(--svc-review-stroke); }
+.fb-flow { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); column-gap: 56px; align-items: start; max-width: 760px; }
+.fb-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 0; }
+.fb-path { fill: none; stroke: var(--line-strong); stroke-width: 1.5; stroke-dasharray: 4 6; stroke-linecap: round;
+  transition: stroke .4s var(--ease), stroke-width .4s var(--ease), stroke-dasharray .4s var(--ease); }
+.fb-path.lit { stroke: var(--brand); stroke-width: 2.5; stroke-dasharray: 10 0; }
+.fb-dot { fill: var(--brand); stroke: var(--surface-solid); stroke-width: 1.5; }
+.fb-dots { animation: fb-dots-in .4s var(--ease) both; }
+@keyframes fb-dots-in { from { opacity: 0; } }
+.fb-node { position: relative; z-index: 1; display: grid; gap: 5px; align-content: start; min-width: 0; min-height: 84px; padding: 10px 13px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface-solid);
+  transition: border-color .4s var(--ease), box-shadow .4s var(--ease); }
+.fb-stops { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; min-width: 0; }
+.fb-stop.hold { border-color: var(--svc-review-stroke); }
+.fb-stop.block { border-color: var(--block); }
+.fb-stop.active { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+.fb-role { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-3); }
+.fb-now { color: var(--brand-deep); }
+.fb-name { font-size: 15px; overflow-wrap: anywhere; }
+.fb-who { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.fb-who-text { display: grid; gap: 1px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.fb-tag { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 500; line-height: 1.6;
+  transition: background-color .4s var(--ease), color .4s var(--ease); }
+.fb-tag.allow { color: var(--allow-deep); background: var(--allow-soft); }
+.fb-tag.hold { color: var(--hold-deep); background: var(--hold-soft); }
+.fb-tag.block { color: var(--block-deep); background: var(--block-soft); }
+.fb-sentence { font-size: 15px; line-height: 1.55; max-width: 70ch; }
+.fb-figures { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; color: var(--ink-2); }
+.fb-figures b { font-weight: 600; color: var(--ink); }
+.fb-figures .hold-ink b { color: var(--hold-deep); }
+.fb-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.fb-list li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 6px 18px; align-items: center;
+  padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.fb-list li:last-child { border-bottom: 0; }
+.fb-list-name { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-width: 0; }
+/* Narrow cards: the agent on top and a trunk running down to each stop. */
+@container (max-width: 480px) {
+  .fb-flow { grid-template-columns: minmax(0, 1fr); row-gap: 14px; }
+  .fb-stops { padding-left: 44px; }
+  .fb-node { min-height: 0; }
+}
+@media (max-width: 760px) {
+  .fb-card { padding: 18px 16px; }
+  .fb-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .fb-list li > .muted { grid-column: 1; }
+}
+/* Overview: a quiet line when a workflow's work is on a backup. */
+.fb-notice { display: flex; align-items: center; gap: 12px; padding: 13px 18px; margin-bottom: 18px; font-size: 14px; color: var(--ink-2);
+  text-decoration: none; transition: border-color .2s; }
+.fb-notice:hover { border-color: var(--brand-2); }
+.fb-notice:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.fb-notice strong { color: var(--ink); font-weight: 600; }
+.fb-notice-icon { flex: none; color: var(--brand-deep); }
+.fb-notice-text { display: grid; gap: 3px; flex: 1; min-width: 0; overflow-wrap: anywhere; }

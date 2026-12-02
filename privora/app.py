@@ -608,6 +608,54 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                                           .where(TaskEvent.status == "REROUTED", TaskEvent.at >= day)) or 0,
             })
 
+    @app.get("/api/fallbacks", dependencies=[Depends(admin)])
+    async def fallbacks():
+        """Each workflow's route: its own provider, then its pre-approved backups, each decided by the engine now
+        (read-only), and where confidential work goes at this moment. Plus what moved in the last day."""
+        day = now() - timedelta(days=1)
+        with db_factory() as db:
+            names = {service.id: service.name for service in db.scalars(select(Service))}
+            people = {actor.id: actor.display_name for actor in db.scalars(select(Actor))}
+            moved_counts = {}
+            # Tasks now with a provider other than their workflow's own were moved there by rerouting.
+            for workflow_id, _, target in db.execute(
+                    select(Task.workflow_id, Workflow.provider_id, Task.provider_id)
+                    .join(Workflow, Workflow.id == Task.workflow_id)
+                    .where(Task.updated_at >= day, Task.provider_id != Workflow.provider_id)).all():
+                moved_counts.setdefault(workflow_id, {}).setdefault(target, 0)
+                moved_counts[workflow_id][target] += 1
+            held = dict(db.execute(select(Task.workflow_id, func.count()).where(Task.status == "WAITING_POLICY")
+                                   .group_by(Task.workflow_id)).all())
+            routes = []
+            for config in registry.workflows:
+                documents = [db.get(LiveResource, rid) for rid in config.resources]
+                sample = next((doc for doc in documents if doc is not None and doc.classification == "CONFIDENTIAL"),
+                              next((doc for doc in documents if doc is not None), None))
+                if sample is None:
+                    continue
+                stops = []
+                for position, provider_id in enumerate([config.provider, *config.alternatives]):
+                    decision, _ = evaluate(db, registry, provider_id=provider_id, resource=sample)
+                    stops.append({"id": provider_id, "name": names.get(provider_id, provider_id),
+                                  "role": "primary" if position == 0 else "backup", "position": position,
+                                  "decision": decision.decision, "reason": decision.reason, "active": False})
+                usable = [stop for stop in stops if stop["decision"] == "ALLOW"
+                          and (stop["role"] == "primary" or registry.workspace.reroute)]
+                if usable:
+                    usable[0]["active"] = True
+                state = ("PRIMARY" if usable and usable[0]["role"] == "primary" else
+                         "BACKUP" if usable else "WAITING")
+                routes.append({"id": config.id, "name": config.name,
+                               "actor": {"id": config.actor, "name": people.get(config.actor, config.actor)},
+                               "classification": sample.classification, "route": stops, "state": state,
+                               "active": usable[0]["id"] if usable else None, "held_now": held.get(config.id, 0),
+                               "moved_24h": moved_counts.get(config.id, {}),
+                               "max_hold_minutes": config.max_hold_minutes, "when_held_too_long": config.when_held_too_long})
+        routes.sort(key=lambda item: (len(item["route"]) == 1, item["state"] == "PRIMARY", item["name"]))
+        return jsonable_encoder({"reroute": registry.workspace.reroute, "workflows": routes,
+                                 "with_backup": sum(len(item["route"]) > 1 for item in routes),
+                                 "without_backup": sum(len(item["route"]) == 1 for item in routes)})
+
     @app.get("/api/agents/recent", dependencies=[Depends(admin)])
     async def recent_agents(seconds: int = 300):
         """People whose agents called Privora's MCP tools recently, and which tools. From memory since the instance

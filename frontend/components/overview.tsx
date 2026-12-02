@@ -7,6 +7,7 @@ import { useEvents } from "@/lib/events";
 import { ago, reason, stance } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
 import { useCalm } from "@/lib/motion";
+import { FallbackNotice } from "./fallbacks";
 import { GateScene } from "./gate-scene";
 import { MonitorBanner } from "./monitor";
 import { PolicyBoard } from "./policy-board";
@@ -74,6 +75,7 @@ export function OverviewView({ workspace, overview, refresh, openTask }: {
       <Kpi kind="neutral" label="Services approved" value={approved} sub={`of ${providers.length} watched`} />
       <PulseTile workspace={workspace} />
     </section>
+    <FallbackNotice workspace={workspace} />
 
     {sandbox ? <GateScene workspace={workspace} overview={overview} /> : <PolicyBoard workspace={workspace} overview={overview} refresh={refresh} />}
 

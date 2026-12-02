@@ -411,3 +411,19 @@ Run on branch `feat/visualize-features`.
 - **`npm run lint` and `build`:** clean.
 - **`npm run e2e`:** 16 passed (WCAG contrast in both themes, 375 px and 768 px layouts, the 14 px projector check). The first run flagged the new chip at 13 px; it is now 14 px.
 - **Not covered by e2e:** a held task with a hold limit, and the vendor-email list with real rows.
+
+## 2026-12-02 · A backup code reviewer and a Fallbacks view
+
+Run on branch `feat/fallbacks`.
+
+- **ReviewLoop:** a new fictional code-review service with terms that meet the rule (`policy_site/baselines/reviewloop.md`, which reads cleanly in `check_baselines`). It's listed as `alternatives` for `riya-code-review` and `dev-sdk-review`.
+- **`GET /api/fallbacks`:** each workflow's own provider, then its backups, each decided by the engine now (read-only); which one gets work right now; and what moved in the last day.
+- **Dashboard:** a "Fallbacks" section showing each route as a flow with the active path lit, plus an Overview card while a fallback is active.
+- **`scripts/demo_fire.py break|fix <provider>`:** demo cues that edit the local Policy Sandbox site.
+- **`pytest -q`:** 1707 passed. New: `tests/test_sandbox_services.py::test_codepilot_held_work_moves_to_reviewloop`, which uses the real Sandbox file and site, and `tests/test_visualize.py::test_fallback_routes_show_where_work_goes_now`, which covers the primary, backup and waiting states. Tests that counted nine services now count from the registry.
+- **`npm run lint` and `build`:** clean.
+- **`npm run e2e`:** 16 passed. `demo.spec.ts` now tells the fallback story:
+  1. the judge edits CodePilot, and work is delivered by ReviewLoop marked as moved from CodePilot;
+  2. the judge breaks ReviewLoop too, and confidential work is held;
+  3. CodePilot is approved with evidence, and all held work is delivered.
+- **Not run:** `demo_fire.py break|fix` against the live demo stack. Its sign-in and editor parsing were checked only by reading the code.

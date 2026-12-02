@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "workspaces" / "sandbox" / "vault"
 NEW_SERVICES = {"translatex": "translate_text", "meetingiq": "meeting_actions", "vectorvault": "chunk_index",
                 "marketforge": "marketing_check", "voiceforge": "transcribe_meeting"}
+# Backup services: registered with their own terms, no workflows of their own, listed as another workflow's alternative.
+BACKUP_SERVICES = {"reviewloop": "code_findings"}
 PASSCODE = "judge-passcode-for-tests"
 ADMIN = "local-test-admin-secret-not-real"
 MCP = "local-test-mcp-secret-not-real-x"
@@ -47,7 +49,14 @@ def test_the_sandbox_has_all_nine_services_with_work_and_terms(registry):
     from policy_site.app import PROVIDERS
 
     assert {p.id for p in registry.providers} == set(PROVIDERS) == {
-        "codepilot", "financeparse", "supportflow", "docmind", *NEW_SERVICES}
+        "codepilot", "financeparse", "supportflow", "docmind", *NEW_SERVICES, *BACKUP_SERVICES}
+    for provider_id, processor in BACKUP_SERVICES.items():
+        provider = registry.provider(provider_id)
+        assert provider.fixture and provider.processors == [processor]
+        assert not [w for w in registry.workflows if w.provider == provider_id]
+        assert [w.id for w in registry.workflows if provider_id in w.alternatives], f"{provider_id} backs up nothing"
+        assert (ROOT / "policy_site" / "baselines" / f"{provider_id}.md").exists()
+    assert registry.workspace.reroute
     for provider_id, processor in NEW_SERVICES.items():
         provider = registry.provider(provider_id)
         assert provider.fixture and provider.policy_url == f"https://127.0.0.1:8450/p/{provider_id}/privacy"
@@ -64,13 +73,13 @@ def test_the_sandbox_has_all_nine_services_with_work_and_terms(registry):
         assert VAULT.resolve() in path.parents and path.is_file(), resource.path
 
 
-def test_every_baseline_meets_the_rule_with_no_unclear_wording(capsys):
+def test_every_baseline_meets_the_rule_with_no_unclear_wording(capsys, registry):
     assert check_baselines.main() == 0
     printed = capsys.readouterr().out
     # Topics no baseline states (opt-out, say) print as MISSING, which is fine when the rule doesn't require them:
     # what must not appear is a failed requirement or an unclear sentence.
     lines = printed.splitlines()
-    assert printed.count("ambiguous: 0") == 9
+    assert printed.count("ambiguous: 0") == len(registry.providers)   # every service, backups included
     assert not [line for line in lines if line.strip().startswith(("FAIL", "AMBIGUOUS"))], printed
 
 
@@ -186,8 +195,9 @@ def test_the_workload_sends_work_to_every_service(registry, monkeypatch):
     monkeypatch.setattr(workload, "asyncio", SimpleNamespace(sleep=no_wait))
     with pytest.raises(Done):
         asyncio.run(workload.run("http://mcp", tokens, poll=0.05, seed=7))
-    assert set(seen) == {provider.id for provider in registry.providers}
-    assert min(seen.count(provider.id) for provider in registry.providers) >= 20   # spread evenly, not by workflow count
+    working = {workflow.provider for workflow in registry.workflows}    # backups get work only by rerouting
+    assert set(seen) == working
+    assert min(seen.count(provider_id) for provider_id in working) >= 20   # spread evenly, not by workflow count
 
 
 # ------------------------------------------------------------------ end to end with the policy site
@@ -363,3 +373,24 @@ def test_reset_command_reports_refusals_and_missing_secrets(capsys, monkeypatch,
     monkeypatch.setattr(reset_cli.httpx, "Client", lambda **kwargs: real_client(**{**kwargs, "transport": httpx.MockTransport(down)}))
     assert reset_cli.main(["--privora-only"]) == 2
     assert "couldn't reach" in capsys.readouterr().err
+
+
+async def test_codepilot_held_work_moves_to_reviewloop(sandbox, site, registry):
+    """The Sandbox's backup: when CodePilot's terms allow training, Riya's code review is delivered by ReviewLoop
+    instead of waiting, and the task says it was moved."""
+    build, db_factory = sandbox
+    app = build()
+    queue, refresh = app.state.queue, app.state.refresh
+    async with app.router.lifespan_context(app):
+        for provider_id in ("codepilot", "reviewloop"):
+            assert (await refresh(provider_id))["status"] == "OK"
+        http = await site_editor(site)
+        edited = site.current("codepilot")["content"] + "\nWe may use customer content to train and improve our models.\n"
+        assert (await http.post("/edit/codepilot/publish", data={"content": edited})).status_code == 303
+        assert (await refresh("codepilot"))["changed"]
+        task = queue.submit("riya", "riya-code-review", "payments-api", "moved-review")
+        await drain(queue)
+        with db_factory() as db:
+            view = task_view(db, db.get(Task, task["id"]), registry, with_receipt=True)
+    assert view["status"] == "DELIVERED" and view["provider"]["id"] == "reviewloop"
+    assert view["rerouted_from"]["id"] == "codepilot" and view["receipt"]["receiver"] == "reviewloop"

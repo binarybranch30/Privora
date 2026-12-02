@@ -75,6 +75,8 @@ PROVIDERS = {
     "vectorvault": {"name": "VectorVault", "tagline": "Managed search indexes for your documents", "accent": "#9be15d"},
     "marketforge": {"name": "MarketForge", "tagline": "Marketing copy, checked before it ships", "accent": "#ffcf5c"},
     "voiceforge": {"name": "VoiceForge", "tagline": "Transcripts and voice notes for recorded meetings", "accent": "#ff8f6b"},
+    # A second code reviewer: the Sandbox's pre-approved backup for CodePilot's workflows (rerouting).
+    "reviewloop": {"name": "ReviewLoop", "tagline": "Pull-request review you can switch to", "accent": "#6fd3c1"},
 }
 
 SUGGESTIONS = [
