@@ -28,4 +28,5 @@ export async function open(page: Page, view: string, heading?: string | RegExp) 
 export type Overview = { counts: Record<string, number>; waiting: number; workload: { active: boolean };
   providers: { id: string; name: string; status: string; fetch_status: string; current_version: number | null }[] };
 export type Task = { id: string; status: string; reason: string | null; updated_at: string; delivered_at: string | null;
-  provider: { id: string }; resource: { classification: string } };
+  provider: { id: string }; resource: { classification: string }; rerouted_from?: { id: string } | null;
+  receipt?: { receiver: string | null } | null };

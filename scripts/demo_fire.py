@@ -3,6 +3,11 @@
     uv run python scripts/demo_fire.py notice [provider] [days]   a fictional "we're changing our terms" email
     uv run python scripts/demo_fire.py brief                      the spoken briefing, played on this Mac
     uv run python scripts/demo_fire.py test                       a test event through the event hub (n8n → Slack)
+    uv run python scripts/demo_fire.py break [provider]           add "we may train on your data" to its terms
+    uv run python scripts/demo_fire.py fix [provider]             restore its original terms
+
+`break codepilot` is the fallback demo: CodePilot's terms stop meeting the rule, so Riya's code review moves to
+ReviewLoop (Fallbacks on the dashboard). `fix codepilot` puts the original terms back and work returns to CodePilot.
 
 `notice` sends a vendor email for one of the Sandbox's fictional services (default: DocMind, effective in 18 days).
 Privora matches the sender, finds the date and adds it to Upcoming changes and the calendar feed. The event hub
@@ -18,11 +23,16 @@ import uuid
 from datetime import date, timedelta
 from pathlib import Path
 
+import html
+import re
+
 import httpx
 from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://127.0.0.1:8002"
+SITE = "https://127.0.0.1:8450"
+TRAINING = "We may use customer content to train and improve our models."
 NAMES = {"codepilot": "CodePilot", "financeparse": "FinanceParse", "supportflow": "SupportFlow", "docmind": "DocMind",
          "translatex": "TranslateX", "meetingiq": "MeetingIQ", "vectorvault": "VectorVault", "marketforge": "MarketForge",
          "voiceforge": "VoiceForge"}
@@ -79,6 +89,36 @@ def brief():
     play(http, text.get("id") or "brief")
 
 
+def site_editor(provider):
+    """Sign in to the local Policy Sandbox site as a demo editor; returns (client, current terms, base revision)."""
+    passcode = dotenv_values(ROOT / "secrets" / "policy-site.env")["POLICY_SITE_PASSCODE"]
+    site = httpx.Client(base_url=SITE, verify=str(ROOT / "certs" / "policy-site.crt"), timeout=30)
+    signed = site.post("/login", data={"passcode": passcode, "label": "Demo cue", "next": f"/edit/{provider}"})
+    if signed.status_code not in (200, 303):        # 303: signed in, sent on to the editor
+        signed.raise_for_status()
+    page = site.get(f"/edit/{provider}").text
+    content = html.unescape(re.search(r'<textarea name="content"[^>]*>(.*?)</textarea>', page, re.S).group(1))
+    base = re.search(r'name="base" value="(\d+)"', page)
+    return site, content, base.group(1) if base else ""
+
+
+def break_terms(provider="codepilot"):
+    site, content, base = site_editor(provider)
+    if TRAINING in content:
+        print(f"{NAMES.get(provider, provider)}'s terms already allow training.")
+        return
+    reply = site.post(f"/edit/{provider}/publish", data={"content": content.rstrip() + "\n\n" + TRAINING + "\n",
+                                                          "note": "Demo: training allowed", "base": base})
+    print(f"{NAMES.get(provider, provider)} now says: \"{TRAINING}\" ({reply.status_code})")
+    print("  Within ~5 s: confidential work is held, or moves to its backup. Look at: Fallbacks · Overview · Slack")
+
+
+def fix_terms(provider="codepilot"):
+    site, _, base = site_editor(provider)
+    reply = site.post(f"/edit/{provider}/revert", data={"base": base})
+    print(f"{NAMES.get(provider, provider)}'s original terms are back ({reply.status_code}). Work returns to it within ~5 s.")
+
+
 def test():
     http = session()
     print("Test event to n8n:", http.post("/api/integrations/test", json={"target": "n8n"}).json())
@@ -86,4 +126,5 @@ def test():
 
 if __name__ == "__main__":
     command, *args = sys.argv[1:] or ["notice"]
-    {"notice": notice, "brief": brief, "test": test}.get(command, lambda *_: print(__doc__))(*args)
+    {"notice": notice, "brief": brief, "test": test, "break": break_terms, "fix": fix_terms}.get(
+        command, lambda *_: print(__doc__))(*args)

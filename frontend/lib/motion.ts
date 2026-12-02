@@ -41,3 +41,18 @@ export function setCalm(calm: boolean) {
 export function useCalm() {
   return useSyncExternalStore(subscribe, read, () => false);
 }
+
+function systemReduced() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function subscribeSystem(listener: () => void) {
+  const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+}
+
+/** True when the system asks for reduced motion, even if the viewer chose full motion here. */
+export function useSystemReduced() {
+  return useSyncExternalStore(subscribeSystem, systemReduced, () => false);
+}

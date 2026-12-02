@@ -231,3 +231,25 @@ export type Observability = {
   series: MinuteStats[]; routes: RouteStats[]; recent: RequestLogEntry[];
   excluded: { route: string; requests: number }; lifetime: { requests: number; excluded: number };
 };
+
+// ------------------------------------------------------------ fallbacks (pre-approved backups)
+
+export type FallbackStop = {
+  id: string; name: string; role: "primary" | "backup"; position: number;
+  decision: "ALLOW" | "REVIEW_REQUIRED" | "BLOCK"; reason: string;
+  /** True for the one stop confidential work goes to right now. */
+  active: boolean;
+};
+
+export type FallbackWorkflow = {
+  id: string; name: string; actor: { id: string; name: string }; classification: "CONFIDENTIAL" | "PUBLIC";
+  /** The workflow's own provider first, then its backups in order. */
+  route: FallbackStop[];
+  state: "PRIMARY" | "BACKUP" | "WAITING"; active: string | null; held_now: number;
+  /** Tasks moved to each backup in the last 24 hours, by provider id. */
+  moved_24h: Record<string, number>;
+  max_hold_minutes: number | null; when_held_too_long: HoldAction;
+};
+
+/** GET /api/fallbacks: each workflow's route and where its work goes now. Workflows with backups come first. */
+export type Fallbacks = { reroute: boolean; with_backup: number; without_backup: number; workflows: FallbackWorkflow[] };

@@ -133,6 +133,18 @@ policy_url = "https://127.0.0.1:8450/p/voiceforge/privacy"
 fixture = true
 processors = ["transcribe_meeting"]
 
+# A second code reviewer with its own terms. It has no workflows of its own: it is the pre-approved backup that
+# CodePilot's held code-review work moves to (workspace reroute = true), when ReviewLoop's terms meet the rule.
+[[providers]]
+id = "reviewloop"
+privacy_contact = "privacy@reviewloop.example"
+name = "ReviewLoop"
+category = "Code review"
+description = "Backup pull-request reviewer: security and quality findings. Takes CodePilot's work when CodePilot is held."
+policy_url = "https://127.0.0.1:8450/p/reviewloop/privacy"
+fixture = true
+processors = ["code_findings"]
+
 [[actors]]
 id = "riya"
 name = "Riya Sharma"
@@ -318,7 +330,8 @@ title = "Interview feedback · candidate 2207"
 # --- Workflows: which employee sends which documents to which service.
 [[workflows]]
 id = "riya-code-review"
-max_hold_minutes = 30       # proposed: then escalate
+alternatives = ["reviewloop"]   # held work moves to ReviewLoop when its terms meet the rule
+max_hold_minutes = 30       # then escalate
 when_held_too_long = "escalate"
 name = "Pull-request review"
 actor = "riya"
@@ -329,6 +342,7 @@ resources = ["auth-service", "payments-api", "billing-report"]
 
 [[workflows]]
 id = "dev-sdk-review"
+alternatives = ["reviewloop"]
 name = "Open-source SDK review"
 actor = "dev"
 provider = "codepilot"

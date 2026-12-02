@@ -1,11 +1,12 @@
 "use client";
 
-import { Activity, Building2, CalendarClock, ChevronRight, GitCompareArrows, HeartPulse, Inbox, ListChecks, Moon, Plug, Scale, Search, ShieldCheck, Sun, Waypoints } from "lucide-react";
+import { Activity, Building2, CalendarClock, ChevronRight, GitCompareArrows, HeartPulse, Inbox, ListChecks, Moon, Plug, Route, Scale, Search, ShieldCheck, Sun, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityView } from "@/components/activity";
 import { AutopilotView } from "@/components/autopilot";
 import { ChangesView } from "@/components/changes";
 import { CommandPalette } from "@/components/command";
+import { FallbacksView } from "@/components/fallbacks";
 import { IntegrationsView } from "@/components/integrations";
 import { MonitorView } from "@/components/monitor";
 import { ObservabilityView } from "@/components/observability";
@@ -28,6 +29,7 @@ const NAV = [
   { id: "services", label: "Services", icon: Building2 },
   { id: "changes", label: "Policy changes", icon: GitCompareArrows },
   { id: "transitions", label: "Upcoming changes", icon: CalendarClock },
+  { id: "fallbacks", label: "Fallbacks", icon: Route },
   { id: "autopilot", label: "Privacy Autopilot", icon: ShieldCheck },
   { id: "review", label: "Review queue", icon: Inbox },
   { id: "activity", label: "Activity", icon: ListChecks },
@@ -240,6 +242,7 @@ function View({ view, id, workspace, overview, refresh, openTask }: {
     case "services": return <ServicesView workspace={workspace} selected={id} />;
     case "changes": return <ChangesView workspace={workspace} selected={id} openTask={openTask} />;
     case "transitions": return <TransitionsView workspace={workspace} selected={id} />;
+    case "fallbacks": return <FallbacksView workspace={workspace} />;
     case "review": return <ReviewView workspace={workspace} openTask={openTask} />;
     case "activity": return <ActivityView workspace={workspace} openTask={openTask} />;
     case "rules": return <RulesView workspace={workspace} />;
