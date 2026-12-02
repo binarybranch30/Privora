@@ -57,6 +57,16 @@ LIVE_NOTICE_SENDERS=codepilot=codepilot.example;docmind=docmind.example
   LIVE_SLACK_WEBHOOK=https://hooks.slack.com/services/...
   LIVE_SLACK_SIGNING_SECRET=...
   ```
+- **Or post as the app's bot instead of a webhook.** Under **OAuth & Permissions**:
+  1. Add the bot scope `chat:write` (and `chat:write.public` to post in a public channel without inviting the bot).
+  2. Install the app, then copy the **Bot User OAuth Token** (`xoxb-…`).
+  3. Invite the bot to the channel: `/invite @<your app>`.
+  4. Add:
+     ```
+     LIVE_SLACK_BOT_TOKEN=xoxb-...
+     LIVE_SLACK_CHANNEL=#privora-alerts
+     ```
+  When both are set, Privora uses the bot. The app-level token (`xapp-…`) isn't used.
 - Messages work straight away. The buttons ("Open in Privora", "Keep held", "Request approval") need Slack to reach this machine. See [the public address](#6-a-public-address-for-slack-buttons-and-the-voice-agent), then set **Interactivity & Shortcuts → Request URL** to `https://<public-address>/api/integrations/slack/actions`.
 - Approving a change from Slack is impossible on purpose: the buttons link to the dashboard, which needs a sign-in and evidence.
 

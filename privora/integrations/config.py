@@ -120,6 +120,10 @@ class IntegrationSettings:
     # I9 Slack (proposed, off unless configured)
     slack_webhook: str = field(default="", repr=False)
     slack_signing_secret: str = field(default="", repr=False)
+    # Or post as the Slack app's bot (chat.postMessage) instead of an incoming webhook: an xoxb- token with chat:write,
+    # and the channel to post in (#name or a channel ID). Used when both are set.
+    slack_bot_token: str = field(default="", repr=False)
+    slack_channel: str = ""
     # I10 decision logs
     decision_log: str = ""
     otlp_endpoint: str = ""
@@ -163,6 +167,11 @@ class IntegrationSettings:
             raise ValueError("ELEVENLABS_MODEL must be a model ID such as eleven_multilingual_v2")
         if self.slack_webhook:
             check_outbound_url(self.slack_webhook, "LIVE_SLACK_WEBHOOK")
+        if self.slack_bot_token or self.slack_channel:
+            if not (self.slack_bot_token.startswith("xoxb-") and len(self.slack_bot_token) > 20):
+                raise ValueError("LIVE_SLACK_BOT_TOKEN must be the app's bot token (it starts with xoxb-)")
+            if not re.fullmatch(r"#[a-z0-9][a-z0-9._-]{0,79}|[CGD][A-Z0-9]{6,20}", self.slack_channel):
+                raise ValueError("LIVE_SLACK_CHANNEL must be a channel name such as #privora-alerts, or a channel ID")
         if self.slack_signing_secret and len(self.slack_signing_secret) < 16:
             raise ValueError("LIVE_SLACK_SIGNING_SECRET looks too short")
         if self.otlp_endpoint:
@@ -197,6 +206,7 @@ def from_values(values, *, workspace, dashboard_url):
         elevenlabs_model=get("ELEVENLABS_MODEL") or DEFAULT_TTS_MODEL, voice_cache_dir=get("LIVE_VOICE_CACHE"),
         voice_agent_token=get("LIVE_VOICE_AGENT_TOKEN"),
         slack_webhook=get("LIVE_SLACK_WEBHOOK"), slack_signing_secret=get("LIVE_SLACK_SIGNING_SECRET"),
+        slack_bot_token=get("LIVE_SLACK_BOT_TOKEN"), slack_channel=get("LIVE_SLACK_CHANNEL"),
         decision_log=get("LIVE_DECISION_LOG"), otlp_endpoint=get("LIVE_OTLP_ENDPOINT"),
         logs_dir=get("LIVE_LOGS_DIR") or "logs",
     )

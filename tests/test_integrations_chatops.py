@@ -226,3 +226,50 @@ def test_slack_signature_and_text_rules():
     assert "<!channel>" not in text and "&lt;!channel&gt;" in text
     with pytest.raises(ValueError):
         IntegrationSettings(slack_webhook="http://hooks.slack.com/services/x").validate()
+
+
+BOT = "-".join(["xoxb", "1234567890", "0987654321", "testtokennotreal00"])   # assembled so it never looks like a real token
+
+
+async def test_slack_posts_as_the_bot_when_a_bot_token_is_set(stack):
+    """LIVE_SLACK_BOT_TOKEN + LIVE_SLACK_CHANNEL: chat.postMessage as the app's bot, no incoming webhook needed."""
+    build, policies, _ = stack
+    calls = []
+
+    def slack_api(request):
+        calls.append(request)
+        return httpx.Response(200, json={"ok": True, "channel": "C123", "ts": "1.2"})
+
+    app = build(slack_bot_token=BOT, slack_channel="#privora-alerts", transport=httpx.MockTransport(slack_api))
+    async with app.router.lifespan_context(app):
+        change_id = await held_change(app, policies)
+        hub = app.state.outbound
+        hub.handle(event("policy.changed", change_id=change_id))
+        await hub.settle()
+    assert len(calls) == 1
+    request = calls[0]
+    assert str(request.url) == "https://slack.com/api/chat.postMessage"
+    assert request.headers["authorization"] == f"Bearer {BOT}"
+    body = json.loads(request.content)
+    assert body["channel"] == "#privora-alerts" and any(block["type"] == "actions" for block in body["blocks"])
+
+
+async def test_slack_bot_errors_are_reported_without_the_token(stack):
+    build, policies, _ = stack
+
+    def refuse(request):
+        return httpx.Response(200, json={"ok": False, "error": "not_in_channel"})
+
+    app = build(slack_bot_token=BOT, slack_channel="#privora-alerts", transport=httpx.MockTransport(refuse))
+    async with app.router.lifespan_context(app):
+        change_id = await held_change(app, policies)
+        with pytest.raises(ConnectionError) as problem:
+            await app.state.outbound.slack.post_change(change_id)
+    assert "not_in_channel" in str(problem.value) and BOT not in str(problem.value)
+
+
+@pytest.mark.parametrize("token,channel", [("xoxp-user-token-not-a-bot-000", "#alerts"), (BOT, "alerts"), (BOT, ""),
+                                           ("", "#alerts"), ("xapp-1-A0-app-level-token-000000", "#alerts")])
+def test_slack_bot_settings_are_checked(token, channel):
+    with pytest.raises(ValueError, match="LIVE_SLACK_(BOT_TOKEN|CHANNEL)"):
+        IntegrationSettings(slack_bot_token=token, slack_channel=channel).validate()
