@@ -1,0 +1,11 @@
+<section id="why-mcp" class="dark">
+<p class="eyebrow">Why MCP</p>
+<h2>Agents already speak MCP. Privora is the MCP server they’re given</h2>
+<div class="row" style="margin-top:8px">
+<div class="card rise" style="background:#16252F; border-color:#2C4250"><p class="tag" style="color:#7FC3D9">What MCP is</p><p class="body" style="color:var(--night-soft)">The open standard for giving AI models tools. Claude, ChatGPT, Cursor and agent frameworks all connect to MCP servers.</p></div>
+<div class="card rise d1" style="background:#16252F; border-color:#2C4250"><p class="tag" style="color:#7FC3D9">Where Privora sits</p><p class="body" style="color:var(--night-soft)">Instead of a raw “send file to CodePilot” tool, the agent gets Privora’s tools. It can only ask; the gateway decides and delivers.</p></div>
+<div class="card rise d2" style="background:#16252F; border-color:#2C4250"><p class="tag" style="color:#7FC3D9">Why that fits</p><p class="body" style="color:var(--night-soft)">One choke point for every agent and vendor. No SDK to embed, no agent code to trust: the policy lives outside the model.</p></div>
+</div>
+<p class="lead">Privora is also an MCP <i>client</i>: it reads the vault and talks to each provider’s receiver over MCP.</p>
+<aside>Why build this as an MCP server? The Model Context Protocol is the open standard for connecting AI models to tools and data. Claude Code, Claude Desktop and claude.ai, ChatGPT, Cursor and the agent frameworks all speak it. If you want to control what agents do with company data, the natural place is the tool layer: the agent can only do what its tools allow. So Privora is the MCP server the agent is given. It exposes a few narrow tools: list my workflows, dry-run a transfer, submit a document, check a task. The agent never gets a raw “send this file to that service” tool. It asks, and the gateway decides, with the provider’s current terms, and delivers. That gives one choke point for every agent and every vendor, with nothing to embed in agent code and nothing to trust in the model: the policy is enforced outside it. Privora is also an MCP client inside: the document vault is an MCP server reached over stdio only by the gateway, and each provider’s receiving service is an MCP server too. So documents never pass through the agent, and the same protocol runs all the way through.</aside>
+</section>

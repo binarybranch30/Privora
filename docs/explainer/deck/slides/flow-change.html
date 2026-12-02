@@ -1,0 +1,18 @@
+<section id="flow-change" class="alt">
+<p class="eyebrow">Flow 3 · A change</p>
+<h2>A provider starts training on customer data. What happens, in order</h2>
+<div class="chain">
+<div class="step hold rise" style="border-color:var(--hold)"><p class="n">01</p><h3>Change detected</h3><p class="body">Within one check interval. The change record quotes before and after: “never” → “may train”.</p></div>
+<x-connector></x-connector>
+<div class="step rise d1"><p class="n">02</p><h3>Work waits</h3><p class="body">Confidential tasks to that provider become WAITING_POLICY. Public tasks and other providers carry on.</p></div>
+<x-connector></x-connector>
+<div class="step rise d2"><p class="n">03</p><h3>People are told</h3><p class="body">Blast radius on the dashboard: who and what is affected. Email, Slack, spoken alert.</p></div>
+<x-connector></x-connector>
+<div class="step allow rise d3" style="border-color:var(--allow)"><p class="n">04</p><h3>Resolved</h3><p class="body">Terms fixed, a reviewer approves with evidence, or work moves to an approved alternative. Held work resumes.</p></div>
+</div>
+<div class="row">
+<div class="card"><p class="tag">Withdrawn approval</p><p class="body">A reviewer can withdraw an approval at any time; confidential work waits again at once.</p></div>
+<div class="card"><p class="tag">Rule changes too</p><p class="body">Tighten the rule (say, retention 30 → 14 days) and every provider is re-checked, with a dry run first.</p></div>
+</div>
+<aside>This is the demo moment. A judge edits CodePilot’s terms on the Policy Sandbox site and adds “we may use customer content to train our models”. Within one check interval the monitor reads it and the claims reader flags training as now permitted. Privora stores a new version and a change record with the before and after quotes. Every confidential task bound for CodePilot now waits on the next decision, while public tasks, and every other provider, keep flowing; that’s the selective-enforcement proof. The dashboard shows the blast radius: which people, which workflows and which documents are affected. If the event hub is on, email, Slack and spoken alerts go out. The situation resolves in one of three ways: the provider reverts the terms (Privora notices and releases the work), a reviewer approves the new version with evidence such as a signed agreement that overrides the public terms, or the work moves to an approved alternative provider. Reviewers can also withdraw an approval later. Changing the organisation’s own rule re-checks everything, and the dashboard shows what a new rule version would hold before you publish it.</aside>
+</section>

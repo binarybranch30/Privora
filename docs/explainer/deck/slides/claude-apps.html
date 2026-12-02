@@ -1,0 +1,18 @@
+<section id="claude-apps">
+<p class="eyebrow">Connect it · claude.ai and Claude Desktop</p>
+<h2>As a Claude connector: possible, with a public address</h2>
+<div class="chain">
+<div class="step rise"><p class="n">01</p><h3>Tunnel</h3><p class="body">Cloudflare Tunnel or ngrok to the Sandbox port, HTTPS on 443. Route only /mcp/.</p></div>
+<x-connector></x-connector>
+<div class="step rise d1"><p class="n">02</p><h3>Allow the host</h3><p class="body">LIVE_MCP_PUBLIC_HOSTS=&lt;tunnel host&gt;. Without it the MCP library refuses the request (421).</p></div>
+<x-connector></x-connector>
+<div class="step rise d2"><p class="n">03</p><h3>Add connector</h3><p class="body">Settings → Connectors → Add custom connector → https://&lt;host&gt;/mcp/, “No sign-in”.</p></div>
+<x-connector></x-connector>
+<div class="step rise d3"><p class="n">04</p><h3>Send the token</h3><p class="body">Request headers: authorization = Bearer &lt;token&gt;. Beta, some accounts only. Otherwise: OAuth.</p></div>
+</div>
+<div class="row">
+<p class="body grow">Claude calls connectors from Anthropic’s cloud, so 127.0.0.1 is out of reach. Free plans get one connector; on Team and Enterprise an Owner adds it.</p>
+<p class="body grow">Caution: on Team and Enterprise a header token is shared by everyone, so they all act as one person. Per-person use needs OAuth.</p>
+</div>
+<aside>claude.ai, the Claude Desktop app’s connectors and the mobile apps all call MCP servers from Anthropic’s cloud, so they need a public HTTPS address on port 443; localhost doesn’t work. Four steps. One: run a tunnel, Cloudflare Tunnel or ngrok, to the Sandbox instance, and route only the /mcp/ path, because the same port serves the dashboard API. Two: set LIVE_MCP_PUBLIC_HOSTS to the tunnel’s host name and restart. This is new in PR #8: the MCP library protects against DNS rebinding and refuses any host name other than localhost with a 421, so without it the connector simply fails. Three: in Claude, Settings, Connectors, Add custom connector, with the URL ending in /mcp/ and authentication set to No sign-in. Four: send the bearer token as a request header. That option is in beta for some accounts; if you don’t see a Request headers section, the alternative is OAuth, which Privora doesn’t have yet. Warning for Team and Enterprise: a header token is one credential shared by everyone, so every member would appear as the same Privora person. Proper per-person use needs OAuth. None of this has been tried with a real account yet.</aside>
+</section>

@@ -1,0 +1,15 @@
+<section id="durability">
+<p class="eyebrow">Durability</p>
+<h2>Nothing is lost, and nothing is sent twice</h2>
+<table>
+<tr><th style="width:24%">Status</th><th>Means</th></tr>
+<tr><td class="mono">QUEUED</td><td>Accepted, waiting for the worker</td></tr>
+<tr><td class="mono">WAITING_POLICY</td><td>Held: the terms don’t meet the rule now. Re-checked every 2 s</td></tr>
+<tr><td class="mono">RUNNING</td><td>Admitted and being delivered</td></tr>
+<tr><td class="mono">DELIVERED</td><td>The receiver wrote a receipt</td></tr>
+<tr><td class="mono">INTERRUPTED</td><td>Crashed mid-delivery, outcome unknown: never resent automatically</td></tr>
+<tr><td class="mono">BLOCKED · EXPIRED · CANCELLED · FAILED</td><td>Final, with a reason</td></tr>
+</table>
+<p class="body">Tested: three soak runs, about 6,500 tasks, six forced crashes (SIGKILL), zero duplicate deliveries. Every state change is a stored event, so the audit trail is complete.</p>
+<aside>Agents and people need to trust that a task does exactly one thing. Every task lives in PostgreSQL, and every status change is written as a task event with the decision, the reason, the policy and rule versions and the trace. That gives a complete audit trail and lets Privora recover after a crash. On restart, any task that was RUNNING is settled: if the receiver wrote a receipt it’s marked DELIVERED; if not, it becomes INTERRUPTED, because Privora can’t know whether the provider received it, and resending could duplicate a transfer. A person decides those. Held tasks are re-checked every two seconds and resume on their own when allowed. Tasks expire after the workspace’s time to live: two hours in the Sandbox, a day in Production. The new business-hours feature changes what happens to that expiry overnight; more on that shortly. The ops lane ran a soak test: three runs, about 6,500 tasks, six hard kills of the process, and zero duplicate deliveries.</aside>
+</section>

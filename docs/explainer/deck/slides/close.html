@@ -1,0 +1,11 @@
+<section id="close" class="dark" style="justify-content:center">
+<p class="eyebrow">Where to start</p>
+<h2>Run it, break it, read the trace</h2>
+<div class="row" style="margin-top:16px">
+<div class="col grow"><p class="code" style="background:#16252F">./start.sh</p><p class="body" style="color:var(--night-soft)">Dashboard on :3000, Sandbox on :8002, policy site on :8450.</p></div>
+<div class="col grow"><p class="code" style="background:#16252F">docs/DEMO_RUNBOOK.md</p><p class="body" style="color:var(--night-soft)">The demo, step by step, and what to do if something fails.</p></div>
+<div class="col grow"><p class="code" style="background:#16252F">integrations/clients/</p><p class="body" style="color:var(--night-soft)">Claude Code, Desktop, Python, OpenAI and the connector notes.</p></div>
+</div>
+<p class="lead">Edit a provider’s terms on the policy site, watch only the affected work wait, open the task and read why.</p>
+<aside>To finish: the best way to understand Privora is to run it and break it. ./start.sh brings up the dashboard on port 3000, the Sandbox on 8002, Production on 8001 and the policy site on 8450, without Docker. docs/DEMO_RUNBOOK.md walks through the demo and what to do if anything fails on stage. integrations/clients/ has the setup for Claude Code, Claude Desktop, the Python SDK and OpenAI, plus the new notes on cloud connectors. Then do the exercise on the slide: sign in to the policy site, add a sentence allowing training to CodePilot’s terms, and watch the dashboard. Only confidential work to CodePilot waits, public work keeps going, and opening a held task shows the exact quoted sentence that held it. Then fix the terms, or approve with evidence, and watch it resume. Questions to the team channel; the docs folder is the source of truth.</aside>
+</section>

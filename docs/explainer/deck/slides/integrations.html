@@ -1,0 +1,23 @@
+<section id="integrations" class="alt">
+<p class="eyebrow">Integrations</p>
+<h2>Events out, scoped tokens in</h2>
+<div class="row" style="gap:48px">
+<div class="col grow">
+<h3>Out: the event hub</h3>
+<p class="body">17 event types, from policy.changed and work.held to work.overdue, work.briefing and deletion.requested. Signed, retried, logged. Never any document text.</p>
+<ul class="list">
+<li><b>Email:</b> review requests, digests, overdue work</li>
+<li><b>Slack:</b> changes with buttons that open the dashboard</li>
+<li><b>ElevenLabs:</b> spoken alerts, “Ask Privora” voice agent</li>
+<li><b>n8n:</b> 7 ready workflows (tickets, Sheets, PagerDuty…)</li>
+</ul>
+</div>
+<div class="col grow">
+<h3>In: scoped automation tokens</h3>
+<p class="body">read · refresh · review:request · tasks:cancel. No scope can approve terms or change the rule. Stored as hashes, shown once.</p>
+<h3>Keys you add</h3>
+<p class="body">Anthropic, Slack, ElevenLabs, SMTP and n8n. Each goes in .env.sandbox, never in git or chat. See docs/INTEGRATIONS_SETUP.md.</p>
+</div>
+</div>
+<aside>Integrations go two ways. Out: the event hub publishes typed events after each decision has committed, so an event is always a report, never an input. There are 17 types now. Each can go to signed webhooks (HMAC signature, three tries with backoff, every delivery logged) and to in-process subscribers. Email sends review requests, a daily digest, blast-radius notices and now overdue work and the morning briefing. Slack posts policy changes with three buttons that link to the dashboard; approving from Slack is impossible on purpose, because approval needs a sign-in and evidence. ElevenLabs turns events into spoken alerts, and the Ask Privora voice agent can answer questions like “why was Riya’s code held?” through read-only tools. The n8n pack has seven ready workflows: chat alerts, tickets, Google Sheets audit, digest email, escalation, a vendor-notice inbox and an AI agent governed by Privora. In: automation tokens with four scopes, none of which can approve terms or change the rule; they’re stored as hashes and shown once. All of these need keys, added by whoever runs the instance into the git-ignored env file. docs/INTEGRATIONS_SETUP.md lists every line.</aside>
+</section>

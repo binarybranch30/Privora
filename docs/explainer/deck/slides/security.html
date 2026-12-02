@@ -1,0 +1,13 @@
+<section id="security">
+<p class="eyebrow">Security boundaries</p>
+<h2>The rules every change has to keep</h2>
+<div style="display:grid; grid-template-columns:repeat(2,1fr); gap:28px">
+<div class="card"><p class="tag">Deterministic authorization</p><p class="body">Only the rule engine grants a transfer. Model output is shown to people, never decides.</p></div>
+<div class="card"><p class="tag">Trusted configuration only</p><p class="body">Destinations, documents and classifications come from the workspace file, never from an agent or an email.</p></div>
+<div class="card"><p class="tag">Per-version approvals</p><p class="body">An approval covers one version’s meaning. A new meaning needs a new decision.</p></div>
+<div class="card"><p class="tag">Isolated workspaces</p><p class="body">Own process, database, secrets and sign-in. No access crosses over.</p></div>
+<div class="card"><p class="tag">Receipts prove delivery</p><p class="body">The UI says “delivered” only from a receipt. Uncertain sends are never repeated.</p></div>
+<div class="card"><p class="tag">Changes need the owner</p><p class="body">Schema, dependency and boundary changes need Naitik’s OK, logged in ARCHITECTURE_DECISIONS.md.</p></div>
+</div>
+<aside>These come from AGENTS.md, and every feature this week was built inside them. First, authorization is deterministic: only the engine grants a transfer, and anything a model produces (Claude’s readings, voice answers) is shown to people and never feeds a decision. Second, trusted metadata only: destinations, documents and their classification come from the workspace file, never from an MCP client, an email or a webhook; that’s why rerouting only uses providers listed in the file and why a vendor notice can’t change anything. Third, approvals are per version: an approval covers one version’s meaning, and a new meaning needs a new decision. Fourth, workspaces are isolated: separate process, database, secrets and sign-in. Fifth, delivery is shown only from receipts, and an uncertain delivery is never resent automatically. Sixth, process: schema, dependency and security-boundary changes need the product owner’s explicit approval, recorded in docs/ARCHITECTURE_DECISIONS.md, and every claim of what was tested goes into docs/VERIFICATION.md with what was actually run. That’s also why some of this week’s switches are off until Naitik decides.</aside>
+</section>

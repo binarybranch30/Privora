@@ -1,0 +1,14 @@
+<section id="calendar" class="alt">
+<p class="eyebrow">New · Calendar</p>
+<h2>An email says “terms change on 30 November”. It lands in your calendar</h2>
+<div class="row">
+<div class="card hold rise"><p class="tag">On the date</p><h3>CodePilot’s new terms take effect</h3><p class="body">With one line: would they still meet your rule, and a link to the plan.</p></div>
+<div class="card rise d1"><p class="tag">7 days before</p><h3>Review CodePilot’s new terms</h3><p class="body">The decision deadline. The lead time is set per workspace.</p></div>
+<div class="card rise d2"><p class="tag">30 days after sending</p><h3>Follow up: deletion request</h3><p class="body">Until it’s marked confirmed or refused.</p></div>
+</div>
+<div class="row">
+<p class="body grow"><b>Download</b> the .ics from Upcoming changes, or <b>subscribe</b> with a private address when LIVE_CALENDAR_TOKEN is set. Stable IDs, so events update in place.</p>
+<p class="body grow">Events carry provider names, dates and links only: no terms text, no document names.</p>
+</div>
+<aside>This is the calendar idea from the team: an email says the terms change on 30 November, so put the deadline in the calendar. Privora generates a standard iCalendar feed with three kinds of all-day event. On the effective date: the provider’s new terms take effect, with one line saying whether they would still meet the rule and a link to the transition plan. On the review deadline, seven days earlier by default and configurable per workspace: review the new terms. And 30 days after a deletion request is marked sent: follow up, until it’s confirmed or refused. Each event has a stable ID, so a subscribed calendar updates in place instead of duplicating. Two ways in: download the .ics file from the dashboard and import it, or subscribe with a private address. Calendar apps can’t send login headers, so the subscription address carries a key; it only works when LIVE_CALENDAR_TOKEN is set, a wrong key gets a 404, and rotating the token revokes it. That’s a new access path, so it needs Naitik’s approval. A cloud calendar such as Google’s can only fetch it through a public address.</aside>
+</section>

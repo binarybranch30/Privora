@@ -1,0 +1,21 @@
+<section id="map">
+<p class="eyebrow">The pieces</p>
+<h2>One workspace instance, and what talks to it</h2>
+<div style="position:relative; width:1664px; height:640px">
+<!-- agents 0,40,300,150 · dashboard 0,250,300,150 · integrations 0,460,300,150 · gateway 440,140,560,360 · vault 1160,0,500,150 · receivers 1160,245,500,150 · terms 1160,490,500,150 -->
+<div style="position:absolute; left:0; top:40px; width:300px; height:150px; box-sizing:border-box; background:#FBFBF8; border:2px solid var(--line); border-radius:16px; padding:22px"><h3 style="font-size:28px">AI agents</h3><p class="small">MCP clients: Claude Code, workloads, n8n</p></div>
+<div style="position:absolute; left:0; top:250px; width:300px; height:150px; box-sizing:border-box; background:#FBFBF8; border:2px solid var(--line); border-radius:16px; padding:22px"><h3 style="font-size:28px">Dashboard</h3><p class="small">Next.js, people review here</p></div>
+<div style="position:absolute; left:0; top:460px; width:300px; height:150px; box-sizing:border-box; background:#FBFBF8; border:2px solid var(--line); border-radius:16px; padding:22px"><h3 style="font-size:28px">Integrations</h3><p class="small">Slack, email, voice, webhooks</p></div>
+<div style="position:absolute; left:440px; top:140px; width:560px; height:360px; box-sizing:border-box; background:var(--allow-bg); border:3px solid var(--allow); border-radius:20px; padding:30px; display:flex; flex-direction:column; gap:10px"><h3>Privora instance</h3><p class="body" style="font-size:24px">MCP gateway · decision engine · task queue · terms monitor · claims reader · dashboard API · event hub</p><p class="small">FastAPI + PostgreSQL, one per workspace</p></div>
+<div style="position:absolute; left:1160px; top:0; width:500px; height:150px; box-sizing:border-box; background:#FBFBF8; border:2px solid var(--line); border-radius:16px; padding:22px"><h3 style="font-size:28px">Document vault</h3><p class="small">MCP over stdio, only the gateway reads it</p></div>
+<div style="position:absolute; left:1160px; top:245px; width:500px; height:150px; box-sizing:border-box; background:#FBFBF8; border:2px solid var(--line); border-radius:16px; padding:22px"><h3 style="font-size:28px">Receiving services</h3><p class="small">One per provider, local or a real API</p></div>
+<div style="position:absolute; left:1160px; top:490px; width:500px; height:150px; box-sizing:border-box; background:#FBFBF8; border:2px solid var(--line); border-radius:16px; padding:22px"><h3 style="font-size:28px">Providers’ terms pages</h3><p class="small">Real sites, or the Policy Sandbox</p></div>
+<x-connector x1="300" y1="115" x2="440" y2="200" head="both" style="color:var(--allow)"></x-connector>
+<x-connector x1="300" y1="325" x2="440" y2="325" head="both" style="color:var(--faint)"></x-connector>
+<x-connector x1="440" y1="450" x2="300" y2="535" style="color:var(--faint)"></x-connector>
+<x-connector x1="1000" y1="200" x2="1160" y2="75" style="color:var(--allow)"></x-connector>
+<x-connector x1="1000" y1="320" x2="1160" y2="320" style="color:var(--allow)"></x-connector>
+<x-connector x1="1000" y1="440" x2="1160" y2="565" style="color:var(--faint)"></x-connector>
+</div>
+<aside>This is the whole system on one slide. In the middle is one Privora instance; there is one per workspace, so Production and the Sandbox run as separate processes with separate databases and separate secrets. On the left, the things that talk to it: AI agents connect over MCP, the standard protocol for giving models tools; people use the Next.js dashboard; and integrations receive events (Slack, email, ElevenLabs voice, n8n webhooks). On the right, what it talks to: the document vault, which is itself a small MCP server that only the gateway can reach, so agents never touch documents directly; the receiving services, one process per provider that does the actual processing (a local stand-in, or a real API such as Anthropic’s); and the providers’ privacy pages, which the monitor fetches on a schedule. In the demo those pages come from the Policy Sandbox site, where judges can edit a fictional provider’s terms live.</aside>
+</section>

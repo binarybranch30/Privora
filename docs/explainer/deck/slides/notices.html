@@ -1,0 +1,15 @@
+<section id="notices">
+<p class="eyebrow">Seeing changes coming</p>
+<h2>“We’re updating our privacy policy” emails become a preview</h2>
+<div class="chain">
+<div class="step rise"><p class="n">01</p><h3>Email arrives</h3><p class="body">Through a mailbox Privora polls (IMAP), n8n, or POST /api/notices.</p></div>
+<x-connector></x-connector>
+<div class="step rise d1"><p class="n">02</p><h3>Match the sender</h3><p class="body">By domain, or an allow-list per service. Unknown senders are recorded, nothing is read.</p></div>
+<x-connector></x-connector>
+<div class="step rise d2"><p class="n">03</p><h3>Pull out the date</h3><p class="body">“Effective 30 November”, quoted. Deterministic patterns, no model.</p></div>
+<x-connector></x-connector>
+<div class="step rise d3"><p class="n">04</p><h3>Preview new terms</h3><p class="body">A linked page on the provider’s own site is read and checked against the rule. Nothing is stored as a version.</p></div>
+</div>
+<p class="quote">“From 30 November 2026, CodePilot’s new terms would hold Riya’s code review (AI training: may be used for training).”</p>
+<aside>Most providers email customers before their terms change, often 30 days ahead. The vendor-notice inbox turns those emails into early warning. A notice arrives from a mailbox Privora polls over IMAPS, from an n8n workflow, or from an API call with a scoped token. Privora matches the sender’s domain to a watched provider; a sender that matches nobody is recorded but nothing is fetched. It pulls out the effective date with deterministic patterns and keeps the sentence that states it. It re-reads the provider’s current terms right away. And if the email links a new-terms page on the provider’s own domain, it reads that page as a preview and evaluates it against the rule, without storing a version or touching any approval or task. A notice is untrusted input: the sender can be forged, so the worst a fake notice can do is cause a re-read of a page Privora already watches. Links to other domains are refused. The result is one plain sentence, like the one on the slide, and the input to the transition plan on the next slide.</aside>
+</section>

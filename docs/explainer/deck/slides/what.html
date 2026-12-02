@@ -1,0 +1,14 @@
+<section id="what" class="alt">
+<p class="eyebrow">What Privora is</p>
+<h2>A gateway every agent goes through, that knows each provider’s current terms</h2>
+<div class="row">
+<div class="card allow rise"><p class="tag">Allow</p><h3>Terms meet the rule</h3><p class="body">The document is read from the vault and delivered. A receipt records who got it, when, its size and its fingerprint.</p></div>
+<div class="card hold rise d1"><p class="tag">Hold</p><h3>Terms stopped meeting it</h3><p class="body">Confidential work waits, with the quoted sentence that failed. It resumes by itself when the terms are fixed or a reviewer approves with evidence.</p></div>
+<div class="card block rise d2"><p class="tag">Block</p><h3>Not allowed at all</h3><p class="body">An unregistered or disabled destination, or public data the rule forbids. Refused, with the reason.</p></div>
+</div>
+<ul class="list" style="margin-top:8px">
+<li>Public work keeps flowing. Only confidential work to the affected provider waits.</li>
+<li>Every decision is deterministic and explained step by step. No AI model ever grants a transfer.</li>
+</ul>
+<aside>Privora sits between the agents and the AI services. Agents never talk to the services directly; they ask Privora, through MCP, to send a registered document through a registered workflow. For each request Privora makes one of three decisions. Allow: the provider’s current terms meet every requirement of the organisation’s rule, so the document is read and delivered, and a receipt is stored. Hold: the document is confidential and the terms no longer meet the rule, or haven’t been read recently enough, so the task waits as WAITING_POLICY with the reason and the exact quote; nothing is lost, and it resumes on its own. Block: the destination isn’t allowed at all. Two principles matter for judges: selective enforcement, meaning public documents keep flowing even when a provider is held, and determinism: the decision comes from a rule engine reading stored claims, never from a language model.</aside>
+</section>

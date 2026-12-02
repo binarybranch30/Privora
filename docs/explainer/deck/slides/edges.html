@@ -1,0 +1,13 @@
+<section id="edges">
+<p class="eyebrow">Around the gateway</p>
+<h2>The other components, and what each one is for</h2>
+<div style="display:grid; grid-template-columns:repeat(3,1fr); gap:28px">
+<div class="card"><p class="tag">Policy Sandbox site</p><p class="body">Fictional providers’ terms on :8450 (or Render). Judges edit them live, with per-judge session codes.</p></div>
+<div class="card"><p class="tag">Privacy Autopilot</p><p class="body">Finds emails, cards, keys and names in a payload and previews redact / tokenise / block. Powers the redacted copy.</p></div>
+<div class="card"><p class="tag">Terms discovery</p><p class="body">Add a provider from its website: Privora finds the page that governs customer data, within that company’s own site.</p></div>
+<div class="card"><p class="tag">Anthropic receiver</p><p class="body">Already-allowed work can go to the real Claude API; without a key it falls back to the local stand-in and says so.</p></div>
+<div class="card"><p class="tag">Claude reading suggestions</p><p class="body">For unclear wording, Claude suggests a reading with a quote. Shown to reviewers; never decides.</p></div>
+<div class="card"><p class="tag">Workload generator</p><p class="body">Northstar’s eight fictional employees act as real MCP clients, so the Sandbox always has traffic.</p></div>
+</div>
+<aside>A tour of the remaining components. The Policy Sandbox site serves the fictional providers’ terms pages locally on port 8450, or publicly on Render. Judges sign in with a passcode and edit a provider’s terms; with per-judge sessions on, each judge gets a short code that tags their edits, and a stale editor can’t overwrite someone else’s newer revision. Privacy Autopilot is a deterministic detector for sensitive values in a payload: emails, card numbers, IBANs, API keys, private IPs, names. It previews redacting, tokenising or blocking them; the new redacted fallback reuses it. Terms discovery lets you add a provider from its homepage: Privora looks for the page that governs customer data, staying within that company’s own site (the Public Suffix List decides where one company’s site ends). The Anthropic receiver sends work that is already allowed to the real Claude API, and falls back to the local stand-in, saying so, when there’s no key. Claude reading suggestions help a reviewer with unclear wording but are never read by the engine. The workload generator plays Northstar’s eight employees as ordinary MCP clients, so the Sandbox always has live traffic for the demo.</aside>
+</section>

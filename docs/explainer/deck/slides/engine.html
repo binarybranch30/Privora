@@ -1,0 +1,22 @@
+<section id="engine">
+<p class="eyebrow">The decision engine</p>
+<h2>Every decision is a list of checks you can read</h2>
+<div class="row" style="gap:48px">
+<div class="col" style="flex:3">
+<table>
+<tr><th style="width:8%">#</th><th style="width:40%">Check</th><th>Fails as</th></tr>
+<tr><td>1</td><td>Destination registered and enabled</td><td>Block</td></tr>
+<tr><td>2</td><td>Data source available, its own terms current</td><td>Hold (confidential)</td></tr>
+<tr><td>3</td><td>Classification: public or confidential</td><td>Public: rule allows it or blocks</td></tr>
+<tr><td>4</td><td>Terms read within the grace period</td><td>Hold</td></tr>
+<tr><td>5</td><td>Each requirement of the rule, with the quote</td><td>Hold, with the failing quote</td></tr>
+<tr><td>6</td><td>Current version authorized</td><td>Hold until reviewed</td></tr>
+</table>
+</div>
+<div class="col" style="flex:2">
+<div class="card allow"><p class="tag">The guarantee</p><p class="body">No language model output ever grants a transfer. Claude can suggest how to read unclear wording; only the rule engine decides.</p></div>
+<div class="card"><p class="tag">Where it lives</p><p class="body mono" style="font-size:24px">privora/engine.py<br>privora/tasks.py</p></div>
+</div>
+</div>
+<aside>The engine, privora/engine.py, is a pure function. Given the classification, the provider, whether its terms are fresh, the stored readings and the current rule version, it returns a decision and a trace: an ordered list of steps, each with what was expected, what was observed and the quoted sentence. The dashboard and the MCP check_transfer tool both show this trace, which is why a judge can see exactly why work is held. The order matters: a disabled destination blocks outright; public data only needs the rule to allow public transfers; confidential data needs fresh terms, every requirement passing, and an authorized current version. A reviewer can approve terms that fail a requirement, but only with evidence such as the organisation’s own contract; the trace then shows that requirement as overridden by a reviewer. This is the core security boundary of the project: authorization is deterministic, and model output, including Claude’s suggested readings, is shown to people but never feeds a decision.</aside>
+</section>

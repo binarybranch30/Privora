@@ -1,0 +1,13 @@
+<section id="chatgpt" class="alt">
+<p class="eyebrow">Connect it · ChatGPT and OpenAI</p>
+<h2>ChatGPT needs OAuth first</h2>
+<table>
+<tr><th style="width:26%">Client</th><th style="width:20%">Reaches</th><th style="width:20%">Auth</th><th>Status for Privora</th></tr>
+<tr><td>ChatGPT (developer mode)</td><td>Public HTTPS or OpenAI’s tunnel</td><td>OAuth only</td><td>Not yet: needs OAuth mapped to people. Writes need Business or Enterprise</td></tr>
+<tr><td>Responses API “mcp” tool</td><td>Public HTTPS or tunnel</td><td>Header or OAuth</td><td>Works with a tunnel and LIVE_MCP_PUBLIC_HOSTS</td></tr>
+<tr><td>Agents SDK, local</td><td>Your machine</td><td>Header</td><td>Works today: openai_agents_privora.py</td></tr>
+<tr><td>Claude Code · Python SDK</td><td>Your machine</td><td>Header</td><td>Works today</td></tr>
+</table>
+<p class="body">To unlock ChatGPT: OAuth 2.1 with PKCE, a protected-resource metadata document, and a mapping from the signed-in person to a Privora actor. About a day of work, and a security decision for Naitik.</p>
+<aside>Can Privora be a ChatGPT connector? Yes in principle, not yet in practice. ChatGPT’s developer mode supports custom MCP servers over streaming HTTP, but only with OAuth or no auth; there’s no bearer-token or custom-header option. Privora deliberately has no unauthenticated mode, so ChatGPT needs OAuth: an authorization server with PKCE, a protected-resource metadata document, a WWW-Authenticate header pointing to it, and a mapping from the signed-in person to a Privora actor. It also needs a public HTTPS address or OpenAI’s secure tunnel, and because submit_task writes, it needs a Business or Enterprise plan; Pro gets read-only tools. OpenAI’s developer platform is easier: the Responses API’s mcp tool accepts headers, so with a tunnel and LIVE_MCP_PUBLIC_HOSTS it works with the bearer token, and the Agents SDK running locally works today. Recommendation: build OAuth only if a judge or customer needs ChatGPT; for the hackathon, demo with Claude Code and the Python agent. All of this comes from the vendors’ documentation as of 2 December; none of it was tried with a real ChatGPT account.</aside>
+</section>

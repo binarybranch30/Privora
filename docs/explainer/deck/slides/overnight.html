@@ -1,0 +1,11 @@
+<section id="overnight" class="dark">
+<p class="eyebrow">New · Keeping work moving</p>
+<h2>Terms change at 2 a.m. Production doesn’t break, and work isn’t lost</h2>
+<div class="row" style="margin-top:12px">
+<div class="card rise" style="background:#16252F; border-color:#2C4250"><p class="tag" style="color:#7FC3D9">Before</p><p class="body" style="color:var(--night-soft)">Held work waited until its time ran out (2 h Sandbox, 24 h Production). Overnight, it could expire before anyone woke up.</p></div>
+<div class="card rise d1" style="background:#16252F; border-color:#7FC3D9"><p class="tag" style="color:#7FC3D9">Now: business hours</p><p class="body" style="color:var(--night-soft)">Outside business hours held work never expires. Its expiry moves to the next opening plus a grace period (2 h by default).</p></div>
+<div class="card rise d2" style="background:#16252F; border-color:#7FC3D9"><p class="tag" style="color:#7FC3D9">Now: morning briefing</p><p class="body" style="color:var(--night-soft)">At opening: what’s waiting, by provider, and what was kept overnight. By email, Slack and voice.</p></div>
+</div>
+<p class="code" style="background:#16252F">business_hours = "09:00-18:00"   business_days = "mon-fri"   timezone = "Asia/Kolkata"</p>
+<aside>This answers the question the team asked: what happens if a policy changes overnight? Bytes stop flowing to that provider for confidential work, by design, but production doesn’t break: agents get a waiting status, not an error, and public work continues. The real risk was time. Held work has a time to live, and a change at 2 a.m. could let it expire before anyone was awake. Now, with business hours set in the workspace file (opening and closing time, working days and the time zone), a task whose expiry passes while the office is closed is kept: its expiry moves to the next opening plus a morning grace period, two hours by default. Each extension is a task event, HOLD_EXTENDED, so the audit shows it. At each opening Privora publishes a morning briefing: how many tasks are waiting, for which providers, how many were kept overnight, and whether any passed their hold limit. It goes out through email, Slack and spoken alerts. The Sandbox has this on (Mon–Fri, 09:00–18:00, India time). Production doesn’t yet; that’s Naitik’s call.</aside>
+</section>

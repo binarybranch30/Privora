@@ -1,0 +1,22 @@
+<section id="mcp-tools">
+<p class="eyebrow">The MCP server</p>
+<h2>Six tools, one endpoint, one token per person</h2>
+<div class="row" style="gap:48px">
+<div class="col" style="flex:3">
+<table>
+<tr><th style="width:36%">Tool</th><th>Does</th></tr>
+<tr><td class="mono">list_my_workflows</td><td>What this person may send, where</td></tr>
+<tr><td class="mono">check_transfer</td><td>Dry run: would send / wait / block, with the trace</td></tr>
+<tr><td class="mono">submit_task</td><td>Send a registered document (the only write)</td></tr>
+<tr><td class="mono">get_task_status</td><td>Delivered, waiting and why, or blocked</td></tr>
+<tr><td class="mono">list_my_tasks</td><td>This person’s recent tasks</td></tr>
+<tr><td class="mono">get_workload_session</td><td>Sandbox demo traffic status</td></tr>
+</table>
+</div>
+<div class="col" style="flex:2">
+<p class="code">POST /mcp/<br><span class="c"># Streamable HTTP</span><br>Authorization:<br>  Bearer &lt;actor token&gt;</p>
+<p class="body">Sandbox :8002, Production :8001. Tokens in <span class="mono">secrets/&lt;workspace&gt;-actors.env</span>. The token decides who you are; the agent sends IDs only.</p>
+</div>
+</div>
+<aside>Here is the actual server. It’s built with the official MCP Python SDK’s FastMCP, mounted on each workspace instance at /mcp/, using the Streamable HTTP transport, stateless, with JSON responses. Every request needs an actor’s personal bearer token; a middleware maps the token to the person, so the agent can never claim to be someone else. Tokens live in the git-ignored secrets/sandbox-actors.env and secrets/production-actors.env. The six tools: list_my_workflows shows what the person may send and where. check_transfer is a dry run that creates nothing and returns would-send, would-wait or would-block with the full decision trace, plus where held work would be rerouted. submit_task is the only tool that writes; it takes a workflow ID, a resource ID and the agent’s own client_task_id, so retries are safe. get_task_status and list_my_tasks report progress. get_workload_session reports the Sandbox demo traffic. Read-only tools are annotated as read-only, which matters for clients like ChatGPT that ask the user to confirm write actions.</aside>
+</section>

@@ -1,0 +1,16 @@
+<section id="reroute" class="alt">
+<p class="eyebrow">Keeping work moving</p>
+<h2>Or move held work to a provider you already approved</h2>
+<div class="chain">
+<div class="step hold rise" style="border-color:var(--hold)"><p class="n">01</p><h3>CodePilot held</h3><p class="body">Its new terms allow training. Riya’s review waits.</p></div>
+<x-connector></x-connector>
+<div class="step rise d1"><p class="n">02</p><h3>Check alternatives</h3><p class="body">Only providers listed for this workflow, in order, each judged by the same engine now.</p></div>
+<x-connector></x-connector>
+<div class="step allow rise d2" style="border-color:var(--allow)"><p class="n">03</p><h3>First allowed one takes it</h3><p class="body">The task is re-queued for it and decided again just before sending.</p></div>
+</div>
+<div class="row">
+<p class="body grow">Listing a provider under <span class="mono">alternatives</span> in the trusted file is the approval. No agent or model can name a destination.</p>
+<p class="body grow">Never moves work that reached a receiver or whose delivery is uncertain. At most three moves per task. The receipt names who really got it.</p>
+</div>
+<aside>Rerouting was approved this week and is switched on. A workflow can list up to five alternative providers, in order of preference. When confidential work is held, at the hold and at every re-check, Privora evaluates the workflow’s own provider and then each alternative with exactly the same engine. The first one that is allowed right now takes the task: the task row is rewritten in one transaction, re-queued with reason REROUTED, and a REROUTED event records both providers, why the first was held and the alternative’s full decision trace. The worker decides again for the alternative just before reading the document, so if that provider changed in between, the work is held again. Safety rules: only providers listed in the trusted file qualify, never anything an agent or model suggests; work that reached a receiver, or whose delivery is uncertain, never moves; and a task moves at most three times. In the Sandbox nobody has alternatives listed yet, because each fictional service does a different job; the transition plan points that out as an action.</aside>
+</section>

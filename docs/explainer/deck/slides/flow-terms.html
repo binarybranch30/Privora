@@ -1,0 +1,19 @@
+<section id="flow-terms" class="alt">
+<p class="eyebrow">Flow 2 · Reading terms</p>
+<h2>How Privora knows what a provider’s terms say right now</h2>
+<div class="chain">
+<div class="step rise"><p class="n">01</p><h3>Fetch</h3><p class="body">The monitor reads each terms page on a schedule: every 4 s in the Sandbox, every 15 min in Production. HTTPS, allow-listed hosts only.</p></div>
+<x-connector></x-connector>
+<div class="step rise d1"><p class="n">02</p><h3>Read claims</h3><p class="body">A deterministic reader finds the sentence for each topic and quotes it, or says “unclear”. It never guesses.</p></div>
+<x-connector></x-connector>
+<div class="step rise d2"><p class="n">03</p><h3>Store a version</h3><p class="body">Changed meaning? A new version and a change record, with before and after quotes.</p></div>
+<x-connector></x-connector>
+<div class="step rise d3"><p class="n">04</p><h3>Compare to the rule</h3><p class="body">Meets every requirement: approved automatically. Anything else waits for a reviewer.</p></div>
+</div>
+<div class="row">
+<div class="card"><p class="tag">Four core topics</p><p class="body">AI training · how long content is kept · who it’s shared with · whether humans read it</p></div>
+<div class="card"><p class="tag">Four more, optional</p><p class="body">Where data lives · other uses · deletion · opt-out scope (on when a rule asks for them)</p></div>
+<div class="card"><p class="tag">Can’t read it?</p><p class="body">The last version keeps deciding for a grace period (5 min Sandbox, 2 h Production), then confidential work waits.</p></div>
+</div>
+<aside>The second flow runs all the time, independent of agents. The monitor fetches each registered provider’s privacy page on a schedule set per workspace: every 4 seconds in the Sandbox so the demo is snappy, every 15 minutes in Production. Fetches only go to allow-listed hosts over HTTPS. The claims reader, privora/claims.py, is deterministic: for each topic it looks for the sentence that states it and records the value plus the quote, or marks the topic unclear when the wording is ambiguous. It never infers. If the meaning changed, Privora stores a new version and a change record showing before and after for each topic. A wording-only edit keeps the same meaning fingerprint, so the earlier approval carries forward and nothing pauses. Then the version is compared to the organisation’s rule: if every requirement passes, it’s approved automatically; otherwise a person reviews it. If a page can’t be read, the last version read keeps deciding for a grace period; after that, confidential work waits until the page is readable again. Public work is unaffected.</aside>
+</section>

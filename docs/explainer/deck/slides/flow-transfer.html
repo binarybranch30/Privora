@@ -1,0 +1,18 @@
+<section id="flow-transfer">
+<p class="eyebrow">Flow 1 · One transfer</p>
+<h2>What happens when an agent asks to send a document</h2>
+<div class="chain">
+<div class="step rise"><p class="n">01</p><h3>Agent calls submit_task</h3><p class="body">Over MCP, with its own bearer token: a workflow ID, a document ID and its own task ID.</p></div>
+<x-connector></x-connector>
+<div class="step rise d1"><p class="n">02</p><h3>Registry check</h3><p class="body">Is this workflow this person’s, and this document registered for it? IDs only; agents can’t name a destination.</p></div>
+<x-connector></x-connector>
+<div class="step rise d2"><p class="n">03</p><h3>Queued, then decided</h3><p class="body">The worker runs the engine just before reading the document: allow, hold or block.</p></div>
+<x-connector></x-connector>
+<div class="step rise d3"><p class="n">04</p><h3>Read and deliver</h3><p class="body">Vault reads the exact file version. The provider’s receiver processes it and writes a receipt.</p></div>
+</div>
+<div class="row">
+<p class="body grow"><b>The agent never waits on a person.</b> It gets a task ID straight away, then polls get_task_status: DELIVERED, WAITING_POLICY with the reason, or BLOCKED.</p>
+<p class="body grow"><b>Same request twice is one task.</b> The agent’s own client_task_id makes retries safe; a duplicate returns the existing task.</p>
+</div>
+<aside>Walk through one request. An agent, say Riya’s code-review agent, is an MCP client holding Riya’s personal token. It calls the tool submit_task with three IDs: the workflow (riya-code-review), the resource (payments-api) and its own client_task_id. Privora checks the registry: the workflow must belong to Riya and the resource must be registered for that workflow. The agent cannot send arbitrary files or pick a destination; the trusted workspace file decides both. The task is stored as QUEUED and the agent gets the task ID immediately. A worker picks it up and asks the engine, at that moment, whether this transfer is allowed. Only if it is does Privora ask the vault (another MCP server, over stdio) for the exact file and commit, start or reuse that provider’s receiving service, ping it, and send the content. The receiver writes a receipt keyed by the task ID; that receipt is what proves delivery. If the delivery outcome is uncertain because something crashed mid-send, the task becomes INTERRUPTED and is never resent automatically, so nothing is ever sent twice. Agents poll get_task_status, or call check_transfer first for a dry run that creates nothing.</aside>
+</section>

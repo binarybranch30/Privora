@@ -1,0 +1,15 @@
+<section id="workspaces" class="alt">
+<p class="eyebrow">Workspaces and trust</p>
+<h2>One trusted file decides who can send what, where</h2>
+<div class="row" style="gap:48px">
+<div class="col grow">
+<p class="code"><span class="c"># workspaces/sandbox.toml</span><br>[workspace] id = "sandbox"<br>[rule.confidential]<br>training = ["PROHIBITED","OPT_IN"]<br>retention_max_days = 30<br>[[providers]] id = "codepilot"<br>[[workflows]] id = "riya-code-review"<br>  provider = "codepilot"<br>  resources = ["payments-api"]</p>
+</div>
+<div class="col grow">
+<div class="card"><p class="tag">Production · :8001</p><p class="body">Real providers’ real terms. A reviewer approves anything that isn’t clear.</p></div>
+<div class="card"><p class="tag">Sandbox · :8002</p><p class="body">Northstar Technologies: 8 fictional people, 9 fictional services, terms served by the Policy Sandbox site.</p></div>
+<p class="body">Separate processes, databases, secrets and sign-ins. Signing in to one gives nothing in the other.</p>
+</div>
+</div>
+<aside>Everything an agent may do comes from one trusted file per workspace. The file declares the organisation’s rule (for confidential data: training must be prohibited or opt-in, retention at most 30 days, sharing only with service providers, human review only for abuse), the data sources, the providers and their terms URLs, the people, the registered documents with their classification, and the workflows that bind a person, a provider, a processor and a list of documents. MCP clients can only refer to IDs from this file; they can never define a destination or reclassify a document. There are two workspaces. Production, on port 8001, watches real providers’ published terms, such as GitHub’s privacy statement. The Sandbox, on 8002, is a fictional company, Northstar Technologies, with eight people and nine fictional AI services whose terms come from the Policy Sandbox site, so the demo is safe to break. Each workspace has its own process, its own PostgreSQL database and role, its own admin secret and its own actor tokens. The new features add optional settings to this file: business hours, hold limits, privacy contacts.</aside>
+</section>

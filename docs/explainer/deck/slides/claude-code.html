@@ -1,0 +1,11 @@
+<section id="claude-code" class="alt">
+<p class="eyebrow">Connect it · Claude Code</p>
+<h2>Claude Code: one command, works today</h2>
+<p class="code">claude mcp add --transport http privora http://127.0.0.1:8002/mcp/ \<br>  --header "Authorization: Bearer $PRIVORA_TOKEN"<br><br>claude mcp list   <span class="c"># ✔ Connected</span></p>
+<div class="row">
+<div class="card allow"><p class="tag">Verified</p><p class="body">Connection checked on 1 Dec: ✔ Connected with a real actor token, 401 with a wrong one.</p></div>
+<div class="card"><p class="tag">Then ask</p><p class="body">“List my workflows, dry-run sending the payment diff with check_transfer, then submit it and tell me its status.”</p></div>
+<div class="card"><p class="tag">For a team</p><p class="body">Put the server in the project’s .mcp.json with <span class="mono">Bearer ${PRIVORA_TOKEN}</span>: each person uses their own token.</p></div>
+</div>
+<aside>Claude Code runs on your machine, so it can reach Privora on localhost directly, and it supports static headers, so the bearer token just works. One command adds the server: transport http, the URL with the trailing slash, and the Authorization header with your actor token from secrets/sandbox-actors.env. claude mcp list should show Connected; a wrong token shows a 401. That connection was verified on 1 December. A full agent run wasn’t verified then because the CLI on the test machine wasn’t signed in, so try one before the demo. For a team, put the same server in the project’s .mcp.json with Bearer ${PRIVORA_TOKEN}; Claude Code expands environment variables in headers, so each person uses their own token and no secret is committed. For scripts, claude -p with --mcp-config and --allowedTools limited to Privora’s tools runs headless. Claude Desktop’s config file works the same way through a small local bridge, mcp-remote; the repo’s claude-desktop.json has the exact block, now pinned to a release and fixed for Windows.</aside>
+</section>
