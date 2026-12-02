@@ -304,7 +304,7 @@ The user explicitly approved these four decisions in the project conversation.
   - **Rerouting (F1):** a workflow that lists `alternatives`. No Sandbox workflow does yet, because every Sandbox provider offers a different processor.
   - **Extended dimensions (F2):** only enforced once a rule version lists accepted values for them. Neither workspace's rule does yet.
 
-## Keeping work moving when terms change at a bad time · Proposed, awaiting approval 2026-12-02
+## Keeping work moving when terms change at a bad time · Approved 2026-12-02
 
 - **Why:** a change overnight held work until it expired (`task_ttl_minutes`) before anyone was awake, and held work had no limit other than expiry.
 - **Business hours** (`privora/continuity.py`). Set `business_hours` ("09:00-18:00"), `business_days` and `timezone` in `[workspace]`.
@@ -329,7 +329,7 @@ The user explicitly approved these four decisions in the project conversation.
   - whether to keep business hours and hold limits in the Sandbox and add them to Production;
   - whether to allow `redacted_fallback` at all, and for which workflows.
 
-## Transition plans and deletion requests · Proposed, awaiting approval 2026-12-02
+## Transition plans and deletion requests · Approved 2026-12-02
 
 - `privora/planning.py`. The plan for a provider is computed on each read and stored nowhere. It combines:
   - the newest vendor notice and its preview of the new terms;
@@ -349,7 +349,7 @@ The user explicitly approved these four decisions in the project conversation.
   - `GET /api/deletion-requests`.
   - `GET /api/continuity`.
 
-## Calendar feed for upcoming terms changes · Proposed, awaiting approval 2026-12-02
+## Calendar feed for upcoming terms changes · Approved 2026-12-02
 
 - `privora/calendar_feed.py` writes iCalendar (RFC 5545) with stable UIDs. Events:
   - the effective date of each upcoming change;
@@ -363,7 +363,7 @@ The user explicitly approved these four decisions in the project conversation.
   - Calendar apps can't send headers, so the key travels in the address. Anyone with the address can read the dates; rotate the token to revoke it.
   - A calendar service in the cloud (Google, Outlook.com) can only reach it through a public address, such as the tunnel in docs/INTEGRATIONS_SETUP.md.
 
-## MCP endpoint reachable through a tunnel (LIVE_MCP_PUBLIC_HOSTS) · Proposed, awaiting approval 2026-12-02
+## MCP endpoint reachable through a tunnel (LIVE_MCP_PUBLIC_HOSTS) · Approved 2026-12-02
 
 - **Why:** claude.ai custom connectors, ChatGPT and OpenAI-hosted MCP tools call servers from the vendor's cloud, so they can't reach `127.0.0.1`. The MCP library's DNS-rebinding protection refuses any non-loopback `Host` header (421), so even a tunnel fails today.
 - **The setting:** `LIVE_MCP_PUBLIC_HOSTS=<host>[,<host>]` (plain host names, validated) adds those hosts and their `https://` origins to the allowed list. Loopback stays allowed. Unset, nothing changes.
@@ -373,3 +373,12 @@ The user explicitly approved these four decisions in the project conversation.
   - Expose only `/mcp/` through the tunnel. The same port serves the dashboard API.
   - On Team/Enterprise a Request-headers credential is shared by everyone, so they would all appear as one actor.
 - **Docs:** `integrations/clients/README.md`.
+
+## PR #8 merge · Approved 2026-12-02
+
+- Naitik approved merging PR #8 (relayed by Sarthak, 2026-12-02). The approval covers:
+  - business hours and hold limits;
+  - transition plans and deletion requests (table `deletion_requests`, column `tasks.fallback`, migration `e1f2a3b4c5d6`);
+  - the calendar feed and `LIVE_CALENDAR_TOKEN`;
+  - `LIVE_MCP_PUBLIC_HOSTS`.
+- `workspace.redacted_fallback` was not named in the approval, so it stays off in every workspace until it is switched on separately.
