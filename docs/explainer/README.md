@@ -1,10 +1,7 @@
 # Explaining Privora to the team
 
-- **`Privora-explained.mp4`:** a 7 min 45 s explainer video. It's narrated by ElevenLabs (voice "Tara", model `eleven_v3`) and uses real dashboard screenshots taken from an isolated test copy of Privora. It covers:
-  - what Privora is, and what the Sandbox is;
-  - every feature, the live "terms change" story, and how to get held work moving again;
-  - transitions, alerts, and why Privora is an MCP server.
-- **`video-narration.json`:** the video's 23 scenes. Each has its title, key points, the screenshot used and the narration text.
+- **`Privora-explained.mp4`:** a fast-paced 3 min 18 s explainer. It cuts every couple of seconds over real dashboard screenshots, is narrated by ElevenLabs (voice "Liam", model `eleven_v3`, 10% faster), and has an ElevenLabs-generated music bed that ducks under the voice. It covers what Privora is, what the Sandbox is, every feature, the live "terms change" story, transitions, alerts, and why Privora is an MCP server.
+- **`video-narration.json`:** the video's 22 scenes. Each has its title, key points, the screenshot used and the narration text.
 - **`deck/`:** the source of the team deck "How Privora Works" (28 slides with speaker notes), made with Claude's Slides artifact.
   - The live deck is at https://claude.ai/artifact/KVKrxZpnUGxi1kTLCZMm3M. It's private until its owner shares it from the deck's Share menu.
   - From there, **Share → Export** downloads it as PowerPoint or PDF.
