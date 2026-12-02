@@ -57,7 +57,7 @@
   --svc-ok-stroke: #8fa98b;
   --svc-review-stroke: #c9a66d;
   --hold-ring: rgb(191 138 51 / 45%);
-  --row-flash: rgb(77 105 144 / 14%);
+  --row-flash: rgb(77 105 144 / 7%);   /* light enough that faint text on a new row keeps 4.5:1 */
   --tray-flash: #e8cf9c;
   --shadow-sm: 0 1px 2px rgb(var(--shadow-rgb) / 6%), 0 1px 1px rgb(var(--shadow-rgb) / 4%);
   --shadow: 0 1px 2px rgb(var(--shadow-rgb) / 5%), 0 8px 24px -12px rgb(var(--shadow-rgb) / 18%);
