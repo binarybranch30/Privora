@@ -7,13 +7,14 @@
 //   POST /api/transitions/{id}/deletion-requests   drafts a deletion request (a person sends it)
 //   POST /api/deletion-requests/{id}  {status?, recipient?, body?, note?}
 //   GET  /api/calendar, /api/calendar.ics, /api/continuity
+//   GET  /api/notices?limit=20        vendor emails received (404 when the inbox is off)
 // Privora never sends the deletion request itself.
 
 import { Check, Circle, CircleCheck, CircleDashed, Copy, Download, ExternalLink, Info, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import {
   api, ApiError, type CalendarFeed, type Continuity, type DeletionRequest, type HoldAction, type TransitionAction,
-  type TransitionOutcome, type TransitionPlan, type TransitionSummary,
+  type TransitionOutcome, type TransitionPlan, type TransitionSummary, type VendorNotice,
 } from "@/lib/api";
 import { bytes, calendarDate, inDays, minutesText, reason, shortDate } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
@@ -116,6 +117,7 @@ export function TransitionsView({ workspace, selected }: { workspace: string; se
     {!missing && list.data && <div className="tr-side">
       <CalendarPanel workspace={workspace} now={now} />
       <ContinuityPanel workspace={workspace} />
+      <NoticesPanel workspace={workspace} now={now} />
     </div>}
   </div>;
 }
@@ -425,7 +427,7 @@ function CalendarPanel({ workspace, now }: { workspace: string; now: number }) {
           <span className="faint">{KIND[item.kind] ?? item.kind}</span></span>
       </li>)}</ul>}
     {data && <p className="faint tr-small">{data.subscribe
-      ? <>Calendar apps can subscribe so these dates stay current: use <code>/api/ws/{workspace}/calendar/feed.ics?key=</code> on this dashboard’s address, followed by the <code>LIVE_CALENDAR_TOKEN</code> from this workspace’s env file.</>
+      ? <>Calendar apps can subscribe so these dates stay current: use <code>/api/calendar/feed.ics?key=</code> on the public gateway’s address (see <code>docs/INTEGRATIONS_SETUP.md</code>), followed by the <code>LIVE_CALENDAR_TOKEN</code> from this workspace’s env file.</>
       : <>To let calendar apps subscribe and stay current, set <code>LIVE_CALENDAR_TOKEN</code> in this workspace’s env file and restart it. Until then, download the file.</>}</p>}
   </section>;
 }
@@ -461,5 +463,31 @@ function ContinuityPanel({ workspace }: { workspace: string }) {
       <p className="faint tr-small">Rerouting to alternatives is {data.reroute ? "on" : "off"}. Redacted copies are {data.redacted_fallback ? "allowed" : "off"}.
         {" "}Work with no decision expires after {minutesText(data.task_ttl_minutes)}. Review deadlines are {data.review_lead_days} days before new terms take effect.</p>
     </>}
+  </section>;
+}
+
+/** Vendor emails announcing new terms, newest first: who sent it, which watched service it matched and the date found. */
+function NoticesPanel({ workspace, now }: { workspace: string; now: number }) {
+  const { data, error } = usePoll(signal => api<VendorNotice[]>(workspace, "notices?limit=20", { signal }), 30000, workspace);
+  // The inbox is off on this workspace: nothing to show.
+  if (error instanceof ApiError && error.status === 404) return null;
+  const items = [...(data ?? [])].sort((a, b) => (b.received_at ?? "").localeCompare(a.received_at ?? ""));
+  return <section className="panel panel-pad tr-card tr-notices" aria-labelledby="notices-title">
+    <h2 id="notices-title">Vendor emails received</h2>
+    {error && !data ? <p className="message error" role="alert">{error.message}</p>
+      : !data ? <p className="faint">Loading…</p>
+      : items.length === 0 ? <p className="faint">No vendor emails have reached Privora yet.</p>
+      : <ul className="tr-events">{items.map(item => <li key={item.id}>
+        <span className="tr-date">{item.received_at ? <time dateTime={item.received_at}>{shortDate(item.received_at, now)}</time> : <span className="faint">Date unknown</span>}
+          <span className="faint">{item.sender_domain ?? item.sender ?? "unknown sender"}</span></span>
+        <span style={{ display: "grid", gap: 3, minWidth: 0 }}>
+          <strong style={{ fontWeight: 500, overflowWrap: "anywhere" }}>{item.subject || "(no subject)"}</strong>
+          <span className="tr-meta">
+            {item.service ? <a href={href(workspace, "transitions", item.service.id)}>{item.service.name}</a> : <span>No watched service matched</span>}
+            <span>{item.effective_date ? `Takes effect ${shortDate(item.effective_date, now)}${item.days_until !== null ? ` (${inDays(item.days_until)})` : ""}` : "No date found"}</span>
+          </span>
+          {item.summary && <span className="muted">{item.summary}</span>}
+        </span>
+      </li>)}</ul>}
   </section>;
 }

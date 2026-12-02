@@ -2,7 +2,7 @@
 
 import { ExternalLink, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, type Provider, type ServiceDetail } from "@/lib/api";
+import { api, type ExtendedDimensionState, type Provider, type ServiceDetail } from "@/lib/api";
 import { ago, reason, valueText } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
 import { fetchProblem } from "./add-provider";
@@ -229,6 +229,8 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
       </div>)}</div>
     </section>}
 
+    {(data.extended_dimensions?.length ?? 0) > 0 && <MoreTopics dims={data.extended_dimensions ?? []} />}
+
     {data.changes.length > 0 && <section>
       <h3 style={{ marginBottom: 10 }}>History</h3>
       <div className="timeline history">{data.changes.slice(0, 5).map((change, index) => <HistoryRow key={change.id} workspace={workspace} change={change} now={now} index={index} />)}</div>
@@ -250,6 +252,31 @@ function ServicePanel({ workspace, id }: { workspace: string; id: string }) {
       {showTerms && <pre className="panel panel-pad muted" style={{ whiteSpace: "pre-wrap", marginTop: 12, maxHeight: 420, overflowY: "auto", font: "13px/1.65 var(--font)" }}>{data.content}</pre>}
     </section>}
   </div>;
+}
+
+const CHECKED: Record<string, string> = { PASS: "meets it", FAIL: "breaks it", AMBIGUOUS: "unclear", MISSING: "not stated" };
+
+/** Topics beyond the four core ones. Only those the current rule version sets a requirement for affect decisions. */
+function MoreTopics({ dims }: { dims: ExtendedDimensionState[] }) {
+  return <section aria-labelledby="more-topics">
+    <h3 id="more-topics" style={{ marginBottom: 6 }}>More topics</h3>
+    <div className="more-topics">
+      <table className="table">
+        <thead><tr><th scope="col">Topic</th><th scope="col">What the terms say</th><th scope="col">Your rule</th></tr></thead>
+        <tbody>{dims.map(dim => {
+          const says = dim.status === "AMBIGUOUS" ? "Unclear wording" : dim.text || "not stated";
+          const quote = dim.quotes[0] ?? dim.ambiguous[0];
+          return <tr key={dim.dimension} className="static">
+            <th scope="row">{dim.label}</th>
+            <td><span>{says[0].toUpperCase() + says.slice(1)}</span>{quote && <blockquote>“{quote}”</blockquote>}</td>
+            <td className={dim.enforced ? "" : "faint"}>{dim.enforced
+              ? <>Checked by your rule{dim.check && CHECKED[dim.check] ? <span className={dim.check === "PASS" ? "allow-ink" : dim.check === "FAIL" ? "block-ink" : "hold-ink"}> · {CHECKED[dim.check]}</span> : null}</>
+              : "Shown only"}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+  </section>;
 }
 
 function HistoryRow({ workspace, change, now, index = 0 }: { workspace: string; change: ServiceDetail["changes"][number]; now: number; index?: number }) {

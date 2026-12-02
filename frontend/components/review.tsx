@@ -3,7 +3,7 @@
 import { api, type Task } from "@/lib/api";
 import { ago, reason } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
-import { Avatar, Classification, Empty } from "./ui";
+import { Avatar, Classification, Empty, HoldMeter, ServiceRoute } from "./ui";
 import { TypeText } from "./type-text";
 
 export function ReviewView({ workspace, openTask }: { workspace: string; openTask: (id: string) => void }) {
@@ -33,6 +33,8 @@ export function ReviewView({ workspace, openTask }: { workspace: string; openTas
           <div className="list">{tasks.slice(0, 6).map(task => <button key={task.id} className="list-item" onClick={() => openTask(task.id)}>
             <span className="row"><span style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={task.actor.name} />{task.actor.name} · {task.resource.title}</span>
               <span style={{ display: "flex", gap: 10, alignItems: "center" }}><Classification value={task.resource.classification} /><span className="faint num" style={{ fontSize: 12 }}>{ago(task.created_at, now)}</span></span></span>
+            {task.rerouted_from && <small><ServiceRoute task={task} /></small>}
+            <HoldMeter hold={task.hold} now={now} />
           </button>)}</div>
           {tasks.length > 6 && <span className="faint" style={{ fontSize: 13 }}>and {tasks.length - 6} more</span>}
         </section>;

@@ -1390,3 +1390,64 @@ details.tr-more summary:hover { color: var(--ink-2); }
   .nav { gap: 1px; }
   .nav a { padding-top: 8px; padding-bottom: 8px; }
 }
+
+/* ------------------------------------------------------ hold limits, rerouting, office hours, agents, more topics */
+/* Held work: one line saying how long it has waited against its hold limit, and a thin bar. */
+.hold-meter { display: grid; gap: 4px; font-size: 12px; line-height: 1.4; color: var(--hold-deep); max-width: 300px; text-align: left; }
+.hold-meter.overdue { color: var(--block-deep); }
+.hold-bar { display: block; width: 100%; height: 3px; border-radius: 3px; background: var(--line-strong); overflow: hidden; }
+.hold-bar i { display: block; height: 100%; border-radius: inherit; background: var(--hold); transition: width .6s var(--ease); }
+.hold-meter.overdue .hold-bar i { background: var(--block); }
+.terminal .hold-meter { font-size: 12px; }
+/* "CodePilot → DocMind" with a quiet label when held work moved to a pre-approved backup. */
+.route { display: inline-grid; gap: 3px; justify-items: start; }
+.tag.moved { color: var(--ink-2); background: var(--surface-2); font-weight: 500; }
+/* A secondary figure beside the state counters: same tile, not louder. */
+.kpi.quiet .value { color: var(--ink-2); }
+.kpis:has(> .kpi.quiet) { grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.6fr); }
+@media (max-width: 1440px) {
+  .kpis:has(> .kpi.quiet) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .kpis:has(> .kpi.quiet) > .pulse-tile { grid-column: 1 / -1; }
+}
+@media (max-width: 1200px) {
+  .kpis:has(> .kpi.quiet) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .kpis:has(> .kpi.quiet) > .kpi:not(.pulse-tile) { grid-column: span 2; }
+  .kpis:has(> .kpi.quiet) > .kpi:nth-child(n+4):not(.pulse-tile) { grid-column: span 3; }
+}
+@media (max-width: 760px) {
+  .kpis:has(> .kpi.quiet) { grid-template-columns: 1fr 1fr; }
+  .kpis:has(> .kpi.quiet) > .kpi:not(.pulse-tile) { grid-column: auto; }
+  .kpis:has(> .kpi.quiet) > .kpi:nth-child(5):not(.pulse-tile) { grid-column: 1 / -1; }
+}
+/* Top bar: whether the office is open, which decides if held work is kept overnight. */
+.hours-chip { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 12px; border-radius: 99px; border: 1px solid var(--line-strong);
+  background: var(--glass); color: var(--ink-2); font-size: 14px; text-decoration: none; white-space: nowrap; overflow: hidden;
+  box-shadow: inset 0 1px 0 var(--glass-line), var(--shadow-sm); transition: color .2s, border-color .2s; }
+.hours-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.hours-chip i { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--ink-3); }
+.hours-chip.open i { background: var(--allow); }
+.hours-chip:hover { color: var(--ink); border-color: var(--brand-2); }
+.hours-chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.hours-chip .short { display: none; }
+@media (max-width: 1300px) { .hours-chip .long { display: none; } .hours-chip .short { display: inline; } }
+@media (max-width: 760px) {
+  .topbar-actions { min-width: 0; gap: 8px; }
+  .hours-chip { padding: 6px 10px; font-size: 13px; }
+  .search-trigger .kbd { display: none; }
+}
+/* Overview: agents calling Privora's MCP tools. */
+.agents-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.agents-list li { display: grid; grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1.5fr) auto; gap: 6px 18px; align-items: center;
+  padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.agents-list li:last-child { border-bottom: 0; }
+.agents-list .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+@media (max-width: 760px) { .agents-list li { grid-template-columns: minmax(0, 1fr) auto; } }
+/* Services: topics beyond the four core ones. */
+.more-topics { overflow-x: auto; }
+.more-topics .table thead th { white-space: normal; }
+.more-topics .table td, .more-topics .table th[scope="row"] { vertical-align: top; }
+.more-topics .table tbody tr:hover td { background: none; }
+.more-topics blockquote { margin: 6px 0 0; color: var(--ink-2); font-size: 13px; line-height: 1.6; border-left: 2px solid var(--brand-2); padding-left: 10px; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .more-topics .table th, .more-topics .table td { padding-left: 6px; padding-right: 6px; } }
+/* Upcoming changes: vendor emails, across the full width under the two cards. */
+.tr-notices { grid-column: 1 / -1; }

@@ -2,7 +2,7 @@
 
 import { ArrowRight, Pause, Play } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { api, type Overview, type StreamEvent, type Task } from "@/lib/api";
+import { api, ApiError, type Overview, type RecentAgents, type StreamEvent, type Task } from "@/lib/api";
 import { useEvents } from "@/lib/events";
 import { ago, reason, stance } from "@/lib/format";
 import { href, useNow, usePoll } from "@/lib/hooks";
@@ -10,7 +10,7 @@ import { useCalm } from "@/lib/motion";
 import { GateScene } from "./gate-scene";
 import { MonitorBanner } from "./monitor";
 import { PolicyBoard } from "./policy-board";
-import { Avatar, Classification, Empty, Kpi, openable, Pill, Rolling, Terminal } from "./ui";
+import { Avatar, Classification, Empty, Kpi, openable, Pill, Rolling, ServiceRoute, Terminal } from "./ui";
 
 export function OverviewView({ workspace, overview, refresh, openTask }: {
   workspace: string; overview: Overview; refresh: () => void; openTask: (id: string) => void;
@@ -70,6 +70,7 @@ export function OverviewView({ workspace, overview, refresh, openTask }: {
       <Kpi kind="hold" label="Held at the gate" value={counts.WAITING_POLICY ?? 0} alert={(counts.WAITING_POLICY ?? 0) > 0}
         sub={(counts.WAITING_POLICY ?? 0) > 0 ? <a href={href(workspace, "review")}>Open the review queue</a> : "Nothing is waiting"} />
       <Kpi kind="block" label="Stopped" value={(counts.BLOCKED ?? 0) + (counts.EXPIRED ?? 0)} sub="Blocked or expired" />
+      {overview.rerouted_24h !== undefined && <Kpi kind="neutral" quiet label="Moved to a backup" value={overview.rerouted_24h} sub="in the last 24 hours" />}
       <Kpi kind="neutral" label="Services approved" value={approved} sub={`of ${providers.length} watched`} />
       <PulseTile workspace={workspace} />
     </section>
@@ -100,14 +101,45 @@ export function OverviewView({ workspace, overview, refresh, openTask }: {
         <tbody>{tasks.data.map(task => <tr key={task.id + task.status} className="enter" {...openable(() => openTask(task.id))}>
           <td><span className="who"><Avatar name={task.actor.name} /><span>{task.actor.name}</span></span></td>
           <td><span style={{ display: "grid", gap: 3 }}>{task.resource.title}<span><Classification value={task.resource.classification} /></span></span></td>
-          <td className="hide-sm">{task.provider.name}</td>
+          <td className="hide-sm"><ServiceRoute task={task} /></td>
           <td><Pill status={task.status} /></td>
           <td className="hide-sm muted">{reason(task.reason)}</td>
           <td className="hide-sm faint num">{ago(task.updated_at, now)}</td>
         </tr>)}</tbody>
       </table></Terminal> : <div className="panel"><Empty title="Nothing has been sent yet">{sandbox ? "Press Start Privora to begin the team’s work." : "Decisions appear here as agents use the gateway."}</Empty></div>}
     </section>
+
+    <AgentsPanel workspace={workspace} />
   </div>;
+}
+
+/** MCP tool names in plain words. */
+const TOOL_WORDS: Record<string, string> = {
+  list_my_workflows: "listed workflows", check_transfer: "dry-run check", submit_task: "submitted a document",
+  get_task_status: "checked a task", list_my_tasks: "listed tasks", get_workload_session: "checked demo traffic",
+};
+
+/** Whose agents are talking to Privora over MCP right now, from the instance's in-memory call log. */
+function AgentsPanel({ workspace }: { workspace: string }) {
+  const { data, error } = usePoll(signal => api<RecentAgents>(workspace, "agents/recent", { signal }), 5000, workspace);
+  const now = useNow(1000);
+  // An older server without the endpoint: show nothing rather than an error.
+  if (error instanceof ApiError && error.status === 404) return null;
+  const minutes = Math.round((data?.window_seconds ?? 300) / 60);
+  return <section className="section" aria-labelledby="agents-title">
+    <header><h2 id="agents-title">Agents connected through MCP · last {minutes}&nbsp;min</h2></header>
+    <div className="panel panel-pad">
+      {error && !data ? <p className="message error" role="alert">{error.message}</p>
+        : !data ? <p className="faint">Loading…</p>
+        : data.agents.length === 0 ? <p className="faint">No agent has called Privora in the last {minutes} minutes.</p>
+        : <ul className="agents-list">{data.agents.map(agent => <li key={agent.actor.id}>
+          <span className="who"><Avatar name={agent.actor.name} /><span>{agent.actor.name}</span></span>
+          <span className="num">{agent.calls} {agent.calls === 1 ? "call" : "calls"}</span>
+          <span className="muted">Last: {TOOL_WORDS[agent.last_tool] ?? agent.last_tool.replaceAll("_", " ")}</span>
+          <span className="faint num">{ago(agent.last_at, now)}</span>
+        </li>)}</ul>}
+    </div>
+  </section>;
 }
 
 const BUCKET = 6000;

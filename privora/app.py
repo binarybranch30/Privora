@@ -16,7 +16,7 @@ import unicodedata
 from collections import deque
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
@@ -339,11 +339,15 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     mcp = FastMCP("Privora", stateless_http=True, json_response=True, streamable_http_path="/",
                   transport_security=mcp_transport_security(settings.mcp_public_hosts))
 
-    def caller(ctx: Context):
+    agent_calls = deque(maxlen=2000)     # (time, actor_id, tool): in memory only, for "connected agents" on the overview
+
+    def caller(ctx: Context, tool=None):
         request = ctx.request_context.request
         actor_id = getattr(request.state, "actor_id", None) if request is not None else None
         if not actor_id:
             raise ValueError("This tool needs an actor credential")
+        if tool:
+            agent_calls.append((time.time(), actor_id, tool))
         return actor_id
 
     # Hints for MCP clients. Reading tools change nothing. submit_task can send a document to a provider
@@ -353,7 +357,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     @mcp.tool(title="List my workflows", annotations=reading)
     def list_my_workflows(ctx: Context) -> dict[str, Any]:
         """List the workflows and registered resources this actor may submit."""
-        actor_id = caller(ctx)
+        actor_id = caller(ctx, "list_my_workflows")
         with db_factory() as db:
             items = []
             for workflow in db.scalars(select(Workflow).where(Workflow.actor_id == actor_id, Workflow.enabled)):
@@ -372,7 +376,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         `trace` lists every check with what the rule requires, what the terms say and the quoted
         sentences. The answer is advisory: submit_task decides when the task is processed.
         """
-        actor_id = caller(ctx)
+        actor_id = caller(ctx, "check_transfer")
         try:
             return jsonable_encoder(queue.check(actor_id, workflow_id, resource_id))
         except TaskError as error:
@@ -390,7 +394,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         if not 1 <= len(client_task_id) <= 80:
             raise ValueError("client_task_id must be 1-80 characters: use one unique ID per request, "
                              "and reuse it only to retry that request")
-        actor_id = caller(ctx)
+        actor_id = caller(ctx, "submit_task")
         with db_factory() as db:
             session = active_session(db)
         try:
@@ -408,7 +412,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
         `delivery.left_this_machine` says whether the document was sent off this machine.
         Report these as given; do not assume a provider received the document.
         """
-        actor_id = caller(ctx)
+        actor_id = caller(ctx, "get_task_status")
         with db_factory() as db:
             task = db.get(Task, task_id)
             if task is None or task.actor_id != actor_id:
@@ -418,7 +422,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     @mcp.tool(title="List my tasks", annotations=reading)
     def list_my_tasks(ctx: Context, limit: int = 20) -> dict[str, Any]:
         """List this actor's most recent tasks. Delivered tasks include `delivery.handled_by`: who actually processed the document."""
-        actor_id = caller(ctx)
+        actor_id = caller(ctx, "list_my_tasks")
         with db_factory() as db:
             rows = db.scalars(select(Task).where(Task.actor_id == actor_id).order_by(Task.created_at.desc()).limit(max(1, min(limit, 100))))
             return jsonable_encoder({"tasks": [task_view(db, row, registry, with_receipt=False) for row in rows]})
@@ -426,7 +430,7 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
     @mcp.tool(title="Sandbox workload status", annotations=reading)
     def get_workload_session(ctx: Context) -> dict[str, Any]:
         """Report whether the organisation's simulated workload is switched on (sandbox only)."""
-        caller(ctx)
+        caller(ctx, "get_workload_session")
         with db_factory() as db:
             session = active_session(db)
             return jsonable_encoder({"active": session is not None, "session_id": session.id if session else None,
@@ -599,7 +603,33 @@ def create_app(settings, registry, *, fetch=fetch_live_policy, read_github=githu
                              "started_at": session.started_at if session else None, "rate_per_min": session.rate_per_min if session else None},
                 "latest_change": change_brief(db, latest) if latest else None,
                 "waiting": db.scalar(select(func.count()).select_from(Task).where(Task.status == "WAITING_POLICY")),
+                # Held work moved to a pre-approved alternative in the last day (workspace.reroute).
+                "rerouted_24h": db.scalar(select(func.count(func.distinct(TaskEvent.task_id)))
+                                          .where(TaskEvent.status == "REROUTED", TaskEvent.at >= day)) or 0,
             })
+
+    @app.get("/api/agents/recent", dependencies=[Depends(admin)])
+    async def recent_agents(seconds: int = 300):
+        """People whose agents called Privora's MCP tools recently, and which tools. From memory since the instance
+        started: counts and tool names only, never arguments."""
+        window = max(30, min(seconds, 3600))
+        since = time.time() - window
+        seen = {}
+        for at, actor_id, tool in list(agent_calls):
+            if at < since:
+                continue
+            entry = seen.setdefault(actor_id, {"calls": 0, "tools": {}, "last_at": at, "last_tool": tool})
+            entry["calls"] += 1
+            entry["tools"][tool] = entry["tools"].get(tool, 0) + 1
+            if at >= entry["last_at"]:
+                entry["last_at"], entry["last_tool"] = at, tool
+        with db_factory() as db:
+            names = {actor.id: actor.display_name for actor in db.scalars(select(Actor).where(Actor.id.in_(list(seen))))}
+        agents = [{"actor": {"id": actor_id, "name": names.get(actor_id, actor_id)}, "calls": entry["calls"],
+                   "tools": entry["tools"], "last_tool": entry["last_tool"],
+                   "last_at": datetime.fromtimestamp(entry["last_at"], timezone.utc).isoformat()}
+                  for actor_id, entry in sorted(seen.items(), key=lambda item: -item[1]["last_at"])]
+        return {"window_seconds": window, "agents": agents, "calls": sum(item["calls"] for item in agents)}
 
     def change_brief(db, change):
         service = db.get(Service, change.service_id)

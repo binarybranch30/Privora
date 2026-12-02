@@ -4,12 +4,13 @@ import { X } from "lucide-react";
 import { Fragment, useState } from "react";
 import { api, type TaskDetail } from "@/lib/api";
 import { clock, reason, STATUS_LABEL, tone } from "@/lib/format";
-import { href, useDialog, usePoll } from "@/lib/hooks";
-import { Classification, Pill, Trace } from "./ui";
+import { href, useDialog, useNow, usePoll } from "@/lib/hooks";
+import { Classification, HoldMeter, Pill, ServiceRoute, Trace } from "./ui";
 
 export function TaskDrawer({ workspace, taskId, close }: { workspace: string; taskId: string; close: () => void }) {
   const { data, error } = usePoll(signal => api<TaskDetail>(workspace, `tasks/${taskId}`, { signal }), 2500, workspace + taskId);
   const ref = useDialog<HTMLElement>(close);
+  const now = useNow(5000);
   const decision = data ? [...data.events].reverse().find(event => event.trace) : undefined;
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState("");
@@ -26,7 +27,9 @@ export function TaskDrawer({ workspace, taskId, close }: { workspace: string; ta
           {data ? <>
             <h2>{data.resource.title}</h2>
             <span className="muted">{data.actor.name} → {data.provider.name} · {data.workflow.name}</span>
+            {data.rerouted_from && <span className="muted" style={{ fontSize: 13 }}><ServiceRoute task={data} /></span>}
             <span style={{ display: "flex", gap: 8 }}><Pill status={data.status} /><Classification value={data.resource.classification} /></span>
+            <HoldMeter hold={data.hold} now={now} />
           </> : <h2>{error ? "Couldn’t load this request" : "Loading…"}</h2>}
         </div>
         <button className="btn" onClick={close} aria-label="Close"><X size={16} /></button>
