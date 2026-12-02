@@ -8,7 +8,8 @@ import { open, WS } from "./helpers";
 
 const VIEWS = [
   ["overview", "checked at the gate"], ["services", "Services"], ["changes", "Policy changes"], ["autopilot", "protected before it leaves"],
-  ["review", "Review queue"], ["activity", "Activity"], ["rules", "Rule"], ["monitor", "Monitor health"], ["integrations", "Integrations"],
+  ["review", "Review queue"], ["activity", "Activity"], ["rules", "Rule"], ["monitor", "Monitor health"],
+  ["observability", "Observability"], ["integrations", "Integrations"],
 ] as const;
 
 async function prefer(page: Page, theme: "light" | "dark", motion: "calm" | "full" = "calm") {
@@ -169,6 +170,22 @@ test("monitor health lists every watched page as healthy while the site is up", 
   await expect(codepilot).toContainText("Read normally");
   await codepilot.getByRole("button", { name: "Read CodePilot’s terms now" }).click();
   await expect(page.getByRole("status").filter({ hasText: "CodePilot’s terms were read" })).toBeVisible();
+});
+
+test("observability: a real failed request shows up in the counts and the log", async ({ page }) => {
+  await prefer(page, "light");
+  await open(page, "observability", "Observability");   // signs in; page.request then shares the session
+  const failed = page.getByTestId("obs-failed");
+  await expect(failed).toBeVisible();
+  const before = Number((await failed.textContent())?.replace(/[^0-9]/g, ""));
+  // A judge-style action: open a task that doesn't exist. The server answers 404 and records it.
+  expect((await page.request.get(`/api/ws/${WS}/tasks/no-such-task-e2e`)).status()).toBe(404);
+  await expect.poll(async () => Number((await failed.textContent())?.replace(/[^0-9]/g, "")), { timeout: 10_000 }).toBeGreaterThan(before);
+  const log = page.locator("table.obs-log");
+  await expect(log).toContainText("GET /api/tasks/{task_id}");
+  await expect(log).not.toContainText("no-such-task-e2e");
+  await expect(page.locator("table.obs-table")).toContainText("GET /api/overview");
+  expect(Number((await page.getByTestId("obs-active").textContent())?.replace(/[^0-9]/g, ""))).toBeGreaterThanOrEqual(1);
 });
 
 test("integrations: the page reads the real API, and says so when a server has none", async ({ page }) => {

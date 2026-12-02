@@ -131,3 +131,15 @@ export type MonitorService = {
 };
 
 export type MonitorHealth = { checked_at: string; check_seconds: number; stale_seconds: number; stale: string[]; services: MonitorService[] };
+
+/** GET /api/observability: request metrics this instance measured itself (in memory, since it started). */
+export type MinuteStats = { minute: string; requests: number; client_errors: number; server_errors: number; avg_ms: number | null; p95_ms: number | null };
+export type RouteStats = { route: string; requests: number; client_errors: number; server_errors: number; avg_ms: number | null; p95_ms: number | null };
+export type RequestLogEntry = { at: string; method: string; route: string; status: number; ms: number; client: string; client_id: string };
+export type Observability = {
+  generated_at: string; since: string; window_minutes: number; requests_last_minute: number;
+  window: { requests: number; failed: number; client_errors: number; server_errors: number; failure_rate: number; error_rate: number; avg_ms: number | null; p95_ms: number | null };
+  active: { window_seconds: number; clients: number; by_kind: Record<string, number> };
+  series: MinuteStats[]; routes: RouteStats[]; recent: RequestLogEntry[];
+  excluded: { route: string; requests: number }; lifetime: { requests: number; excluded: number };
+};
