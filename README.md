@@ -8,6 +8,24 @@ AI agents send company documents to outside services: code to a reviewer, invoic
 
 **Detect the change. Evaluate its relevance. Restrict only what is unauthorized. Preserve affected work. Explain every decision.**
 
+## Feature tour
+
+Open the dashboard at http://127.0.0.1:3000 after `start.cmd` (Windows) or `./start.sh`.
+
+| Dashboard page | What it shows |
+| --- | --- |
+| **Overview** | Live gate scene: every agent transfer as delivered, held or blocked, and which agents are connected |
+| **Policy changes** | Side-by-side terms diff with the exact sentences, and the **blast radius** of each change (workflows, people, held work) |
+| **Upcoming changes** | Transition plans from vendor notices: alternatives checked by the engine, a checklist, deletion-request drafts and a calendar feed |
+| **Privacy Autopilot** | Drop in a text file. Credentials, financial, personal and infrastructure values are found deterministically (Luhn, mod-97, context) and blocked, tokenised, masked or sent for review. Download the sanitised file. This is a preview: it isn't yet enforced in the delivery path |
+| **Review queue** | Held work and versions waiting for a person, approved with written evidence |
+| **Observability** | Brownie Challenge 3: requests per minute, 4xx/5xx errors, average and P95 latency, active users and agents, live request log ([guide](docs/BROWNIE_3_OBSERVABILITY.md)) |
+| **Integrations** | Slack, email, ElevenLabs voice, signed webhooks, n8n workflows and automation tokens ([setup](docs/INTEGRATIONS_SETUP.md)) |
+
+- **Reading suggestions:** for unclear wording only, Claude or Gemini (`ANTHROPIC_API_KEY` or `GEMINI_API_KEY`) suggests a reading. Each suggestion is advisory, and its quote is verified word for word against the terms.
+- **Continuity:** with business hours set, held work waits for the next opening instead of expiring overnight. Each workflow can have a hold limit that escalates or cancels.
+- **Explainer:** a narrated video and a team deck are in [`docs/explainer/`](docs/explainer/README.md).
+
 ## How it works
 
 ```mermaid
