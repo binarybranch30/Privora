@@ -93,7 +93,9 @@ def site_editor(provider):
     """Sign in to the local Policy Sandbox site as a demo editor; returns (client, current terms, base revision)."""
     passcode = dotenv_values(ROOT / "secrets" / "policy-site.env")["POLICY_SITE_PASSCODE"]
     site = httpx.Client(base_url=SITE, verify=str(ROOT / "certs" / "policy-site.crt"), timeout=30)
-    site.post("/login", data={"passcode": passcode, "label": "Demo cue", "next": f"/edit/{provider}"}).raise_for_status()
+    signed = site.post("/login", data={"passcode": passcode, "label": "Demo cue", "next": f"/edit/{provider}"})
+    if signed.status_code not in (200, 303):        # 303: signed in, sent on to the editor
+        signed.raise_for_status()
     page = site.get(f"/edit/{provider}").text
     content = html.unescape(re.search(r'<textarea name="content"[^>]*>(.*?)</textarea>', page, re.S).group(1))
     base = re.search(r'name="base" value="(\d+)"', page)
