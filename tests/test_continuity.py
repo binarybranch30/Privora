@@ -319,14 +319,17 @@ async def test_briefing_counts_held_work_and_overnight_keeps(harness):
 async def test_briefing_reaches_the_event_hub_at_opening(harness, monkeypatch):
     build, policies, db_factory = harness
     policies["coder"] = TRAINING
+    # The test decides when the opening is, so a real opening during setup (just after 00:00 UTC) can't brief first.
+    opening, state = now() - timedelta(minutes=5), {"open": False}
+    monkeypatch.setattr("privora.tasks.due_briefing",
+                        lambda hours, last: opening if state["open"] and last != opening.date() else None)
     app = build(settings_overrides={"event_hub": True}, registry_edit=always_open)
     async with app.router.lifespan_context(app):
         queue, hub = app.state.queue, app.state.integrations.hub
         await start(app, "coder")
         queue.submit("ana", "ana-review", "secret-code", "c1")
         await drain(queue)
-        opening = now() - timedelta(minutes=5)
-        monkeypatch.setattr("privora.tasks.due_briefing", lambda hours, last: None if last == opening.date() else opening)
+        state["open"] = True
         queue.reconcile_waiting()
         queue.reconcile_waiting()                                     # only once a day
         await hub.drain()
