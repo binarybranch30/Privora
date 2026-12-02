@@ -375,3 +375,7 @@ Run on branch `claude/brownie-observability-38aeae`, branched from `master` at `
   - Observability is in the page list, so the WCAG contrast checks (light and dark) and the 375 px and 768 px layout checks also cover it.
   - The final run also included a temporary screenshot spec (17 passed in total), which I deleted afterwards. I looked at the screenshots at 1440 px (light and dark) and 375 px.
 - **Not run:** the page against the long-running local stack on :3000, and screen readers by hand.
+- **First CI run of `e2e.yml` on PR #9:** 2 failed, 13 passed.
+  - "calm motion…" timed out: with the tenth nav link, the rail's footer (the Full motion switch) ended up below the 1280×720 window with Linux fonts. It fit with macOS fonts, which is why the local run passed. The rail now uses tighter spacing on screens up to 820 px tall and scrolls when it still doesn't fit.
+  - "reduced motion…" saw a KPI bump animation (shortened to 0.01 ms) still running at the instant it checked. That's on the Overview, which this branch doesn't change.
+  - After the fix, `npm --prefix frontend run e2e` locally: 16 passed.
